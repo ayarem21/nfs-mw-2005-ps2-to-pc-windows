@@ -77,6 +77,14 @@ if (Test-Path $cm) {
 }
 
 Step 'Конфігурація CMake'
+$cacheFile = Join-Path $bld 'CMakeCache.txt'
+if (Test-Path -LiteralPath $cacheFile) {
+    $cacheContent = Get-Content -LiteralPath $cacheFile -Raw
+    if ($cacheContent -match 'E:/nfsport' -or $cacheContent -match 'E:\\nfsport') {
+        Write-Host "Виявлено застарілі шляхи в CMakeCache.txt. Очищення out/build для чистої реконфігурації..." -ForegroundColor Yellow
+        Remove-Item -LiteralPath $bld -Recurse -Force
+    }
+}
 $logsEnabled = if ($Trazas) { 'ON' } else { 'OFF' }
 Run $cmake @('-S', $rec, '-B', $bld, '-G', 'Ninja', 
               '-DCMAKE_BUILD_TYPE=Release', 
@@ -115,10 +123,16 @@ if ($ForceRebuild -or -not (Test-Path $gen) -or (Get-ChildItem $gen).Count -eq 0
 Step 'Копіювання згенерованого коду та оверрайдів у runtime'
 $runner = Join-Path $rec 'ps2xRuntime\src\runner'
 if (-not (Test-Path $runner)) { New-Item -ItemType Directory -Force -Path $runner | Out-Null }
-Get-ChildItem $runner -File | Remove-Item -Force
-Get-ChildItem -LiteralPath $gen -File | Copy-Item -Destination $runner
-Copy-Item -LiteralPath $overrides -Destination (Join-Path $runner 'nfs_overrides.cpp')
-Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'src') -Filter '*.h' -File | Copy-Item -Destination $runner
+$existingCount = (Get-ChildItem -LiteralPath $runner -Filter '*.cpp' -File -ErrorAction SilentlyContinue).Count
+$genCount = (Get-ChildItem -LiteralPath $gen -Filter '*.cpp' -File -ErrorAction SilentlyContinue).Count
+if ($existingCount -ne ($genCount + 1)) {
+    Write-Host "Синхронізація згенерованого C++ коду у $runner ($genCount файлів)..."
+    Get-ChildItem -LiteralPath $gen -File | Copy-Item -Destination $runner -Force
+} else {
+    Write-Host "Згенерований код ($genCount файлів) вже синхронізовано у runtime." -ForegroundColor Green
+}
+Copy-Item -LiteralPath $overrides -Destination (Join-Path $runner 'nfs_overrides.cpp') -Force
+Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'src') -Filter '*.h' -File | Copy-Item -Destination $runner -Force
 
 Step 'Компіляція нативного виконуваного файлу ПК-порту'
 $unityDir = Join-Path $bld 'ps2xRuntime\CMakeFiles\ps2EntryRunner.dir\Unity'

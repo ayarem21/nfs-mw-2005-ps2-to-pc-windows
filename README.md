@@ -32,7 +32,7 @@ nfs-mw-pc/
 ├── config/                  # Recompiler configuration (recomp.template.toml, funcmap.csv)
 ├── docs/                    # Technical documentation, STATUS.md, and ROADMAP.md
 ├── patches/                 # Modular patches applied to upstream PS2Recomp runtime
-├── scripts/                 # Windows build and execution scripts (PowerShell & cmd)
+├── scripts/                 # Windows build and execution scripts (PowerShell)
 ├── src/                     # Game overrides (nfs_overrides.cpp), native hooks, headers
 ├── tools/                   # Validation, analysis, and ELF inspection utilities
 ├── .gitignore               # Strict exclusion of game files and build artifacts
