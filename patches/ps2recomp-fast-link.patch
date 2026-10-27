@@ -1,0 +1,32 @@
+diff --git a/ps2xRuntime/cmake/ReleaseMode.cmake b/ps2xRuntime/cmake/ReleaseMode.cmake
+index 92ef0d5..e008161 100644
+--- a/ps2xRuntime/cmake/ReleaseMode.cmake
++++ b/ps2xRuntime/cmake/ReleaseMode.cmake
+@@ -10,7 +10,6 @@ function(EnableFastReleaseMode TargetName)
+                 /O2 # speed
+                 /Ob2 # inline aggressively
+                 /Oi # intrinsics
+-                /GL # whole program opt
+                 /Gy # function-level linking
+                 /Gw # global data in COMDAT
+                 /GF # string pooling
+@@ -26,17 +25,11 @@ function(EnableFastReleaseMode TargetName)
+         if(TARGET ${TargetName})
+             target_link_options(${TargetName} PRIVATE
+                 $<$<CONFIG:Release>:
+-                    /LTCG # link-time code generation
+                     /OPT:REF # remove unreferenced
+-                    /OPT:ICF # fold identical COMDATs
++                    /OPT:NOICF # disable identical COMDAT folding (prevents hanging on 16k functions)
+                 >
+             )
+         endif()
+     endif()
+-
+-    if(IPO_SUPPORTED)
+-        set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+-    else()
+-        message(WARNING "Interprocedural optimization not supported: ${ipo_error}")
+-    endif()
++    # IPO/LTCG disabled for fast linking and true multi-core compilation
+ endfunction()

@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Need for Speed: Most Wanted — Повний конвеєр компіляції порту
 # Викликається через scripts\2_compilar.cmd або scripts\build.cmd (з vcvars64)
 # ==============================================================================
@@ -74,6 +74,16 @@ if (Test-Path $cm) {
     if (-not (Select-String -LiteralPath $cm -Pattern 'NFSMW-Port include' -Quiet)) {
         Add-Content -LiteralPath $cm "`n# NFSMW-Port include`ntarget_include_directories(ps2EntryRunner PRIVATE `${CMAKE_CURRENT_SOURCE_DIR}/src/runner)"
     }
+}
+# NFSMW-Port: /O2 на кожному файлі окремо, без сповільнення лінкера (/GL, /LTCG)
+$rm = Join-Path $rec 'ps2xRuntime\cmake\ReleaseMode.cmake'
+if (Test-Path -LiteralPath $rm) {
+    $t = Get-Content -LiteralPath $rm -Raw
+    $t2 = $t -replace '(?m)^\s*/GL\b.*\r?\n', '' `
+             -replace '(?m)^\s*/LTCG\b.*\r?\n', '' `
+             -replace '/OPT:ICF', '/OPT:NOICF' `
+             -replace 'set_property\(TARGET \$\{TargetName\} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE\)', '# IPO deactivated (NFSMW-Port)'
+    if ($t2 -ne $t) { Set-Content -LiteralPath $rm -Value $t2 -NoNewline; Write-Host 'ReleaseMode.cmake: LTCG/GL вимкнено для швидкого паралельного лінкування' -ForegroundColor Green }
 }
 
 Step 'Конфігурація CMake'
