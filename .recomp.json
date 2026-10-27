@@ -1,0 +1,28 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Need for Speed: Most Wanted - Black Edition",
+  "system": "PS2",
+  "type": "recomp",
+  "original": {
+    "region": "Europe/Australia",
+    "serial": "SLES-53857"
+  },
+  "project": "Need for Speed: Most Wanted — PS2 Static Recompilation to PC",
+  "status": "in-progress",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "PS2Recomp",
+  "approach": "Static recompilation of MIPS R5900 Emotion Engine code to C++20 with PS2Recomp runtime and NFS-specific overrides.",
+  "links": [
+    {
+      "label": "Project status",
+      "url": "docs/STATUS.md"
+    },
+    {
+      "label": "Roadmap",
+      "url": "docs/ROADMAP.md"
+    }
+  ],
+  "notes": "PC port of the PS2 version of Need for Speed Most Wanted (2005) Black Edition via static binary recompilation."
+}

@@ -1,0 +1,31 @@
+# PS2Recomp configuration for: SLES_538.57 (Need for Speed: Most Wanted - Black Edition)
+
+[general]
+# Шлях до вхідного ELF файлу (підставляється скриптом збірки)
+input = "@ELF@"
+
+# Шлях до карти функцій (funcmap.csv)
+ghidra_output = "@MAP@"
+
+# Шлях до вихідної директорії для згенерованого C++ коду
+output = "@OUT@"
+
+# Розбиття згенерованого коду (false = паралельна компіляція функцій через Ninja)
+single_file_output = false
+
+# Політика патчів інструкцій
+patch_syscalls = false
+patch_cop0 = true
+patch_cache = true
+
+# Початкові системні stubs для SLES_538.57 (доповнюються під час аналізу)
+stubs = [
+]
+
+# Точки входу (Entry points)
+entry_points = [
+  "entry@0x00436270"
+]
+
+[patches]
+# Інструкції, що потребують заміни чи патчів (NOP / хуки)

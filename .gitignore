@@ -1,0 +1,76 @@
+# ==============================================================================
+# Need for Speed: Most Wanted (PS2 Static Recompilation - PC Port)
+# ==============================================================================
+
+# --- Матеріали з авторськими правами: НІКОЛИ НЕ КОМІТИТИ ---
+*.iso
+*.ISO
+*.bin
+*.BIN
+*.img
+*.IMG
+*.bun
+*.BUN
+*.zdir
+*.ZDIR
+*.irx
+*.IRX
+*.pak
+*.PAK
+*.wad
+*.WAD
+SLES_*
+SLUS_*
+SCES_*
+SCUS_*
+SYSTEM.CNF
+game/*
+!game/README.md
+assets/*
+!assets/README.md
+mc0/
+mc1/
+
+# --- Згенерований C++ код та локальні збірки (створюються scripts/compilar.ps1) ---
+generado/
+generated/
+PS2Recomp/
+out/
+build/
+bin/
+nfsport/
+*.exe
+*.dll
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.a
+
+# --- Логи, телеметрія та тимчасові дампи ---
+logs/
+*.log
+ps2_log.txt
+imgui.ini
+trozos/
+trozos_bin/
+replay_*.ppm
+*.dmp
+*.dump
+
+# --- Локальні конфігурації та правила машини розробника ---
+*.local.md
+LOCAL.md
+LOCAL_*.md
+.local/
+
+# --- IDE, редактори та ОС ---
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+.DS_Store
+__pycache__/
+*.pyc
