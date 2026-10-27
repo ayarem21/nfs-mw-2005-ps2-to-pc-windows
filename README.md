@@ -37,9 +37,6 @@ nfs-mw-pc/
 ├── tools/                   # Validation, analysis, and ELF inspection utilities
 ├── .gitignore               # Strict exclusion of game files and build artifacts
 ├── .recomp.json             # Recomp project metadata specification
-├── AGENTS.md                # Guide and rules for AI agents and human collaborators
-├── CLAUDE.md                # Instructions for Claude-based agents
-├── GEMINI.md                # Project standards and behavioral constraints
 └── README.md                # Project overview and instructions
 ```
 

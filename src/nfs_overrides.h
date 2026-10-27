@@ -1,16 +1,15 @@
 #pragma once
 
 #include <cstdint>
-
-class PS2Runtime;
-struct R5900Context;
+#include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
 
 namespace nfsmw
 {
-    // Головна точка реєстрації оверрайдів для Need for Speed Most Wanted
+    // Main override registration entry point
     void applyNfsOverrides(PS2Runtime& runtime);
 
-    // Допоміжні утиліти роботи з гостьовою пам'яттю
+    // Guest memory helper accessors
     uint32_t readGuest32(const uint8_t* rdram, uint32_t addr);
     void writeGuest32(uint8_t* rdram, uint32_t addr, uint32_t value);
 }

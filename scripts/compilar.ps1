@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 # Need for Speed: Most Wanted — Повний конвеєр компіляції порту
 # Викликається через scripts\2_compilar.cmd або scripts\build.cmd (з vcvars64)
 # ==============================================================================
@@ -121,6 +121,14 @@ Copy-Item -LiteralPath $overrides -Destination (Join-Path $runner 'nfs_overrides
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'src') -Filter '*.h' -File | Copy-Item -Destination $runner
 
 Step 'Компіляція нативного виконуваного файлу ПК-порту'
+$unityDir = Join-Path $bld 'ps2xRuntime\CMakeFiles\ps2EntryRunner.dir\Unity'
+if (Test-Path -LiteralPath $unityDir) { Get-ChildItem -LiteralPath $unityDir -Filter '*.obj' | Remove-Item -Force }
+$runnerObjectDir = Join-Path $bld 'ps2xRuntime\CMakeFiles\ps2EntryRunner.dir'
+if (Test-Path -LiteralPath $runnerObjectDir) {
+    Get-ChildItem -LiteralPath $runnerObjectDir -Filter '*.pch' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath $runnerObjectDir -Filter 'cmake_pch*.obj' -File | Remove-Item -Force
+}
+
 Run $cmake @('-S', $rec, '-B', $bld)
 Run $cmake @('--build', $bld, '--target', 'ps2EntryRunner')
 
