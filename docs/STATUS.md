@@ -106,13 +106,33 @@
     - Direct DualShock 2 18-byte input frame assembly (`gow_pad2_packet.h`).
   - **`examples/nfsu1-recompiled` & `nfsu2-recompiled`:** Analyzed EA EAGL engine archive formats (`.bin`, `.bun`, `zdir`), bTree hash trees, and audio frame pacing (`AUDIO_FRAME_PACING.md`).
 
+- **Symbol Enrichment Completed (Phase 1.5):**
+  - Created piecewise delta alignment tool (`tools/enrich_funcmap.py`).
+  - Mapped **12,355 out of 16,969 functions (72.8%)** from NTSC `SLUS-21351` to PAL `SLES-53857`.
+  - Generated `config/funcmap_symbols.csv` and `config/symbols_database.json`.
+  - Confirmed core EA engine subsystems:
+    - `0x00348368`: `main`
+    - `0x00346AC8`: `InitializeEverything`
+    - `0x00346988`: `InitBigFiles`
+    - `0x00348600`: `CallChunkLoader`
+    - `0x00347FE0`: `MainLoop`
+    - `0x00348738`: `PlatformInit`
+
+- **Disc Layout & CDVD Sector Streaming Implemented (Phase 3):**
+  - Extracted disc metadata and layout using ISO geometry parser:
+    - `.disc_layout`: 10 files mapped (2,001,488 sectors total), including `NFS/ZDIR.BIN` (LBA 2993) and `NFS/ZZDATA0..3.BIN` (LBAs 3011, 496991, 984481, 1449407).
+    - `.disc_meta`: 55 metadata sectors (ISO descriptors, path tables, directories).
+  - Developed `patches/ps2recomp-disc-layout.patch` to load `.disc_layout` and `.disc_meta` on runtime start and route low-level LBN sector requests in `readCdSectors` without unpacking files into fake directories.
+  - Runtime successfully compiled with `ps2recomp-disc-layout.patch`.
+
 ---
 
 ## 3. Next Steps
-1. **Symbol Enrichment (Phase 1.5):** Auto-decorate `config/funcmap.csv` using `symbols/PS2/PS2_functions.nothpp` to give real C++ names to all 16,969 functions.
-2. **Phase 3: Filesystem & CDVD Streaming:** Implement disc sector serving (`.disc_layout`) or host filesystem hooks to load `NFS/ZDIR.BIN` and `NFS/ZZDATA*.BIN`.
-3. **Phase 4: Graphics & Presentation:** Translate VU0/VU1 microcode (`.vutext`) and parse GIF/DMA transfer queues to render 2D UI and 3D car geometry in OpenGL.
-4. **Phase 5: Controller Input:** Implement `libpad2` DualShock 2 packet assembler hooked to XInput / Raylib window controls.
-5. **Phase 6: Audio Streaming:** Route `NFS/IRX281*.BUN` audio streaming banks and SPU2 voices to the active Miniaudio WASAPI backend.
+1. **Verification of CDVD Asset Streaming:** Run `ejecutar.ps1` to observe `InitBigFiles` (`0x00346988`) reading `ZDIR.BIN` and loading initial game chunks from `ZZDATA0.BIN`.
+2. **Phase 4: Graphics & Presentation (GIF/DMA & VU1):**
+   - Translate VU0/VU1 microcode (`.vutext`) using ahead-of-time translator `tools/vu1/vu1n_gen.py`.
+   - Wire PATH3 GIF packet parsing to OpenGL render targets to display intro logos and front-end menus.
+3. **Phase 5: Controller Input:** Implement `libpad2` DualShock 2 packet assembler hooked to XInput / Raylib window controls (`gow_pad2_packet.h` approach).
+4. **Phase 6: Audio Streaming:** Route `NFS/IRX281*.BUN` audio streaming banks and SPU2 voices to the active Miniaudio WASAPI backend.
 
 

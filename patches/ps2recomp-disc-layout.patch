@@ -1,0 +1,147 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index b1bb6d8..3b5c7d5 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -322,8 +322,92 @@ namespace
+         }
+     }
+ 
++    // NFSMW-Port: Disc layout and metadata sectors support (.disc_layout, .disc_meta)
++    bool g_discLayoutLoaded = false;
++    uint32_t g_discTotalSectors = 0;
++    uint32_t g_discLayer1Start = 0;
++    std::unordered_map<uint32_t, std::array<uint8_t, kCdSectorSize>> g_discMeta;
++
++    void ensureDiscLayoutLoaded()
++    {
++        if (g_discLayoutLoaded)
++        {
++            return;
++        }
++        g_discLayoutLoaded = true;
++
++        const std::filesystem::path root = getCdRootPath();
++        if (root.empty())
++        {
++            return;
++        }
++
++        const std::filesystem::path layoutPath = root / ".disc_layout";
++        const std::filesystem::path metaPath = root / ".disc_meta";
++
++        std::error_code ec;
++        if (std::filesystem::is_regular_file(layoutPath, ec))
++        {
++            std::ifstream layout(layoutPath);
++            std::string line;
++            while (std::getline(layout, line))
++            {
++                std::istringstream fields(line);
++                std::string kind;
++                fields >> kind;
++                if (kind == "sectors")
++                {
++                    fields >> g_discTotalSectors;
++                }
++                else if (kind == "layer1")
++                {
++                    fields >> g_discLayer1Start;
++                }
++                else if (kind == "file")
++                {
++                    uint32_t lsn = 0, size = 0;
++                    fields >> lsn >> size;
++                    std::string relPath;
++                    std::getline(fields >> std::ws, relPath);
++                    if (!relPath.empty())
++                    {
++                        CdFileEntry entry;
++                        entry.baseLbn = lsn;
++                        entry.sizeBytes = size;
++                        entry.sectors = sectorsForBytes(size);
++                        entry.hostPath = root / std::filesystem::path(relPath);
++
++                        const std::string key = cdPathKey(relPath);
++                        g_cdFilesByKey[key] = entry;
++
++                        const std::string leaf = toLowerAscii(std::filesystem::path(relPath).filename().string());
++                        g_cdLeafIndex[leaf] = entry.hostPath;
++                    }
++                }
++            }
++            std::cout << "[cdvd] Loaded .disc_layout from " << layoutPath.string()
++                      << " (" << g_cdFilesByKey.size() << " files mapped to LBN, totalSectors=" << g_discTotalSectors << ")" << std::endl;
++        }
++
++        if (std::filesystem::is_regular_file(metaPath, ec))
++        {
++            std::ifstream meta(metaPath, std::ios::binary);
++            std::array<uint8_t, 4u + kCdSectorSize> record{};
++            while (meta.read(reinterpret_cast<char *>(record.data()), static_cast<std::streamsize>(record.size())))
++            {
++                uint32_t sector = 0;
++                std::memcpy(&sector, record.data(), sizeof(sector));
++                std::array<uint8_t, kCdSectorSize> &data = g_discMeta[sector];
++                std::memcpy(data.data(), record.data() + 4u, kCdSectorSize);
++            }
++            std::cout << "[cdvd] Loaded .disc_meta from " << metaPath.string()
++                      << " (" << g_discMeta.size() << " sectors)" << std::endl;
++        }
++    }
++
+     bool registerCdFile(const std::string &ps2Path, CdFileEntry &entryOut)
+     {
++        ensureDiscLayoutLoaded();
+         const std::string key = cdPathKey(ps2Path);
+         if (key.empty())
+         {
+@@ -434,6 +518,36 @@ namespace
+ 
+     bool readCdSectors(uint32_t lbn, uint32_t sectors, uint8_t *dst, size_t byteCount)
+     {
++        ensureDiscLayoutLoaded();
++
++        // NFSMW-Port: Check metadata sectors from .disc_meta
++        if (!g_discMeta.empty() && dst && byteCount > 0)
++        {
++            bool allInMeta = true;
++            for (uint32_t i = 0; i < sectors; ++i)
++            {
++                if (g_discMeta.find(lbn + i) == g_discMeta.end())
++                {
++                    allInMeta = false;
++                    break;
++                }
++            }
++            if (allInMeta)
++            {
++                for (uint32_t i = 0; i < sectors; ++i)
++                {
++                    const size_t offset = static_cast<size_t>(i) * kCdSectorSize;
++                    if (offset < byteCount)
++                    {
++                        const size_t copyBytes = std::min<size_t>(byteCount - offset, kCdSectorSize);
++                        std::memcpy(dst + offset, g_discMeta[lbn + i].data(), copyBytes);
++                    }
++                }
++                g_lastCdError = 0;
++                return true;
++            }
++        }
++
+         for (const auto &[key, entry] : g_cdFilesByKey)
+         {
+             const uint32_t endLbn = entry.baseLbn + entry.sectors;
+@@ -475,6 +589,12 @@ namespace
+ 
+     bool isResolvableCdLbn(uint32_t lbn)
+     {
++        ensureDiscLayoutLoaded();
++        if (g_discMeta.find(lbn) != g_discMeta.end())
++        {
++            return true;
++        }
++
+         for (const auto &[key, entry] : g_cdFilesByKey)
+         {
+             const uint32_t endLbn = entry.baseLbn + entry.sectors;

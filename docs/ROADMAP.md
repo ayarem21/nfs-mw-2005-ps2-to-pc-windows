@@ -20,11 +20,11 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 1.5: Symbol Enrichment & Code Identification ⚪ (Next)
-- [ ] Parse `examples/nfs-mw-recopilations/symbols/PS2/PS2_functions.nothpp` (15,994 symbols).
-- [ ] Match function virtual addresses with `config/funcmap.csv` (verified 100% address alignment for `.text`).
-- [ ] Generate enriched funcmap with clean C++ identifiers (`AITrafficManager::*`, `TrackStreamer::*`, `Attrib::Gen::*`, `bTree::*`).
-- [ ] Regenerate symbolic C++ source names to simplify stack traces, breakpoint debugging, and crash analysis.
+## Phase 1.5: Symbol Enrichment & Code Identification ✅ (Completed)
+- [x] Parse `examples/nfs-mw-recopilations/symbols/PS2/PS2_functions.nothpp` (15,994 symbols).
+- [x] Match function virtual addresses with `config/funcmap.csv` using piecewise delta alignment (`0x0`, `+0x148`, `+0x140`).
+- [x] Generate enriched funcmap with clean C++ identifiers (`AITrafficManager::*`, `TrackStreamer::*`, `Attrib::Gen::*`, `bTree::*`): 12,355 functions mapped (72.8% coverage).
+- [x] Exported `config/funcmap_symbols.csv` and `config/symbols_database.json` for diagnostic traces and decompilation analysis.
 
 ---
 
@@ -42,10 +42,11 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 3: Filesystem & Asset Streaming ⚪
-- [ ] Implement host filesystem mapping to read extracted disc assets directly (`Need for Speed - Most Wanted.../NFS/`).
-- [ ] Adapt `god-of-war-recomp` `.disc_layout` manifest and LBA sector serving for seamless `sceCdRead` integration.
-- [ ] Provide streaming access to `NFS/ZDIR.BIN` (EA file dictionary) and `NFS/ZZDATA0.BIN`..`ZZDATA3.BIN` (compressed chunks).
+## Phase 3: Filesystem & Asset Streaming 🟡 (In Progress)
+- [x] Implement `.disc_layout` manifest and LBA sector serving for seamless `sceCdRead` integration (`patches/ps2recomp-disc-layout.patch`).
+- [x] Extract metadata sectors (ISO descriptors, path tables, directory records) into `.disc_meta` (55 sectors).
+- [x] Map all 10 disc files (`SLES_538.57`, `SYSTEM.CNF`, `NFS/ZDIR.BIN`, `NFS/ZZDATA0.BIN`..`ZZDATA3.BIN`, `NFS/IRX281*.BUN`) to exact LBNs.
+- [ ] Verify game engine runtime loads `NFS/ZDIR.BIN` (1,497 chunk descriptors) and streams `ZZDATA*.BIN` chunks without read errors.
 - [ ] Implement asynchronous CD/DVD read queue (`sceCdRead`, `sceCdSync`, `sceCdDiskReady`).
 - [ ] Hook EA filesystem streamers (`TrackStreamer`, `CarStreamer`) for texture packs, car models, and audio banks.
 
