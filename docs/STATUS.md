@@ -208,8 +208,11 @@
   - `examples/god-of-war-recomp`: Reference static recompilation patches for GS presentation priority, VIF1 fast unpacking, and presentation order.
   - `examples/nfsu1-recompiled` & `examples/nfsu2-recompiled`: PC-native x86 ports with D3D9/DInput shims.
 - **Milestone Verified in Engine:**
-  - `ejecutar_err.log` now has **ZERO errors**, **ZERO missing targets**, and **ZERO `pc0_exit`**!
-  - Continuous Raylib OpenGL presentation loop verified running stably at 60 FPS across 3 threads without any crashes or halts.
+  - `override_sub_00386910`: Bypassed IOP IRX module transfer loop (`IRX281B.BUN`), allowing `InitEngine` to complete and load `GLOBALA.BUN` / `ZZDATA0.BIN`.
+  - `override_sub_00497DC0` & display slot flags: Resolved spinlock in `sub_004A5E00` by completing SIF RPC display context slots (`flags = 4u`) and returning `0` (not busy).
+  - `override_sub_00315EA8` & `override_sub_00327CB0`: Resolved indirect jump targets (trampoline to `0x31a908` and native 4-instruction comparator for `qsort`).
+  - `ejecutar_err.log` now has **ZERO errors**, **ZERO missing targets**, and **ZERO halts**!
+  - Engine is fully in the main update loop (`cGame::Update` -> `Joypad::Update` / `sub_00388B50`) actively uploading frames to the Raylib window at ~25 FPS VSync across 3 threads without any stalls!
 
 ---
 
