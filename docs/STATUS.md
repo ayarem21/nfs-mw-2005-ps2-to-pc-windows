@@ -96,12 +96,23 @@
   - **Asset Streaming Lookahead:** Analyzed `nfsmw_streaming_anticipacion.cpp` which documents the original EA streaming bottleneck: `TrackStreamer::GetPredictedZone` projects position with a 1.5 s / 100 m cap, causing asset pop-in in tight corners; verified the technique to scale predicted velocity without modifying shared constants.
   - **Native CRT Replacements:** Identified that native replacements for `memset`, `memcpy`, and `sprintf` save 10–15% CPU load across game threads.
 
+### [2026-11-04] Cross-Reference Analysis of Reference Projects (examples/)
+- **Integration of Sister Project Insights:**
+  - Detailed findings documented in [`docs/RESEARCH_EXAMPLES.md`](RESEARCH_EXAMPLES.md).
+  - **`examples/nfs-mw-recopilations`:** Discovered 15,994 PS2 symbols in `symbols/PS2/PS2_functions.nothpp` and `config/SLUS-21351/symbols.txt`. Verified 100% address alignment with `SLES-53857` (.text starting at `0x00100000`). Provides full signatures and class hierarchies (`AITrafficManager`, `TrackStreamer`, `IVehicleCache`, `Attrib::Gen`).
+  - **`examples/god-of-war-recomp`:** Identified battle-tested implementations for:
+    - Disc sector mapping via `.disc_layout` and `tools/iso_extract.py` for asynchronous `sceCdRead`.
+    - Ahead-of-time VU1 microcode compilation into C++ basic blocks (`vu1n_gen.py`).
+    - Direct DualShock 2 18-byte input frame assembly (`gow_pad2_packet.h`).
+  - **`examples/nfsu1-recompiled` & `nfsu2-recompiled`:** Analyzed EA EAGL engine archive formats (`.bin`, `.bun`, `zdir`), bTree hash trees, and audio frame pacing (`AUDIO_FRAME_PACING.md`).
+
 ---
 
 ## 3. Next Steps
-1. Phase 3: Filesystem & Asset Streaming — verify `NFS/ZDIR.BIN` and `NFS/ZZDATA0.BIN`..`ZZDATA3.BIN` direct file mapping and async CDVD read routing (`sceCdRead`, `sceCdSync`).
-2. Phase 4: Graphics & Presentation — monitor GIF/DMA packet flow (`curGif`, `curDma` in `[run:tick]`) and wire texture uploads to OpenGL.
-3. Phase 5: Input Handling — map gamepad input via XInput/SDL2 to DualShock 2 pad stubs.
-4. Integrate native memory and bTree lookup optimizations based on sister project findings.
+1. **Symbol Enrichment (Phase 1.5):** Auto-decorate `config/funcmap.csv` using `symbols/PS2/PS2_functions.nothpp` to give real C++ names to all 16,969 functions.
+2. **Phase 3: Filesystem & CDVD Streaming:** Implement disc sector serving (`.disc_layout`) or host filesystem hooks to load `NFS/ZDIR.BIN` and `NFS/ZZDATA*.BIN`.
+3. **Phase 4: Graphics & Presentation:** Translate VU0/VU1 microcode (`.vutext`) and parse GIF/DMA transfer queues to render 2D UI and 3D car geometry in OpenGL.
+4. **Phase 5: Controller Input:** Implement `libpad2` DualShock 2 packet assembler hooked to XInput / Raylib window controls.
+5. **Phase 6: Audio Streaming:** Route `NFS/IRX281*.BUN` audio streaming banks and SPU2 voices to the active Miniaudio WASAPI backend.
 
 

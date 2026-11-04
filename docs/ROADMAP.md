@@ -20,6 +20,14 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
+## Phase 1.5: Symbol Enrichment & Code Identification ⚪ (Next)
+- [ ] Parse `examples/nfs-mw-recopilations/symbols/PS2/PS2_functions.nothpp` (15,994 symbols).
+- [ ] Match function virtual addresses with `config/funcmap.csv` (verified 100% address alignment for `.text`).
+- [ ] Generate enriched funcmap with clean C++ identifiers (`AITrafficManager::*`, `TrackStreamer::*`, `Attrib::Gen::*`, `bTree::*`).
+- [ ] Regenerate symbolic C++ source names to simplify stack traces, breakpoint debugging, and crash analysis.
+
+---
+
 ## Phase 2: Runtime Boot & CRT0 Initialization ✅ (Completed)
 - [x] Hook CRT0 entry point (`0x00436270`) and verify register setup.
 - [x] Override EA PS2 BIOS syscall table probe (`override_sub_0049A380`).
@@ -35,10 +43,11 @@ This document outlines the milestones toward a fully playable, native PC port of
 ---
 
 ## Phase 3: Filesystem & Asset Streaming ⚪
-- [ ] Implement host filesystem mapping to read extracted disc assets directly.
-- [ ] Provide seamless access to `NFS/ZDIR.BIN` (file dictionary) and `NFS/ZZDATA0.BIN`..`ZZDATA3.BIN`.
-- [ ] Implement asynchronous CD/DVD read stubs (`sceCdRead`, `sceCdSync`, `sceCdGetDiskType`).
-- [ ] Hook EA filesystem streamers for texture packs, car geometry, and audio tracks.
+- [ ] Implement host filesystem mapping to read extracted disc assets directly (`Need for Speed - Most Wanted.../NFS/`).
+- [ ] Adapt `god-of-war-recomp` `.disc_layout` manifest and LBA sector serving for seamless `sceCdRead` integration.
+- [ ] Provide streaming access to `NFS/ZDIR.BIN` (EA file dictionary) and `NFS/ZZDATA0.BIN`..`ZZDATA3.BIN` (compressed chunks).
+- [ ] Implement asynchronous CD/DVD read queue (`sceCdRead`, `sceCdSync`, `sceCdDiskReady`).
+- [ ] Hook EA filesystem streamers (`TrackStreamer`, `CarStreamer`) for texture packs, car models, and audio banks.
 
 ---
 
@@ -46,14 +55,16 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Host window creation via Desktop GLFW / Win32 backend with OpenGL device context.
 - [x] GPU hardware detection verified: NVIDIA GeForce RTX 4060 Laptop GPU.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
-- [ ] VU1 microcode pipeline: ahead-of-time microcode compilation for world geometry and car shaders.
+- [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
+- [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.
 - [ ] Resolution upscaling: support native 1080p / 1440p / 4K rendering without PS2 blur or interlacing.
-- [ ] Correct aspect ratio handling (4:3 and true 16:9 widescreen).
+- [ ] Correct aspect ratio handling (4:3 and true 16:9 widescreen via FOV scaling).
 
 ---
 
 ## Phase 5: Input & Controls ⚪
-- [ ] Map DualShock 2 controller packets to modern XInput / DirectInput / SDL2 gamepads.
+- [ ] Implement `libpad2` 18-byte DualShock 2 packet assembler (adapted from `gow_pad2_packet.h`).
+- [ ] Map modern XInput / DirectInput / SDL2 gamepads to DualShock 2 buttons, analog sticks, and pressure values.
 - [ ] Keyboard & mouse bindings for steering, acceleration, handbrake, and Speedbreaker.
 - [ ] Force feedback & rumble support for modern controllers and steering wheels.
 
