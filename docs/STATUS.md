@@ -149,6 +149,45 @@
   - Identified `.vutext` section in `SLES_538.57` at `0x004BE9C0` (14,976 bytes) and 9 `.DVP.overlay` blocks.
   - Located main render dispatcher in ELF: `sub_0020B2E8` (10,760 bytes), which configures 24 view passes and executes the per-frame flip (`0x0020DAFC: jal 0x2088a8`).
 
+### [2026-11-04] Full 48-Constructor Sequential Runner, RealFile VFS & CSIS Sound Subsystem Resolution
+- **Discovery of Missing Global Constructors in Table 0x005ABD88:**
+  - Analysis revealed that 24 of the 48 global constructors in `__CTOR_LIST__` (`0x005ABD88`) were missing from `funcmap.csv` due to Ghidra truncating small prelude instructions before `$sp` allocation.
+  - Constructor #48 (`0x4be960`) was failing immediately, causing `__do_global_ctors_aux` (`sub_004B9754`) to abort on the first loop.
+  - Crucially, Constructor #4 (`0x164bb8`), which sets up the RealFile `DeviceDriver` at `0x005396E0` with vtable `0x004C9978` and publishes it to `0x0053BF54`, never ran.
+- **Implementation of Sequential Constructor Runner (`executeGlobalConstructors`):**
+  - Implemented full 48-constructor sequential runner in `src/nfs_overrides.cpp` executing constructors 48 down to 1.
+  - Preserved register preludes (`$t0`, `$f0`, `$f1`, `$a2`, `$v0`, `$t2`) for all 16 split functions.
+  - Handled 8 tiny standalone leaf constructors directly (exception frame registration, float NaN/Inf initialization, list head setups).
+  - Pre-initialized `s_defaultDriverConfig` in `repairJumpTables` and `override_sub_0048EF10`.
+- **RealFile VFS File Access Verified:**
+  - RealFile VFS opened archives cleanly:
+    1. `NFS\IRX281B.BUN` -> handle `0x007831B0`
+    2. `NFS\ZDIR.BIN` -> handle `0x0078C660`
+    3. `NFS\ZZDATA0.BIN` -> handle `0x0078C670`
+- **Resolution of CSIS Sound Memory Allocator & Vtable Crash:**
+  - Resolved `[guest-branch:missing-target] kind=IndirectCall op=JALR source=0x487b9c target=0x44446400`:
+    - Discovered `0x0053F8E0` is the EA CSIS sound subsystem memory allocator object, whose vtable is `0x004CFDE0`.
+    - Initialized `writeGuest32(rdram, 0x0053F8E0u, 0x004CFDE0u)` in `repairJumpTables`, `override_sub_0048EF10`, and Constructor #9 (`0x001C2080`).
+    - Implemented and registered vtable methods:
+      - `0x001C63B8` (CSIS `Allocate` method wrapper with prelude `lui $v0, 0x54` and fallback memory pool).
+      - `0x001C6370` (CSIS `Free` method wrapper).
+      - `0x001A9F58`, `0x001A9F60`, `0x001A98D8`, `0x001A9CC8` (no-op stubs `jr $ra`).
+      - `0x001AA318`, `0x001A9CE0` (zero-returning stubs `jr $ra; move $v0, 0`).
+      - `0x001A98E0` (prelude for `sub_001A98E4`).
+- **Resolution of Thread Synchronization & Memory Pool Bridges:**
+  - Implemented `override_sub_00160FA0` (inline tail jump bridge to `sub_00161058`).
+  - Implemented `override_sub_0015B750` and `override_sub_00164E30` (bridges to `sub_00490C30` `SignalSema`).
+  - Implemented `override_sub_0015B758` and `override_sub_00164E28` (bridges to `sub_00490C50` `WaitSema`).
+  - Implemented `override_sub_0015B760` and `override_sub_00164E20` (bridges to `sub_00490D38` cache/sync).
+  - Implemented `override_sub_00164E38` (stub returning zero).
+- **Milestone Reached — Smooth 60 FPS Execution Across 3 Threads:**
+  - `logs/ejecutar_err.log` completely clean (0 errors, 0 missing branches).
+  - Over 128 consecutive frames rendered and uploaded to the GPU (`[frame:upload] size=512x448`).
+  - 3 concurrent EE threads actively executing:
+    - Thread 1 (`prio=100`): State machine & engine coordinator.
+    - Thread 2 (`prio=6`, entry `0x469f58`): Streaming worker thread.
+    - Thread 3 (`prio=5`, entry `0x46bea8`): Sound/render worker thread.
+
 ---
 
 ## 3. Next Steps

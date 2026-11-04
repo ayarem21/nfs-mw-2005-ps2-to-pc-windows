@@ -1,5 +1,10 @@
 import sys
 import struct
+import os
+
+if r"E:\recompile\deps" not in sys.path:
+    sys.path.insert(0, r"E:\recompile\deps")
+
 import capstone
 
 # Ensure UTF-8 output
@@ -107,7 +112,7 @@ def search_hex(hex_str):
                 vaddr = p_vaddr + (idx - p_offset)
                 break
         print(f"Found {hex_str} at offset 0x{idx:08X} (vaddr 0x{vaddr:08X} if vaddr else 'none')")
-        idx += 4
+        idx += 1
 
 if __name__ == '__main__':
     if len(sys.argv) < 2:
@@ -124,5 +129,5 @@ if __name__ == '__main__':
         read_str(int(sys.argv[2], 16), length)
     else:
         addr = int(sys.argv[1], 16)
-        cnt = int(sys.argv[2]) if len(sys.argv) > 2 else 32
+        cnt = int(sys.argv[2], 0) if len(sys.argv) > 2 else 32
         disasm(addr, cnt)

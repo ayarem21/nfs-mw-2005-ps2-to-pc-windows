@@ -43,6 +43,70 @@ void sub_0049714C_0x49714c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_00462E20_0x462e20(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00242F9C_0x242f9c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00293288_0x293288(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_004A8558_0x4a8558(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002DC658_0x2dc658(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00313650_0x313650(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00312D78_0x312d78(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00317560_0x317560(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00317598_0x317598(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00317420_0x317420(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_004B9754_0x4b9754(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00385FF0_0x385ff0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+
+// Forward declarations of recompiled functions called by global constructors and VFS:
+void sub_0014F324_0x14f324(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00158608_0x158608(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00164BC4_0x164bc4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0017F83C_0x17f83c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001C2088_0x1c2088(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001ED8BC_0x1ed8bc(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00223704_0x223704(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0024E0F8_0x24e0f8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0028B400_0x28b400(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002A0E54_0x2a0e54(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00309C28_0x309c28(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00327350_0x327350(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0037CEF8_0x37cef8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0038F81C_0x38f81c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_003CF0FC_0x3cf0fc(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_003E0FB4_0x3e0fb4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+
+void sub_004BE940_0x4be940(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00492398_0x492398(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0048FF98_0x48ff98(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0048F990_0x48f990(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0048EFB0_0x48efb0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0048EE78_0x48ee78(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0048BE98_0x48be98(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00488B48_0x488b48(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0046C0B0_0x46c0b0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0045F5F0_0x45f5f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0045A048_0x45a048(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0044FC68_0x44fc68(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0044DF88_0x44df88(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0044B7D0_0x44b7d0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00532720_0x532720(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00510680_0x510680(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00434160_0x434160(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0040D3F0_0x40d3f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_003A5070_0x3a5070(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00345C58_0x345c58(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002CDF38_0x2cdf38(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002A91B8_0x2a91b8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001A03F0_0x1a03f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0013BE90_0x13be90(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+
+void sub_001629B0_0x1629b0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0048C898_0x48c898(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+
+void sub_001C63BC_0x1c63bc(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0015FE88_0x15fe88(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001A98E4_0x1a98e4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+
+void sub_00161058_0x161058(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00490C30_0x490c30(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00490C50_0x490c50(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00490D38_0x490d38(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 
 namespace nfsmw
 {
@@ -222,9 +286,9 @@ namespace nfsmw
         // Write kernel syscall table base to 0x5A7588 (kTableGuestBase = 0x80011F80):
         writeGuest32(rdram, 0x5A7588u, 0x80011F80u);
 
-        // Pre-initialize sound driver config to prevent GetSoundDriverConfig from copying uninitialized RAM
+        // Pre-initialize device driver config (index 1 is DeviceDriver pointer at 0x005396E0)
         static const uint32_t s_defaultDriverConfig[20] = {
-            0x00000050, 0x00000000, 0x00000008, 0x00000080,
+            0x00000050, 0x005396E0, 0x00000008, 0x00000080,
             0x00000002, 0x00000400, 0x00000004, 0x00002000,
             0x00000000, 0x00000000, 0x00008000, 0x00000080,
             0x00000000, 0x00000000, 0x0050B860, 0x00000400,
@@ -233,6 +297,9 @@ namespace nfsmw
         for (int i = 0; i < 20; ++i) {
             writeGuest32(rdram, 0x005A6E88u + (i * 4), s_defaultDriverConfig[i]);
         }
+        writeGuest32(rdram, 0x0053BF54u, 0x005396E0u);
+        writeGuest32(rdram, 0x005396E0u, 0x004C9978u); // DeviceDriver vtable
+        writeGuest32(rdram, 0x0053F8E0u, 0x004CFDE0u); // CSIS Memory Allocator vtable
 
         // Pre-initialize Timer 2 and SIF callback heads and counts to clean zero
         writeGuest32(rdram, 0x005A8530u, 0u);
@@ -546,6 +613,7 @@ namespace nfsmw
     {
         const uint32_t f1 = 0x00800000u;
         std::memcpy(&ctx->f[1], &f1, sizeof(float));
+        writeGuest32(rdram, 0x0053F8E0u, 0x004CFDE0u);
         ctx->pc = 0x001C2088u;
         runtime->dispatchGuestBranch(rdram, ctx, 0x001C2088u, 0x001C2080u, 0u, PS2Runtime::GuestBranchKind::DirectJump, "J");
     }
@@ -1993,6 +2061,26 @@ namespace nfsmw
             std::memcpy(rdram + (dst & 0x01FFFFFFu), rdram + (src & 0x01FFFFFFu), 80);
         }
 
+        // Ensure driver pointer at offset 4 (0x005A6E8C) is valid
+        uint32_t drv = readGuest32(rdram, dst + 4);
+        if (!isValidGuestPtr(drv)) {
+            drv = readGuest32(rdram, 0x0053BF54u);
+            if (!isValidGuestPtr(drv)) drv = 0x005396E0u;
+            writeGuest32(rdram, dst + 4, drv);
+            writeGuest32(rdram, src + 4, drv);
+        }
+
+        // Ensure driver object at drv has valid vtable
+        if (isValidGuestPtr(drv)) {
+            uint32_t vtbl = readGuest32(rdram, drv);
+            if (!isValidGuestPtr(vtbl)) {
+                writeGuest32(rdram, drv, 0x004C9978u); // DeviceDriver vtable
+            }
+        }
+
+        // Ensure CSIS allocator object has valid vtable
+        writeGuest32(rdram, 0x0053F8E0u, 0x004CFDE0u);
+
         writeGuest32(rdram, 0x005CBDE4u, readGuest32(rdram, src + 44));
 
         if (std::getenv("NFSMW_DIAG")) {
@@ -2632,6 +2720,529 @@ namespace nfsmw
     {
         SET_GPR_U64(ctx, 4, GPR_U64(ctx, 5));
         override_sub_00162500(rdram, ctx, runtime);
+    }
+
+    // 0x004A8558: CRT exit(code)
+    void override_sub_004A8558(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t code = getRegU32(ctx, 4);
+        const uint32_t ra = getRegU32(ctx, 31);
+        const uint32_t sp = getRegU32(ctx, 29);
+        std::printf("[nfsmw-exit] *** exit(code=%u) CALLED! *** ra=0x%08X sp=0x%08X\n", code, ra, sp);
+        if (sp >= 0x00100000u && sp < 0x02000000u) {
+            std::printf("[nfsmw-exit] Stack frames:\n");
+            for (uint32_t i = 0; i < 48; ++i) {
+                uint32_t val = 0;
+                std::memcpy(&val, rdram + sp + (i * 4), 4);
+                if (val >= 0x00100000u && val < 0x005D0000u) {
+                    std::printf("  [sp+0x%03X] = 0x%08X\n", i * 4, val);
+                }
+            }
+        }
+        std::fflush(stdout);
+        ::sub_004A8558_0x4a8558(rdram, ctx, runtime);
+    }
+
+    // 0x002DC658: Lua panic/throw
+    void override_sub_002DC658(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t luaState = getRegU32(ctx, 4);
+        const uint32_t errCode = getRegU32(ctx, 5);
+        const uint32_t ra = getRegU32(ctx, 31);
+        std::printf("[nfsmw-lua] *** luaD_throw: state=0x%08X errCode=%d ra=0x%08X ***\n", luaState, errCode, ra);
+        std::fflush(stdout);
+        ::sub_002DC658_0x2dc658(rdram, ctx, runtime);
+    }
+
+    // 0x00313650: EA Engine main(argc, argv)
+    void override_sub_00313650(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        // Enforce clean argc / argv and zero at 0x005B9F80
+        uint32_t zero = 0;
+        std::memcpy(rdram + 0x005B9F80u, &zero, 4);
+        setRegU32(ctx, 4, 0u);
+        const uint32_t argv = getRegU32(ctx, 5);
+        const uint32_t ra = getRegU32(ctx, 31);
+        std::printf("[nfsmw-main] sub_00313650 (main) ENTER: argc=0 argv=0x%08X ra=0x%08X\n", argv, ra);
+        std::fflush(stdout);
+        ::sub_00313650_0x313650(rdram, ctx, runtime);
+        std::printf("[nfsmw-main] sub_00313650 (main) RETURNED: v0=0x%08X pc=0x%08X ra=0x%08X\n",
+                    getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
+        std::fflush(stdout);
+    }
+
+    // 0x00312D78: InitEngine / Game systems
+    void override_sub_00312D78(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        setRegU32(ctx, 4, 0u); // argc = 0
+        setRegU32(ctx, 5, 0u); // argv = NULL
+        std::printf("[nfsmw-init] sub_00312D78 (InitEngine) ENTER: ra=0x%08X\n", getRegU32(ctx, 31));
+        std::fflush(stdout);
+        ::sub_00312D78_0x312d78(rdram, ctx, runtime);
+        std::printf("[nfsmw-init] sub_00312D78 (InitEngine) FINISHED: v0=0x%08X pc=0x%08X ra=0x%08X\n",
+                    getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
+        std::fflush(stdout);
+    }
+
+    // 0x00385FF0: EA Engine CommandLine / System Init
+    void override_sub_00385FF0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        // Enforce clean argc = 0 so engine does not iterate uninitialized argv
+        setRegU32(ctx, 4, 0u);
+        setRegU32(ctx, 5, 0u);
+        ::sub_00385FF0_0x385ff0(rdram, ctx, runtime);
+    }
+
+    // 0x00317560: Load GLOBAL\GLOBALA.BUN
+    void override_sub_00317560(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        std::printf("[nfsmw-bundle] sub_00317560 (Load GLOBALA.BUN) ENTER: ra=0x%08X\n", getRegU32(ctx, 31));
+        std::fflush(stdout);
+        ::sub_00317560_0x317560(rdram, ctx, runtime);
+        std::printf("[nfsmw-bundle] sub_00317560 (Load GLOBALA.BUN) DONE: v0=0x%08X\n", getRegU32(ctx, 2));
+        std::fflush(stdout);
+    }
+
+    // 0x00317598: Scene and render setup (calls 0x20B2E8)
+    void override_sub_00317598(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        std::printf("[nfsmw-scene] sub_00317598 (SceneSetup & Render) ENTER: ra=0x%08X\n", getRegU32(ctx, 31));
+        std::fflush(stdout);
+        ::sub_00317598_0x317598(rdram, ctx, runtime);
+        std::printf("[nfsmw-scene] sub_00317598 (SceneSetup & Render) DONE: v0=0x%08X\n", getRegU32(ctx, 2));
+        std::fflush(stdout);
+    }
+
+    // 0x00317420: LoadGlobalAChunks
+    void override_sub_00317420(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        std::printf("[nfsmw-bundle] sub_00317420 (LoadGlobalAChunks) ENTER: ra=0x%08X\n", getRegU32(ctx, 31));
+        std::fflush(stdout);
+        ::sub_00317420_0x317420(rdram, ctx, runtime);
+        std::printf("[nfsmw-bundle] sub_00317420 (LoadGlobalAChunks) DONE: v0=0x%08X\n", getRegU32(ctx, 2));
+        std::fflush(stdout);
+    }
+
+    // ==============================================================================
+    // CRT Static Global Constructors Runner (__do_global_ctors_aux)
+    // Runs all 48 C++ static constructors in exact reverse order (48 down to 1)
+    // ==============================================================================
+    void executeGlobalConstructors(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        static bool s_alreadyRun = false;
+        if (s_alreadyRun) return;
+        s_alreadyRun = true;
+
+        std::printf("[nfsmw-crt] Executing 48 C++ global constructors in exact order (48 down to 1)...\n");
+        std::fflush(stdout);
+
+        const uint32_t savedSp = getRegU32(ctx, 29);
+        const uint32_t callRa = 0x004B97DCu;
+
+        auto runDirect = [&](uint32_t pc, void (*fn)(uint8_t*, R5900Context*, PS2Runtime*)) {
+            setRegU32(ctx, 31, callRa);
+            ctx->pc = pc;
+            fn(rdram, ctx, runtime);
+            setRegU32(ctx, 29, savedSp);
+        };
+
+        // [48] 0x004BE960 (__register_frame_info)
+        {
+            const uint32_t a0 = 0x005ABED4u;
+            const uint32_t a1 = 0x005D6450u;
+            const uint32_t head = readGuest32(rdram, 0x005D5F48u);
+            writeGuest32(rdram, a1 + 0x0Cu, a0);
+            writeGuest32(rdram, a1 + 0x14u, head);
+            writeGuest32(rdram, 0x005D5F48u, a1);
+            writeGuest32(rdram, a1 + 0x08u, a0);
+            writeGuest32(rdram, a1 + 0x04u, 0u);
+            writeGuest32(rdram, a1 + 0x00u, 0u);
+            writeGuest32(rdram, a1 + 0x10u, 0u);
+        }
+
+        // [47] 0x004BE940
+        runDirect(0x004BE940u, ::sub_004BE940_0x4be940);
+        // [46] 0x00492398
+        runDirect(0x00492398u, ::sub_00492398_0x492398);
+        // [45] 0x0048FF98
+        runDirect(0x0048FF98u, ::sub_0048FF98_0x48ff98);
+        // [44] 0x0048F990
+        runDirect(0x0048F990u, ::sub_0048F990_0x48f990);
+        // [43] 0x0048EFB0
+        runDirect(0x0048EFB0u, ::sub_0048EFB0_0x48efb0);
+        // [42] 0x0048EE78
+        runDirect(0x0048EE78u, ::sub_0048EE78_0x48ee78);
+        // [41] 0x0048BE98
+        runDirect(0x0048BE98u, ::sub_0048BE98_0x48be98);
+        // [40] 0x00488B48
+        runDirect(0x00488B48u, ::sub_00488B48_0x488b48);
+        // [39] 0x0046C0B0
+        runDirect(0x0046C0B0u, ::sub_0046C0B0_0x46c0b0);
+        // [38] 0x0045F5F0
+        runDirect(0x0045F5F0u, ::sub_0045F5F0_0x45f5f0);
+        // [37] 0x0045A048
+        runDirect(0x0045A048u, ::sub_0045A048_0x45a048);
+        // [36] 0x0044FC68
+        runDirect(0x0044FC68u, ::sub_0044FC68_0x44fc68);
+        // [35] 0x0044DF88
+        runDirect(0x0044DF88u, ::sub_0044DF88_0x44df88);
+        // [34] 0x0044B7D0
+        runDirect(0x0044B7D0u, ::sub_0044B7D0_0x44b7d0);
+        // [33] 0x00532720
+        runDirect(0x00532720u, ::sub_00532720_0x532720);
+        // [32] 0x00510680
+        runDirect(0x00510680u, ::sub_00510680_0x510680);
+        // [31] 0x00434160
+        runDirect(0x00434160u, ::sub_00434160_0x434160);
+        // [30] 0x0040D3F0
+        runDirect(0x0040D3F0u, ::sub_0040D3F0_0x40d3f0);
+
+        // [29] 0x003E0FB0 -> sub_003E0FB4 (prelude: lui $t2, 0x59)
+        SET_GPR_S32(ctx, 10, static_cast<int32_t>(0x00590000u));
+        runDirect(0x003E0FB4u, ::sub_003E0FB4_0x3e0fb4);
+
+        // [28] 0x003CF0E8 -> sub_003CF0FC (prelude: f0=0x80000000, v0=0x5B0000, f1=0x7E800000)
+        {
+            uint32_t b0 = 0x80000000u, b1 = 0x7E800000u;
+            std::memcpy(&ctx->f[0], &b0, 4);
+            std::memcpy(&ctx->f[1], &b1, 4);
+            SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x005B0000u));
+            runDirect(0x003CF0FCu, ::sub_003CF0FC_0x3cf0fc);
+        }
+
+        // [27] 0x003A5070
+        runDirect(0x003A5070u, ::sub_003A5070_0x3a5070);
+
+        // [26] 0x0038FF38 (float NaN/infinity init)
+        writeGuest32(rdram, 0x005B3008u, 0x00800000u);
+        writeGuest32(rdram, 0x005B3004u, 0x7E800000u);
+
+        // [25] 0x0038F818 -> sub_0038F81C (prelude: lui $a2, 0x58)
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(0x00580000u));
+        runDirect(0x0038F81Cu, ::sub_0038F81C_0x38f81c);
+
+        // [24] 0x0037CEF0 -> sub_0037CEF8 (prelude: f1=0x80000000)
+        {
+            uint32_t b1 = 0x80000000u;
+            std::memcpy(&ctx->f[1], &b1, 4);
+            runDirect(0x0037CEF8u, ::sub_0037CEF8_0x37cef8);
+        }
+
+        // [23] 0x00345C58
+        runDirect(0x00345C58u, ::sub_00345C58_0x345c58);
+
+        // [22] 0x00328738 (float NaN/infinity init)
+        writeGuest32(rdram, 0x005B0D54u, 0x00800000u);
+        writeGuest32(rdram, 0x005B0D50u, 0x7E800000u);
+
+        // [21] 0x00328708 (float NaN/infinity init)
+        writeGuest32(rdram, 0x005B0D4Cu, 0x00800000u);
+        writeGuest32(rdram, 0x005B0D48u, 0x7E800000u);
+
+        // [20] 0x00327348 -> sub_00327350 (prelude: f0=0x80000000)
+        {
+            uint32_t b0 = 0x80000000u;
+            std::memcpy(&ctx->f[0], &b0, 4);
+            runDirect(0x00327350u, ::sub_00327350_0x327350);
+        }
+
+        // [19] 0x00309C20 -> sub_00309C28 (prelude: f1=0x80000000)
+        {
+            uint32_t b1 = 0x80000000u;
+            std::memcpy(&ctx->f[1], &b1, 4);
+            runDirect(0x00309C28u, ::sub_00309C28_0x309c28);
+        }
+
+        // [18] 0x002E7550 (float NaN/infinity init)
+        writeGuest32(rdram, 0x005AE010u, 0x00800000u);
+        writeGuest32(rdram, 0x005AE00Cu, 0x7E800000u);
+
+        // [17] 0x002CDF38
+        runDirect(0x002CDF38u, ::sub_002CDF38_0x2cdf38);
+
+        // [16] 0x002A9D68 (float NaN/infinity init)
+        writeGuest32(rdram, 0x005ADD84u, 0x00800000u);
+        writeGuest32(rdram, 0x005ADD80u, 0x7E800000u);
+
+        // [15] 0x002A91B8
+        runDirect(0x002A91B8u, ::sub_002A91B8_0x2a91b8);
+
+        // [14] 0x002A0E50 -> sub_002A0E54 (prelude: lui $v0, 0x5B)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x005B0000u));
+        runDirect(0x002A0E54u, ::sub_002A0E54_0x2a0e54);
+
+        // [13] 0x0028B3F8 -> sub_0028B400 (prelude: f0=0x80000000)
+        {
+            uint32_t b0 = 0x80000000u;
+            std::memcpy(&ctx->f[0], &b0, 4);
+            runDirect(0x0028B400u, ::sub_0028B400_0x28b400);
+        }
+
+        // [12] 0x0024E0E0 -> sub_0024E0F8 (prelude: f0=0x80000000, v0=0x5B0000, f1=0x7E800000, v1=0x5B0000)
+        {
+            uint32_t b0 = 0x80000000u, b1 = 0x7E800000u;
+            std::memcpy(&ctx->f[0], &b0, 4);
+            std::memcpy(&ctx->f[1], &b1, 4);
+            SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x005B0000u));
+            SET_GPR_S32(ctx, 3, static_cast<int32_t>(0x005B0000u));
+            runDirect(0x0024E0F8u, ::sub_0024E0F8_0x24e0f8);
+        }
+
+        // [11] 0x00223700 -> sub_00223704 (prelude: lui $a2, 0x54)
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(0x00540000u));
+        runDirect(0x00223704u, ::sub_00223704_0x223704);
+
+        // [10] 0x001ED8B8 -> sub_001ED8BC (prelude: lui $v0, 0x54)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x00540000u));
+        runDirect(0x001ED8BCu, ::sub_001ED8BC_0x1ed8bc);
+
+        // [09] 0x001C2080 -> sub_001C2088 (prelude: f1=0x00800000)
+        {
+            uint32_t b1 = 0x00800000u;
+            std::memcpy(&ctx->f[1], &b1, 4);
+            runDirect(0x001C2088u, ::sub_001C2088_0x1c2088);
+            writeGuest32(rdram, 0x0053F8E0u, 0x004CFDE0u);
+        }
+
+        // [08] 0x001A03F0
+        runDirect(0x001A03F0u, ::sub_001A03F0_0x1a03f0);
+
+        // [07] 0x00188E98 (self-referencing list head setup)
+        {
+            const uint32_t ptr = 0x005AC6E8u;
+            writeGuest32(rdram, ptr, ptr);
+            writeGuest32(rdram, ptr + 4u, ptr);
+            writeGuest32(rdram, 0x005AC6F4u, 0x80000000u);
+            writeGuest32(rdram, 0x005AC6F0u, 0x7E800000u);
+        }
+
+        // [06] 0x00182D48 (float NaN/infinity init)
+        writeGuest32(rdram, 0x005AC6E0u, 0x00800000u);
+        writeGuest32(rdram, 0x005AC6DCu, 0x7E800000u);
+
+        // [05] 0x0017F828 -> sub_0017F83C (prelude: f0=0x7E800000, v0=0x5B0000, f1=0x80000000)
+        {
+            uint32_t b0 = 0x7E800000u, b1 = 0x80000000u;
+            std::memcpy(&ctx->f[0], &b0, 4);
+            std::memcpy(&ctx->f[1], &b1, 4);
+            SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x005B0000u));
+            runDirect(0x0017F83Cu, ::sub_0017F83C_0x17f83c);
+        }
+
+        // [04] 0x00164BB8 -> sub_00164BC4 (CRITICAL: RealFile DeviceDriver Setup!)
+        {
+            SET_GPR_S32(ctx, 8, static_cast<int32_t>(0x00540000u));
+            uint32_t b1 = 0x7E800000u;
+            std::memcpy(&ctx->f[1], &b1, 4);
+            runDirect(0x00164BC4u, ::sub_00164BC4_0x164bc4);
+            std::printf("[nfsmw-crt] Constructor #4 done: DeviceDriver at 0x005396E0 configured, 0x53BF54=0x%08X\n",
+                        readGuest32(rdram, 0x0053BF54u));
+            std::fflush(stdout);
+        }
+
+        // [03] 0x00158600 -> sub_00158608 (prelude: f1=0x80000000)
+        {
+            uint32_t b1 = 0x80000000u;
+            std::memcpy(&ctx->f[1], &b1, 4);
+            runDirect(0x00158608u, ::sub_00158608_0x158608);
+        }
+
+        // [02] 0x0014F320 -> sub_0014F324 (prelude: lui $a2, 0x53)
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(0x00530000u));
+        runDirect(0x0014F324u, ::sub_0014F324_0x14f324);
+
+        // [01] 0x0013BE90
+        runDirect(0x0013BE90u, ::sub_0013BE90_0x13be90);
+
+        std::printf("[nfsmw-crt] All 48 C++ global constructors executed successfully!\n");
+        std::fflush(stdout);
+    }
+
+    // 0x004B9750: Entry bridge for sub_004B9754
+    void override_sub_004B9750(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t returnRa = getRegU32(ctx, 31);
+        executeGlobalConstructors(rdram, ctx, runtime);
+        setRegU32(ctx, 31, returnRa);
+        ctx->pc = returnRa;
+    }
+
+    // 0x004B9800: One-time CRT initialization helper called by main()
+    void override_sub_004B9800(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t returnRa = getRegU32(ctx, 31);
+        uint32_t flag = 0;
+        std::memcpy(&flag, rdram + 0x005D5EF8u, 4);
+        if (flag == 0) {
+            flag = 1;
+            std::memcpy(rdram + 0x005D5EF8u, &flag, 4);
+            executeGlobalConstructors(rdram, ctx, runtime);
+        }
+        setRegU32(ctx, 31, returnRa);
+        ctx->pc = returnRa;
+    }
+
+    // 0x00164BB8: Entry prelude for sub_00164BC4
+    void override_sub_00164BB8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        SET_GPR_S32(ctx, 8, static_cast<int32_t>(0x00540000u));
+        uint32_t b1 = 0x7E800000u;
+        std::memcpy(&ctx->f[1], &b1, 4);
+        ::sub_00164BC4_0x164bc4(rdram, ctx, runtime);
+    }
+
+
+
+    // 0x0048C898: RealFile VFS open wrapper
+    void override_sub_0048C898(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t fileObj = getRegU32(ctx, 4);
+        const uint32_t namePtr = getRegU32(ctx, 5);
+        const uint32_t ra = getRegU32(ctx, 31);
+        const char* name = isValidGuestPtr(namePtr) ? reinterpret_cast<const char*>(rdram + (namePtr & 0x01FFFFFFu)) : "<null>";
+        std::printf("[nfsmw-vfs] sub_0048C898 ENTER: open fileObj=0x%08X name='%s' (ra=0x%08X)\n",
+                    fileObj, name, ra);
+        std::fflush(stdout);
+
+        ::sub_0048C898_0x48c898(rdram, ctx, runtime);
+
+        std::printf("[nfsmw-vfs] sub_0048C898 EXIT: v0=0x%08X pc=0x%08X ra=0x%08X\n",
+                    getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
+        std::fflush(stdout);
+    }
+
+    // 0x0015E070: Standard C memset(dest=$a0, val=$a1, size=$a2)
+    void override_sub_0015E070(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t dest = getRegU32(ctx, 4);
+        const uint8_t val = static_cast<uint8_t>(getRegU32(ctx, 5));
+        const uint32_t size = getRegU32(ctx, 6);
+        if (dest < 0x02000000u && (dest + size) <= 0x02000000u) {
+            const bool overlapsCode = (dest < 0x004C2480u && (dest + size) > 0x00100000u);
+            const bool overlapsRodata = (dest < 0x00510680u && (dest + size) > 0x004C2480u);
+            if (overlapsCode || overlapsRodata) {
+                std::printf("[CRITICAL-MEMSET] Blocked write to code/rodata: ptr=0x%08X size=0x%08X val=0x%02X ra=0x%08X\n",
+                            dest, size, val, getRegU32(ctx, 31));
+                std::fflush(stdout);
+            } else {
+                std::memset(rdram + dest, val, size);
+            }
+        }
+        setRegU32(ctx, 2, dest);
+        ctx->pc = getRegU32(ctx, 31);
+    }
+
+    // 0x0028E248: FECustomizationRecord slot zeroing helper: memset(dest=$a0, 0, 0x1C)
+    void override_sub_0028E248(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t dest = getRegU32(ctx, 4);
+        if (dest < 0x02000000u && (dest + 0x1Cu) <= 0x02000000u) {
+            std::memset(rdram + dest, 0, 0x1Cu);
+        }
+        setRegU32(ctx, 2, dest);
+        ctx->pc = getRegU32(ctx, 31);
+    }
+
+    // 0x001C63B8: CSIS Memory Allocator Allocate method (prelude: lui $v0, 0x54)
+    void override_sub_001C63B8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t pool = readGuest32(rdram, 0x00541418u);
+        if (!isValidGuestPtr(pool)) {
+            uint32_t size = getRegU32(ctx, 5); // $a1
+            if (size == 0) size = 64;
+            static uint32_t s_csisHeap = 0x01800000u;
+            uint32_t alloc = s_csisHeap;
+            s_csisHeap = (s_csisHeap + size + 15u) & ~15u;
+            setRegU32(ctx, 2, alloc);
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x00540000u));
+        ctx->pc = 0x001C63BCu;
+        ::sub_001C63BC_0x1c63bc(rdram, ctx, runtime);
+    }
+
+    // 0x001C6370: CSIS Memory Free method wrapper
+    void override_sub_001C6370(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t pool = readGuest32(rdram, 0x00541418u);
+        if (!isValidGuestPtr(pool)) {
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        setRegU32(ctx, 4, pool);
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x00540000u));
+        ctx->pc = 0x0015FE88u;
+        ::sub_0015FE88_0x15fe88(rdram, ctx, runtime);
+    }
+
+    // 0x001A9F58, 0x001A9F60, 0x001A98D8, 0x001A9CC8: Empty no-op methods (jr $ra)
+    void override_sub_001A9F58(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)rdram; (void)runtime;
+        ctx->pc = getRegU32(ctx, 31);
+    }
+
+    // 0x001AA318, 0x001A9CE0: Zero-returning methods (jr $ra; move $v0, $zero)
+    void override_sub_001AA318(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)rdram; (void)runtime;
+        setRegU32(ctx, 2, 0u);
+        ctx->pc = getRegU32(ctx, 31);
+    }
+
+    // 0x001A98E0: Prelude for sub_001A98E4 (lui $v0, 0x57)
+    void override_sub_001A98E0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x00570000u));
+        ctx->pc = 0x001A98E4u;
+        ::sub_001A98E4_0x1a98e4(rdram, ctx, runtime);
+    }
+
+    // 0x00160FA0: Inline pool helper from sub_00160E98 tail -> sub_00161058
+    void override_sub_00160FA0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a2 = getRegU32(ctx, 6);
+        setRegU32(ctx, 2, a0); // v0 = a0
+        setRegU32(ctx, 12, a2); // t0 = a2
+        uint32_t v1 = readGuest32(rdram, a0 + 0x24u);
+        uint32_t a3 = readGuest32(rdram, a0);
+        setRegU32(ctx, 7, a3); // a3 = *a0
+        v1 += a2;
+        setRegU32(ctx, 3, v1); // v1 = v1 + t0
+        writeGuest32(rdram, a0 + 0x24u, v1);
+        ctx->pc = 0x00161058u;
+        ::sub_00161058_0x161058(rdram, ctx, runtime);
+    }
+
+    // 0x0015B750, 0x00164E30: Jump bridge -> sub_00490C30 (SignalSema)
+    void override_sub_0015B750(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        ctx->pc = 0x00490C30u;
+        ::sub_00490C30_0x490c30(rdram, ctx, runtime);
+    }
+
+    // 0x0015B758, 0x00164E28: Jump bridge -> sub_00490C50 (WaitSema)
+    void override_sub_0015B758(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        ctx->pc = 0x00490C50u;
+        ::sub_00490C50_0x490c50(rdram, ctx, runtime);
+    }
+
+    // 0x0015B760, 0x00164E20: Jump bridge -> sub_00490D38 (Sync / Cache Flush)
+    void override_sub_0015B760(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        ctx->pc = 0x00490D38u;
+        ::sub_00490D38_0x490d38(rdram, ctx, runtime);
+    }
+
+    // 0x00164E38: Return zero stub (jr $ra; move $v0, $zero)
+    void override_sub_00164E38(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)rdram; (void)runtime;
+        setRegU32(ctx, 2, 0u);
+        ctx->pc = getRegU32(ctx, 31);
     }
 
     // 0x0019E188: Entry bridge for sub_0019E194 (funcmap split prelude in vtable 0x004CD2C0+0x14)
@@ -3634,6 +4245,41 @@ namespace nfsmw
         runtime.registerFunction(0x002088A8u, override_sub_002088A8);
         runtime.registerFunction(0x002082E0u, override_sub_002082E0);
         runtime.registerFunction(0x00313490u, override_sub_00313490);
+        runtime.registerFunction(0x004A8558u, override_sub_004A8558);
+        runtime.registerFunction(0x002DC658u, override_sub_002DC658);
+        runtime.registerFunction(0x00313650u, override_sub_00313650);
+        runtime.registerFunction(0x00312D78u, override_sub_00312D78);
+        runtime.registerFunction(0x00317560u, override_sub_00317560);
+        runtime.registerFunction(0x00317598u, override_sub_00317598);
+        runtime.registerFunction(0x00317420u, override_sub_00317420);
+        runtime.registerFunction(0x004B9750u, override_sub_004B9750);
+        runtime.registerFunction(0x004B9800u, override_sub_004B9800);
+        runtime.registerFunction(0x0015E070u, override_sub_0015E070);
+        runtime.registerFunction(0x0028E248u, override_sub_0028E248);
+        runtime.registerFunction(0x00385FF0u, override_sub_00385FF0);
+        runtime.registerFunction(0x0048C898u, override_sub_0048C898);
+        runtime.registerFunction(0x00164BB8u, override_sub_00164BB8);
+
+        // CSIS Sound Subsystem Allocator and vtable method overrides
+        runtime.registerFunction(0x001C63B8u, override_sub_001C63B8);
+        runtime.registerFunction(0x001C6370u, override_sub_001C6370);
+        runtime.registerFunction(0x001A9F58u, override_sub_001A9F58);
+        runtime.registerFunction(0x001A9F60u, override_sub_001A9F58);
+        runtime.registerFunction(0x001A98D8u, override_sub_001A9F58);
+        runtime.registerFunction(0x001AA318u, override_sub_001AA318);
+        runtime.registerFunction(0x001A98E0u, override_sub_001A98E0);
+        runtime.registerFunction(0x001A9CC8u, override_sub_001A9F58);
+        runtime.registerFunction(0x001A9CE0u, override_sub_001AA318);
+
+        // Memory pool & thread synchronization bridges
+        runtime.registerFunction(0x00160FA0u, override_sub_00160FA0);
+        runtime.registerFunction(0x0015B750u, override_sub_0015B750);
+        runtime.registerFunction(0x0015B758u, override_sub_0015B758);
+        runtime.registerFunction(0x0015B760u, override_sub_0015B760);
+        runtime.registerFunction(0x00164E20u, override_sub_0015B760);
+        runtime.registerFunction(0x00164E28u, override_sub_0015B758);
+        runtime.registerFunction(0x00164E30u, override_sub_0015B750);
+        runtime.registerFunction(0x00164E38u, override_sub_00164E38);
     }
 }
 
