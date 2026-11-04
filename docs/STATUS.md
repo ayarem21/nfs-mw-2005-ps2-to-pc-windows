@@ -131,6 +131,24 @@
     - Verified archive structure: all 1,497 chunk descriptors in `ZDIR.BIN` use uppercase `DJB2` hashing (`GLOBAL\GLOBALA.BUN` -> `0x4C815791`, located in `ZZDATA2.BIN` at sector offset 197,376, size 61,684 bytes).
     - Created `tools/zdir_tool.py` for inspection and extraction of chunks from `ZZDATA0..3.BIN`.
 
+### [2026-11-04] Virtual Deallocator 0x162A48 Resolved, FEnG UI Boot Progression & Phase 4 Diagnostics
+- **Missing Target `0x00162A48` Resolved:**
+  - Resolved runtime abort `[guest-branch:missing-target] kind=IndirectCall op=JALR source=0x48e8f4 target=0x162a48`.
+  - Disassembled `0x1629B0` to `0x162A60` using `tools/mips_disasm.py`. Discovered `0x162A48` is an 8-byte virtual deallocator wrapper (`move $a0, $a1; j MemoryPool::Free` / `0x162500`).
+  - Implemented `override_sub_00162A48` in `src/nfs_overrides.cpp` and registered with `runtime.registerFunction(0x00162A48u, override_sub_00162A48)`.
+  - Result: `logs/ejecutar_err.log` is completely clean with zero missing targets or unhandled exceptions.
+- **Engine Progression & FEnG UI Boot:**
+  - Game ran continuously through 1680+ ticks (28+ seconds at 60 FPS) without crashing.
+  - Main thread (`id=1`) initialized memory pools, SIF RPCs (FILEIO, CDVD, Sound, MC), joylog, environment lighting, and EA's FEnG UI system.
+  - Verified successful registration of FEnG property schemas: `Position`, `Rotation`, `Size`, `Upper Left`, `Lower Right`, `Image`, `CBV Image`, `Anim Image`.
+  - Audio worker threads (`id=2`, `id=3`) cleanly idling on semaphores (`id=9`, `id=10`).
+- **Phase 4 Graphics & Presentation Verification:**
+  - Verified GS registers: `dispfb1=0x11000` (FBP=0, FBW=8 -> 512px, PSM=CT32), `display1=0x1bfa000203228c`.
+  - Verified presentation pipeline: Raylib window at 640x448 with OpenGL 3.3 context on NVIDIA GeForce RTX 4060 GPU.
+  - `copyLatchedHostPresentationFrame` and `GSCpuBackend::Present` successfully produce and upload 512x448 frames (`[frame:upload] size=512x448`) every tick.
+  - Identified `.vutext` section in `SLES_538.57` at `0x004BE9C0` (14,976 bytes) and 9 `.DVP.overlay` blocks.
+  - Located main render dispatcher in ELF: `sub_0020B2E8` (10,760 bytes), which configures 24 view passes and executes the per-frame flip (`0x0020DAFC: jal 0x2088a8`).
+
 ---
 
 ## 3. Next Steps

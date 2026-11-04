@@ -39,6 +39,8 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Complete EE thread scheduler initialization and early IOP RPC handshakes (`sceSifInitRpc`).
 - [x] Implement native `override_printf` and `ps2recomp-vfs-stdio.patch` to route game logging to host stdout and eliminate `sub_0015E548` bottleneck.
 - [x] Verify execution passes early engine subsystems to start the game loop (`[run:tick] tick=120..3000+`).
+- [x] Resolve virtual deallocator wrapper `0x00162A48` (`MemoryPool::Free`), eliminating all guest missing branch target crashes.
+- [x] Complete boot progression into EA FEnG UI subsystem with property schema registrations.
 
 ---
 
@@ -54,9 +56,12 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 4: Graphics, GS & Presentation 🟡 (Initialized)
+## Phase 4: Graphics, GS & Presentation 🟡 (Active / In Progress)
 - [x] Host window creation via Desktop GLFW / Win32 backend with OpenGL device context.
 - [x] GPU hardware detection verified: NVIDIA GeForce RTX 4060 Laptop GPU.
+- [x] Presentation pipeline verified: `copyLatchedHostPresentationFrame` and `GSCpuBackend::Present` running at 512x448 @ 60 FPS.
+- [x] Vector microcode identified: `.vutext` segment at `0x004BE9C0` (14,976 bytes) and 9 `.DVP.overlay` blocks.
+- [x] Engine render dispatcher identified: `sub_0020B2E8` (10,760 bytes) configuring 24 view passes and per-frame flip (`0x0020DAFC`).
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.

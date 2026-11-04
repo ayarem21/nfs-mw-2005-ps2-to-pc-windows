@@ -2627,6 +2627,13 @@ namespace nfsmw
         override_sub_00162500(rdram, ctx, runtime);
     }
 
+    // 0x00162A48: Virtual deallocator wrapper (move $a0, $a1; j MemoryPool::Free)
+    void override_sub_00162A48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        SET_GPR_U64(ctx, 4, GPR_U64(ctx, 5));
+        override_sub_00162500(rdram, ctx, runtime);
+    }
+
     // 0x0019E188: Entry bridge for sub_0019E194 (funcmap split prelude in vtable 0x004CD2C0+0x14)
     void override_sub_0019E188(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
@@ -3613,6 +3620,7 @@ namespace nfsmw
 
         // Frame timing & pacing overrides
         runtime.registerFunction(0x001CA600u, override_sub_001CA600);
+        runtime.registerFunction(0x00162A48u, override_sub_00162A48);
         runtime.registerFunction(0x00162A50u, override_sub_00162A50);
         runtime.registerFunction(0x0043FE6Cu, override_sub_0043FE6C);
         runtime.registerFunction(0x0043FE78u, override_sub_0043FE78);
