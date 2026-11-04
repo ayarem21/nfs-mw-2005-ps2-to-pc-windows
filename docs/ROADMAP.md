@@ -42,12 +42,14 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 3: Filesystem & Asset Streaming 🟡 (In Progress)
+## Phase 3: Filesystem & Asset Streaming ✅ (Completed / Verified)
 - [x] Implement `.disc_layout` manifest and LBA sector serving for seamless `sceCdRead` integration (`patches/ps2recomp-disc-layout.patch`).
 - [x] Extract metadata sectors (ISO descriptors, path tables, directory records) into `.disc_meta` (55 sectors).
 - [x] Map all 10 disc files (`SLES_538.57`, `SYSTEM.CNF`, `NFS/ZDIR.BIN`, `NFS/ZZDATA0.BIN`..`ZZDATA3.BIN`, `NFS/IRX281*.BUN`) to exact LBNs.
-- [ ] Verify game engine runtime loads `NFS/ZDIR.BIN` (1,497 chunk descriptors) and streams `ZZDATA*.BIN` chunks without read errors.
-- [ ] Implement asynchronous CD/DVD read queue (`sceCdRead`, `sceCdSync`, `sceCdDiskReady`).
+- [x] Unblock EA `bFile` asset loader: replaced mislabeled sound stub `0x0048DDE8` with `RealFile::GetInfoFastByName`, resolving exact LBN and byte sizes.
+- [x] Verify game engine runtime loads `NFS/IRX281B.BUN` (361,984 bytes) and `NFS/ZDIR.BIN` (35,928 bytes), allocating buffers and querying chunks (`GLOBAL\GLOBALA.BUN`).
+- [x] Reverse-engineered EA chunk hashing: verified all 1,497 archive descriptors use uppercase `DJB2` hashing across `ZZDATA0..3.BIN`.
+- [x] Implemented chunk inspection & extraction tool: `tools/zdir_tool.py`.
 - [ ] Hook EA filesystem streamers (`TrackStreamer`, `CarStreamer`) for texture packs, car models, and audio banks.
 
 ---

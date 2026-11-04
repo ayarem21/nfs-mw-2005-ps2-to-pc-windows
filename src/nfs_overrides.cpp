@@ -2060,7 +2060,7 @@ namespace nfsmw
         ctx->pc = ra;
     }
 
-    // 0x0048DDE8: SoundStream_OpenFile(name, flags, outInfo, outHandle)
+    // 0x0048DDE8: RealFile::GetInfoFastByName(name, flags, outLocation, outSize)
     void override_sub_0048DDE8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         (void)runtime;
@@ -2069,26 +2069,85 @@ namespace nfsmw
         const uint32_t outInfo = getRegU32(ctx, 6);
         const uint32_t outHandle = getRegU32(ctx, 7);
         const uint32_t ra = getRegU32(ctx, 31);
-        if (std::getenv("NFSMW_DIAG")) {
-            char nameBuf[64] = {0};
-            if (isValidGuestPtr(namePtr)) {
-                for (size_t i = 0; i < 63; ++i) {
-                    char c = static_cast<char>(rdram[(namePtr + i) & 0x01FFFFFFu]);
-                    if (!c) break;
-                    nameBuf[i] = (c >= 32 && c <= 126) ? c : '?';
-                }
+
+        char nameBuf[128] = {0};
+        if (isValidGuestPtr(namePtr)) {
+            for (size_t i = 0; i < sizeof(nameBuf) - 1; ++i) {
+                char c = static_cast<char>(rdram[(namePtr + i) & 0x01FFFFFFu]);
+                if (!c) break;
+                nameBuf[i] = (c >= 32 && c <= 126) ? c : '?';
             }
-            std::printf("[nfsmw-sound] sub_0048DDE8 (SoundStream_OpenFile, name='%s', flags=0x%08X, ra=0x%08X)\n",
-                        nameBuf, flags, ra);
+        }
+
+        // Normalize path: strip prefix, convert to lowercase and '/' slashes
+        char normBuf[128] = {0};
+        size_t n = 0;
+        const char* p = nameBuf;
+        if (std::strncmp(p, "cdrom0:", 7) == 0 || std::strncmp(p, "cdrom1:", 7) == 0) p += 7;
+        else if (std::strncmp(p, "cdrom:", 6) == 0) p += 6;
+        while (*p == '\\' || *p == '/') p++;
+        for (; *p && n < sizeof(normBuf) - 1; ++p) {
+            char c = *p;
+            if (c == '\\') c = '/';
+            else if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+            normBuf[n++] = c;
+        }
+
+        // Look up against known disc layout catalog
+        uint64_t loc = 0;
+        uint64_t size = 0;
+        bool found = false;
+
+        struct KnownDiscFile {
+            const char* path;
+            uint32_t lbn;
+            uint64_t bytes;
+        };
+        static const KnownDiscFile s_discFiles[] = {
+            {"sles_538.57", 194, 4944336ull},
+            {"system.cnf", 193, 57ull},
+            {"nfs/irx281a.bun", 2609, 422784ull},
+            {"nfs/irx281b.bun", 2816, 361984ull},
+            {"nfs/zdir.bin", 2993, 35928ull},
+            {"nfs/zzdata0.bin", 3011, 1011668992ull},
+            {"nfs/zzdata1.bin", 496991, 998379520ull},
+            {"nfs/zzdata2.bin", 984481, 952168448ull},
+            {"nfs/zzdata3.bin", 1449407, 1130661888ull},
+            {"nfs/movies/psa.tgz", 2002161, 3350438ull}
+        };
+
+        for (const auto& f : s_discFiles) {
+            if (std::strcmp(normBuf, f.path) == 0) {
+                loc = static_cast<uint64_t>(f.lbn) * 2048ull;
+                size = f.bytes;
+                found = true;
+                break;
+            }
+        }
+
+        if (std::getenv("NFSMW_DIAG")) {
+            std::printf("[nfsmw-file] RealFile::GetInfoFastByName('%s', flags=0x%08X) -> found=%d, loc=%llu, size=%llu (ra=0x%08X)\n",
+                        nameBuf, flags, found ? 1 : 0, static_cast<unsigned long long>(loc), static_cast<unsigned long long>(size), ra);
             std::fflush(stdout);
         }
-        if (isValidGuestPtr(outInfo)) {
-            writeGuest64(rdram, outInfo, 0ull);
+
+        if (found) {
+            if (isValidGuestPtr(outInfo)) {
+                writeGuest64(rdram, outInfo, loc);
+            }
+            if (isValidGuestPtr(outHandle)) {
+                writeGuest64(rdram, outHandle, size);
+            }
+            setReturnU32(ctx, 1u);
+        } else {
+            if (isValidGuestPtr(outInfo)) {
+                writeGuest64(rdram, outInfo, 0ull);
+            }
+            if (isValidGuestPtr(outHandle)) {
+                writeGuest64(rdram, outHandle, 0ull);
+            }
+            setReturnU32(ctx, 0u);
         }
-        if (isValidGuestPtr(outHandle)) {
-            writeGuest64(rdram, outHandle, 0ull);
-        }
-        setReturnU32(ctx, 0u);
         ctx->pc = ra;
     }
 

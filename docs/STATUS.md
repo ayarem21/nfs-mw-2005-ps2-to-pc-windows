@@ -124,15 +124,20 @@
     - `.disc_meta`: 55 metadata sectors (ISO descriptors, path tables, directories).
   - Developed `patches/ps2recomp-disc-layout.patch` to load `.disc_layout` and `.disc_meta` on runtime start and route low-level LBN sector requests in `readCdSectors` without unpacking files into fake directories.
   - Runtime successfully compiled with `ps2recomp-disc-layout.patch`.
+  - **Major Breakthrough in Asset Streaming (`RealFile::GetInfoFastByName`):**
+    - Identified that `0x0048DDE8` is `RealFile::GetInfoFastByName`, which was previously misidentified as a sound stream stub returning 0 (file not found).
+    - Replaced the stub in `src/nfs_overrides.cpp` with exact sector offset and size mapping from the disc catalog.
+    - Verified execution: engine successfully locates `NFS\IRX281B.BUN` (361,984 bytes) and `NFS\ZDIR.BIN` (35,928 bytes), allocates their RAM buffers, and progresses to requesting game chunks (`GLOBAL\GLOBALA.BUN`).
+    - Verified archive structure: all 1,497 chunk descriptors in `ZDIR.BIN` use uppercase `DJB2` hashing (`GLOBAL\GLOBALA.BUN` -> `0x4C815791`, located in `ZZDATA2.BIN` at sector offset 197,376, size 61,684 bytes).
+    - Created `tools/zdir_tool.py` for inspection and extraction of chunks from `ZZDATA0..3.BIN`.
 
 ---
 
 ## 3. Next Steps
-1. **Verification of CDVD Asset Streaming:** Run `ejecutar.ps1` to observe `InitBigFiles` (`0x00346988`) reading `ZDIR.BIN` and loading initial game chunks from `ZZDATA0.BIN`.
-2. **Phase 4: Graphics & Presentation (GIF/DMA & VU1):**
+1. **Phase 4: Graphics & Presentation (GIF/DMA & VU1):**
    - Translate VU0/VU1 microcode (`.vutext`) using ahead-of-time translator `tools/vu1/vu1n_gen.py`.
    - Wire PATH3 GIF packet parsing to OpenGL render targets to display intro logos and front-end menus.
-3. **Phase 5: Controller Input:** Implement `libpad2` DualShock 2 packet assembler hooked to XInput / Raylib window controls (`gow_pad2_packet.h` approach).
-4. **Phase 6: Audio Streaming:** Route `NFS/IRX281*.BUN` audio streaming banks and SPU2 voices to the active Miniaudio WASAPI backend.
+2. **Phase 5: Controller Input:** Implement `libpad2` DualShock 2 packet assembler hooked to XInput / Raylib window controls (`gow_pad2_packet.h` approach).
+3. **Phase 6: Audio Streaming:** Route `NFS/IRX281*.BUN` audio streaming banks and SPU2 voices to the active Miniaudio WASAPI backend.
 
 
