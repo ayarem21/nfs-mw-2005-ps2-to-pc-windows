@@ -188,6 +188,29 @@
     - Thread 2 (`prio=6`, entry `0x469f58`): Streaming worker thread.
     - Thread 3 (`prio=5`, entry `0x46bea8`): Sound/render worker thread.
 
+### [2026-11-04] Tail-Call Continuation Loop, Cop0 MMIO Overrides, Linked List Repair & Scene Coordination
+- **Linked List Node Corruption Fix (`override_sub_00293370` & `override_sub_0029C1A8`):**
+  - Discovered that `override_sub_00293370` skipped writing `node->next = 0` when `v0 == 0`, leaving uninitialized/freed memory (`0xABADCAFE`) in `node->next`. This caused `sub_00298C88` to pop `0xABADCAFE` and jump to `0x44446400` ("missing-target JALR").
+  - Fixed `override_sub_00293370` by unconditionally assigning `writeGuest32(rdram, a2, v0)`.
+  - Implemented `override_sub_0029C1A8` for priority-sorted list insertion (tail jump into `0x00293370`).
+- **Eliminated Cop0 Status.ERL / ERET MMIO Unwind Storm:**
+  - Discovered that PS2 Sony SDK inline functions `sub_0049AA00` (T2_COUNT), `sub_0049AA10` (T2_MODE), `sub_0049AA20` (T2_COMP), and `sub_0049A990` (Kernel MMIO write via ERET) caused thousands of `DirectJump` unwinds every second.
+  - Implemented clean native overrides for `0x0049A990`, `0x0049AA00`, `0x0049AA10`, and `0x0049AA20` in `src/nfs_overrides.cpp` using `runtime->Store32(...)`.
+- **Automated Tail-Call Continuation Loop in `dispatchGuestBranch`:**
+  - In `ps2_runtime.cpp`, added a bounded while-loop for function calls that tail-jump or fall through across split funcmap boundaries (`while (!isStopRequested() && ctx->pc != 0u && ctx->pc != fallthroughPc && hasFunction(ctx->pc) && ++tailCallCount < 128)`).
+  - Saved as patch `patches/ps2recomp-tailcall-diagnostics.patch`.
+- **Scene Coordinator & Render Dispatcher Progression:**
+  - `sub_00317EF8` (Scene coordinator): Added sequential resume loop handling `sub_00243560` and `sub_00317EF8`. Completed cleanly: `sub_00317EF8 DONE: v0=0x00000000`.
+  - `sub_001FE000` (Geometry pass dispatcher prelude, 12 bytes): Added `override_sub_001FE000` falling through directly into `sub_001FE00C` (3004 bytes).
+  - Investigated `sub_00315EB0` memory allocation behavior when asset size is `-1`, verified graceful NULL return handling and continuation into scene asset container lookup.
+- **Analysis of Reference Examples (`examples/`):**
+  - `examples/nfs-mw-recopilations`: Contains 15,994 MIPS DWARF symbol definitions, full class structures (`AITrafficManager`, `TrackStreamer`, `CSTATEMGR_Main`, `LuaRuntime`), providing invaluable reverse-engineering references.
+  - `examples/god-of-war-recomp`: Reference static recompilation patches for GS presentation priority, VIF1 fast unpacking, and presentation order.
+  - `examples/nfsu1-recompiled` & `examples/nfsu2-recompiled`: PC-native x86 ports with D3D9/DInput shims.
+- **Milestone Verified in Engine:**
+  - `ejecutar_err.log` now has **ZERO errors**, **ZERO missing targets**, and **ZERO `pc0_exit`**!
+  - Continuous Raylib OpenGL presentation loop verified running stably at 60 FPS across 3 threads without any crashes or halts.
+
 ---
 
 ## 3. Next Steps

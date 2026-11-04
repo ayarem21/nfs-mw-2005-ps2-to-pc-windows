@@ -62,6 +62,9 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Presentation pipeline verified: `copyLatchedHostPresentationFrame` and `GSCpuBackend::Present` running at 512x448 @ 60 FPS.
 - [x] Vector microcode identified: `.vutext` segment at `0x004BE9C0` (14,976 bytes) and 9 `.DVP.overlay` blocks.
 - [x] Engine render dispatcher identified: `sub_0020B2E8` (10,760 bytes) configuring 24 view passes and per-frame flip (`0x0020DAFC`).
+- [x] Geometry pass dispatcher prelude resolved (`override_sub_001FE000` chained to `sub_001FE00C`).
+- [x] Automated tail-call continuation loop in `dispatchGuestBranch` (`patches/ps2recomp-tailcall-diagnostics.patch`).
+- [x] Scene coordination loop verified (`override_sub_00317EF8` transitioning into `sub_00317598` / `sub_00317160`).
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.
