@@ -1,0 +1,68 @@
+﻿diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 45cb9d2..f7b4ed2 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -26,6 +26,7 @@
+ #include <thread>
+ #include <unordered_map>
+ #include <sstream>
++#include <mutex>
+ 
+ namespace ps2_stubs
+ {
+@@ -1070,6 +1071,10 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+ 
+ namespace
+ {
++    // NFSMW-Port: Sparse function table for guest targets outside dense [tableBase, tableEnd)
++    std::unordered_map<uint32_t, PS2Runtime::RecompiledFunction> g_sparseOverrides;
++    std::mutex g_sparseOverridesMutex;
++
+     bool generatedFunctionTableSlot(uint32_t address, uint32_t &slot)
+     {
+         if ((address & 3u) != 0u || g_ps2RecompiledFunctionTableSlotCount == 0u)
+@@ -1093,11 +1098,9 @@ bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
+     uint32_t slot = 0u;
+     if (!generatedFunctionTableSlot(address, slot))
+     {
+-        std::cerr << "[function-table] cannot replace guest PC 0x" << std::hex << address
+-                  << ": outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
+-                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
+-                  << std::dec << std::endl;
+-        return false;
++        std::lock_guard<std::mutex> lock(g_sparseOverridesMutex);
++        g_sparseOverrides[address] = func;
++        return true;
+     }
+ 
+     g_ps2RecompiledFunctionTable[slot] = func;
+@@ -1112,7 +1115,12 @@ bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
+ bool PS2Runtime::hasFunction(uint32_t address) const
+ {
+     uint32_t slot = 0u;
+-    return generatedFunctionTableSlot(address, slot) && g_ps2RecompiledFunctionTable[slot] != nullptr;
++    if (generatedFunctionTableSlot(address, slot) && g_ps2RecompiledFunctionTable[slot] != nullptr)
++    {
++        return true;
++    }
++    std::lock_guard<std::mutex> lock(g_sparseOverridesMutex);
++    return g_sparseOverrides.find(address) != g_sparseOverrides.end();
+ }
+ 
+ const char *describeGuestBranchKind(PS2Runtime::GuestBranchKind kind)
+@@ -1148,6 +1156,15 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
+         }
+     }
+ 
++    {
++        std::lock_guard<std::mutex> lock(g_sparseOverridesMutex);
++        auto it = g_sparseOverrides.find(address);
++        if (it != g_sparseOverrides.end())
++        {
++            return it->second;
++        }
++    }
++
+     std::cerr << "Error: No exact recompiled function for guest PC 0x" << std::hex << address
+               << " tableBase=0x" << g_ps2RecompiledFunctionTableBase
+               << " tableEnd=0x" << g_ps2RecompiledFunctionTableEnd

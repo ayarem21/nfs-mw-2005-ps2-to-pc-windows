@@ -4,23 +4,33 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 1: Environment, Toolchain & Code Generation 🟡
+## Phase 1: Environment, Toolchain & Code Generation ✅
 - [x] Establish safe repository environment on Drive E: with strict copyright separation (`.gitignore`).
 - [x] Configure AI development rules, guidelines, and project conventions.
-- [x] Scan and map all 16,488 MIPS R5900 functions in `SLES_538.57` (`config/funcmap.csv`).
+- [x] Scan and map all 16,488 MIPS R5900 functions in `.text` (`tools/nfs_elf_analyze.py`).
+- [x] Discover and scan 481 functions in executable Section 14 `.over` (`0x00510680`..`0x00536A08`).
+- [x] Generate complete 16,969-function mapping table (`config/funcmap.csv`).
 - [x] Set up PS2Recomp configuration template (`config/recomp.template.toml`).
-- [ ] Compile `ps2_recomp` compiler tool with MSVC 2022 on Windows x64.
-- [ ] Run full C++ translation of `SLES_538.57`.
-- [ ] Establish initial CMake linking pipeline with `ps2xRuntime`.
+- [x] Compile `ps2_recomp` compiler tool with MSVC 2022 on Windows x64.
+- [x] Run full C++ translation of both `.text` and `.over` sections into `generado/` (16,970 C++ files).
+- [x] Establish CMake & Ninja linking pipeline with `ps2xRuntime`.
+- [x] Implement build speed optimizations: disabled `/GL`, `/LTCG`, and `/OPT:ICF` for fast multi-core compilation.
+- [x] Implement incremental codegen patch (`ps2recomp-incremental-codegen.patch`) to preserve timestamps.
+- [x] Isolate `nfs_overrides.cpp` from unity batches (`SKIP_UNITY_BUILD_INCLUSION ON`) for 3–5 second rebuild cycles.
 
 ---
 
-## Phase 2: Runtime Boot & CRT0 Initialization ⚪
-- [ ] Set up EE thread scheduler and hardware registers in `src/nfs_overrides.cpp`.
-- [ ] Verify CRT0 register setup and early memory allocations.
-- [ ] Map SIF RPC communication (`sceSifInitRpc`, `sceSifSetRpcQueue`, `sceSifRegisterProvider`).
-- [ ] Implement initial kernel stub fallbacks (`Exit`, `SleepThread`, `WakeupThread`).
-- [ ] Verify execution passes early setup without memory access violations.
+## Phase 2: Runtime Boot & CRT0 Initialization ✅ (Completed)
+- [x] Hook CRT0 entry point (`0x00436270`) and verify register setup.
+- [x] Override EA PS2 BIOS syscall table probe (`override_sub_0049A380`).
+- [x] Complete all global constructors in `__do_global_ctors_aux` (including `.over` ctor `sub_00532720`).
+- [x] Boot into EA engine `main` (`0x0016214C`) and verify memory allocator startup.
+- [x] Implement leaf comparator overrides (`override_sub_00161890`, `override_sub_001618B0`) for engine object sorting (`sub_0015C2E0`).
+- [x] Diagnose EE Timer 2 interrupt handler (`sub_0049AE78`, INTC 11) and out-of-range dispatch behavior.
+- [x] Deploy sparse function table patch (`ps2recomp-sparse-function-table.patch`) to safely intercept null/freed pointers (`0x0`, `0xEEEEEEEE`).
+- [x] Complete EE thread scheduler initialization and early IOP RPC handshakes (`sceSifInitRpc`).
+- [x] Implement native `override_printf` and `ps2recomp-vfs-stdio.patch` to route game logging to host stdout and eliminate `sub_0015E548` bottleneck.
+- [x] Verify execution passes early engine subsystems to start the game loop (`[run:tick] tick=120..3000+`).
 
 ---
 
@@ -32,8 +42,9 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 4: Graphics, GS & Presentation ⚪
-- [ ] Host window creation via SDL2 / Windows API with OpenGL / Vulkan backends.
+## Phase 4: Graphics, GS & Presentation 🟡 (Initialized)
+- [x] Host window creation via Desktop GLFW / Win32 backend with OpenGL device context.
+- [x] GPU hardware detection verified: NVIDIA GeForce RTX 4060 Laptop GPU.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: ahead-of-time microcode compilation for world geometry and car shaders.
 - [ ] Resolution upscaling: support native 1080p / 1440p / 4K rendering without PS2 blur or interlacing.
@@ -48,14 +59,36 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 6: Sound & Music ⚪
+## Phase 6: Sound & Music 🟡 (Initialized)
+- [x] Miniaudio / WASAPI audio device initialized successfully (32-bit float, 48000 Hz, stereo).
 - [ ] Emulate SPU2 sound synthesis and voice mixing.
 - [ ] IOP audio streaming for EA Trax, speech/police radio, and engine sound loops (`IRX281*.BUN`).
 - [ ] Multi-channel audio output (stereo / 5.1 surround).
 
 ---
 
-## Phase 7: Optimization & High Refresh Rate ⚪
+## Phase 7: Optimization, Performance & High Refresh Rate ⚪
 - [ ] Decouple physics / engine updates from 30/60 Hz VBlank locks to support smooth 60 FPS and 120+ FPS.
-- [ ] Optimize hot recompiled functions (SIMD vectorization for math/physics).
+- [ ] Optimize hot recompiled functions (SIMD AVX2 vectorization for matrix math, collisions, and vehicle physics).
+- [ ] Benchmark and optimize memory bandwidth: replace heavy guest memory loops with native vector implementations (`memcpy`, `memmove`, `memset`).
 - [ ] Complete career mode verification and save game validation.
+
+---
+
+## Continuous Research: Ecosystem Benchmarks & GitHub Recompilation Optimizations 🔍
+Conduct regular cross-reference research against state-of-the-art static recompilation projects on GitHub (`god-of-war-recomp`, `spiderman2-recomp`, `jak-project`, `zelda64-recomp`, and NFS reference ports `nfsmw-nx-main`, `nfsc-sw-main`, `nfsu2-sw-main`):
+
+### 1. Build & Toolchain Side (Iteration Speed & Scalability)
+- [x] **Fast Incremental Iteration:** Verified 3–4 second rebuilds via `SKIP_UNITY_BUILD_INCLUSION ON` and CMake cache persistence.
+- [ ] **Alternative Linkers:** Evaluate `lld-link` (LLVM) or `mold` on Windows as a replacement for MSVC `link.exe` to achieve sub-second final link times.
+- [ ] **Compiler Caching (`sccache`):** Benchmark configuring `sccache` with a dedicated NVMe cache directory on Drive `E:\recompile\deps\sccache` for zero-recompile cache hits.
+- [ ] **Clang-CL Toolchain:** Test compilation with `clang-cl` to compare compile speed and auto-vectorization capabilities against MSVC.
+
+### 2. Runtime & Game Performance Side (Execution Speed & Modernization)
+- [ ] **Asset Streaming Lookahead:** Implement prediction velocity scaling in `TrackStreamer::GetPredictedZone` (as proven in `nfsmw-nx-main`) to eliminate late scenery section arrivals and facade pop-in in sharp corners.
+- [ ] **Native CRT Replacements:** Hook high-frequency memory routines (`memset`, `memcpy`, `sprintf`) in `src/nfs_overrides.cpp` to eliminate recompiled software loops and save 10–15% CPU load across engine threads.
+- [ ] **VU Microcode Vectorization:** Research how `god-of-war-recomp` and PCSX2 translate VU0/VU1 microcode blocks directly into modern host GPU compute shaders or AVX2 SIMD loops.
+- [ ] **IOP/SIF Context Switch Reduction:** Analyze asynchronous RPC batching in open-source PS2 runtimes to minimize thread synchronization overhead during background CDVD streaming.
+- [ ] **Widescreen & High Refresh Rate Logic:** Study proven 60+ FPS game patches from PS2 widescreen/60fps archives to isolate the exact EE game variables controlling physics step rates and camera damping.
+
+

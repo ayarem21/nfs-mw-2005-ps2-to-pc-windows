@@ -1,0 +1,36 @@
+diff --git a/ps2xRuntime/src/lib/ps2_vfs.cpp b/ps2xRuntime/src/lib/ps2_vfs.cpp
+index aff25e6..0611d29 100644
+--- a/ps2xRuntime/src/lib/ps2_vfs.cpp
++++ b/ps2xRuntime/src/lib/ps2_vfs.cpp
+@@ -213,6 +213,11 @@ int32_t PS2Vfs::close(int32_t descriptor)
+ 
+ int64_t PS2Vfs::read(int32_t descriptor, void *destination, size_t size)
+ {
++    // NFSMW-Port: stdin stub
++    if (descriptor == 0)
++    {
++        return 0;
++    }
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const auto found = m_descriptors.find(descriptor);
+     return found == m_descriptors.end() ? -1 : found->second.file->read(destination, size);
+@@ -220,6 +225,19 @@ int64_t PS2Vfs::read(int32_t descriptor, void *destination, size_t size)
+ 
+ int64_t PS2Vfs::write(int32_t descriptor, const void *source, size_t size)
+ {
++    // NFSMW-Port: Route stdout/stderr descriptors to host console
++    if (descriptor == 1)
++    {
++        const size_t written = std::fwrite(source, 1u, size, stdout);
++        std::fflush(stdout);
++        return static_cast<int64_t>(written);
++    }
++    if (descriptor == 2)
++    {
++        const size_t written = std::fwrite(source, 1u, size, stderr);
++        std::fflush(stderr);
++        return static_cast<int64_t>(written);
++    }
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const auto found = m_descriptors.find(descriptor);
+     return found == m_descriptors.end() ? -1 : found->second.file->write(source, size);

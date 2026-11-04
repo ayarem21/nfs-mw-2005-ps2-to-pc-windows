@@ -68,3 +68,35 @@ The PS2 Emotion Engine operates with 32 MB of main RDRAM mapped from `0x00000000
 - The port allocates a contiguous 32 MB host buffer (`rdram`).
 - Guest addresses are masked using `addr & 0x01FFFFFFu` to ensure full memory safety and avoid out-of-bounds page faults.
 - Fast inline accessors (`readGuest32`, `writeGuest32`) provide type-safe interaction between native C++ and recompiled game structures.
+
+---
+
+## 6. Build Performance & Iteration Architecture
+
+Recompiling a large PS2 game produces over 16,000 translation units. Without optimization, linking times can exceed 20–30 minutes per iteration. The port employs a 3-layer acceleration strategy:
+
+1. **Incremental Code Generation (`ps2recomp-incremental-codegen.patch`):**
+   - The recompilation compiler checks if newly generated C++ file content matches the existing file byte-for-byte.
+   - If identical, the write is skipped, preserving file modification timestamps and preventing Ninja from invalidating thousands of compiled `.obj` files.
+2. **Fast Linking & Disabled Whole-Program Optimization (`ps2recomp-fast-link.patch`):**
+   - MSVC compiler flags `/GL` (Whole Program Optimization), `/LTCG` (Link-Time Code Generation), and `/OPT:ICF` (Identical COMDAT Folding) are disabled in `ReleaseMode.cmake`.
+   - All translation units compile to native machine code in parallel across all CPU cores, allowing `link.exe` to finish linking in seconds rather than performing whole-program analysis on 16,970 symbols.
+3. **Unity Build Isolation (`SKIP_UNITY_BUILD_INCLUSION ON`):**
+   - `nfs_overrides.cpp` is excluded from the 534 generated unity batches via CMake source properties.
+   - Modifying game overrides recompiles strictly 1 translation unit, reducing subsequent iteration cycles to **3–5 seconds**.
+
+---
+
+## 7. Dual Executable Sections & Sparse Function Dispatch
+
+### Section 14 (`.over`) Handling
+Unlike standard PS2 ELFs with a single `.text` executable section, *Need for Speed: Most Wanted* contains a secondary executable section:
+- **`.text`**: `0x00100000`..`0x004BD3C0` (16,488 functions) — engine core, CRT0, middleware.
+- **`.over`**: `0x00510680`..`0x00536A08` (481 functions, 156,552 bytes) — global constructors, overlay routines, physics helpers.
+The ELF scanner (`tools/nfs_elf_analyze.py`) analyzes both segments, producing an exact 16,969-function mapping.
+
+### Sparse Function Table
+The upstream PS2Recomp runtime stores functions in a dense flat array `g_ps2RecompiledFunctionTable` covering `[tableBase, tableEnd)`.
+- Non-dense guest targets (such as NULL calls `0x00000000`, poison markers `0xEEEEEEEE`, or stubs outside the main table) are handled through a sparse fallback map (`g_sparseOverrides`).
+- Unhandled indirect branches can be routed via `MissingFunctionPolicy::SkipCallDebug`, enabling non-fatal diagnostics and uninterrupted engine boot.
+
