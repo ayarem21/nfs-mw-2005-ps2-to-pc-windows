@@ -169,6 +169,18 @@ namespace nfsmw
         SET_GPR_S32(ctx, reg, value);
     }
 
+    inline void setRegU64(R5900Context* ctx, int reg, uint64_t value)
+    {
+        SET_GPR_U64(ctx, reg, value);
+    }
+
+    inline uint64_t readGuest64(const uint8_t* rdram, uint32_t addr)
+    {
+        uint64_t val = 0;
+        std::memcpy(&val, rdram + (addr & 0x01FFFFFFu), sizeof(val));
+        return val;
+    }
+
     inline void repairJumpTables(uint8_t* rdram)
     {
         // Table 1 at 0x004D5520 (6 entries, sub_0020E3E0)
@@ -2019,6 +2031,14 @@ void sub_0048E138_0x48e138(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_0038D1A0_0x38d1a0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0038D200_0x38d200(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0048E298_0x48e298(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00162AA8_0x162aa8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00243B90_0x243b90(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00317EF8_0x317ef8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_0020B2E8_0x20b2e8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00161F70_0x161f70(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002932D8_0x2932d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002A1FF8_0x2a1ff8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002A2008_0x2a2008(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 
 namespace nfsmw
 {
@@ -3216,6 +3236,159 @@ namespace nfsmw
         ::sub_00161058_0x161058(rdram, ctx, runtime);
     }
 
+    // 0x00162AA8: Memory pool manager init bridge (sub_00162AA8 -> sub_00161F70 -> sub_00160E98 -> 0x00160FA0)
+    void override_sub_00162AA8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        ::sub_00162AA8_0x162aa8(rdram, ctx, runtime);
+        if (ctx->pc == 0x00160FA0u)
+        {
+            override_sub_00160FA0(rdram, ctx, runtime);
+        }
+        if (ctx->pc == 0x00162AECu)
+        {
+            // Epilogue of sub_00162AA8:
+            const uint32_t s0 = getRegU32(ctx, 16);
+            const uint32_t v1 = readGuest32(rdram, s0 - 0x68F8u);
+            setRegU32(ctx, 3, v1);
+            setRegU32(ctx, 2, 0x00540000u);
+            const uint32_t sp = getRegU32(ctx, 29);
+            const uint64_t ret_ra = readGuest64(rdram, sp + 0x20u);
+            const uint64_t ret_s1 = readGuest64(rdram, sp + 0x10u);
+            const uint64_t ret_s0 = readGuest64(rdram, sp + 0x00u);
+            setRegU64(ctx, 31, ret_ra);
+            setRegU64(ctx, 17, ret_s1);
+            setRegU64(ctx, 16, ret_s0);
+            writeGuest32(rdram, 0x005396F8u, v1);
+            setRegU32(ctx, 29, sp + 0x30u);
+            ctx->pc = static_cast<uint32_t>(ret_ra);
+        }
+    }
+
+    // 0x00161F70: Pool allocator initialization wrapper
+    void override_sub_00161F70(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t saved_ra = getRegU32(ctx, 31);
+        ::sub_00161F70_0x161f70(rdram, ctx, runtime);
+        if (ctx->pc == 0x00160FA0u)
+        {
+            override_sub_00160FA0(rdram, ctx, runtime);
+        }
+        if (ctx->pc == 0u || ctx->pc == 0x00160FA0u || ctx->pc == 0x00161058u)
+        {
+            ctx->pc = saved_ra;
+        }
+    }
+
+    // 0x00293370: Linked list insertion helper (mid-function tail jump destination)
+    void override_sub_00293370(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)runtime;
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t a2 = getRegU32(ctx, 6);
+        const uint32_t ra = getRegU32(ctx, 31);
+
+        if (a2 != 0u)
+        {
+            if (a1 == 0u)
+            {
+                const uint32_t v0 = readGuest32(rdram, a0 + 4u);
+                if (v0 != 0u)
+                {
+                    writeGuest32(rdram, a2, v0);
+                    writeGuest32(rdram, v0 + 4u, a2);
+                }
+                writeGuest32(rdram, a2 + 4u, 0u);
+                writeGuest32(rdram, a0 + 4u, a2);
+            }
+            else
+            {
+                const uint32_t v0 = readGuest32(rdram, a1);
+                if (v0 != 0u)
+                {
+                    writeGuest32(rdram, a2, v0);
+                    writeGuest32(rdram, v0 + 4u, a2);
+                }
+                writeGuest32(rdram, a2 + 4u, a1);
+                writeGuest32(rdram, a1, a2);
+            }
+
+            const uint32_t v0_8 = readGuest32(rdram, a0 + 8u);
+            if (v0_8 == a1)
+            {
+                writeGuest32(rdram, a0 + 8u, a2);
+            }
+
+            const uint32_t count = readGuest32(rdram, a0) + 1u;
+            writeGuest32(rdram, a0, count);
+        }
+
+        ctx->pc = ra;
+    }
+
+    // 0x002A1FF8: Tail jump to 0x00293370 (insert node into tail)
+    void override_sub_002A1FF8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        setRegU32(ctx, 6, a1); // a2 = a1
+        setRegU32(ctx, 5, readGuest32(rdram, a0 + 8u)); // a1 = a0->tail
+        override_sub_00293370(rdram, ctx, runtime);
+    }
+
+    // 0x002A2008: Tail jump to 0x00293370 (insert node into head)
+    void override_sub_002A2008(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a1 = getRegU32(ctx, 5);
+        setRegU32(ctx, 6, a1); // a2 = a1
+        setRegU32(ctx, 5, 0u); // a1 = 0
+        override_sub_00293370(rdram, ctx, runtime);
+    }
+
+    // 0x00243B90: System/Service init step
+    void override_sub_00243B90(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t ra = getRegU32(ctx, 31);
+        std::printf("[nfsmw-init] sub_00243B90 ENTER: ra=0x%08X\n", ra);
+        std::fflush(stdout);
+        ::sub_00243B90_0x243b90(rdram, ctx, runtime);
+        std::printf("[nfsmw-init] sub_00243B90 DONE: v0=0x%08X pc=0x%08X ra=0x%08X\n",
+                    getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
+        std::fflush(stdout);
+    }
+
+    // 0x00317EF8: Scene and render coordinator
+    void override_sub_00317EF8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t ra = getRegU32(ctx, 31);
+        std::printf("[nfsmw-scene] sub_00317EF8 ENTER: ra=0x%08X\n", ra);
+        std::fflush(stdout);
+        ::sub_00317EF8_0x317ef8(rdram, ctx, runtime);
+        std::printf("[nfsmw-scene] sub_00317EF8 DONE: v0=0x%08X pc=0x%08X ra=0x%08X\n",
+                    getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
+        std::fflush(stdout);
+    }
+
+    // 0x0020B2E8: Main Render Dispatcher (24 view passes)
+    void override_sub_0020B2E8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        static uint32_t s_renderCount = 0;
+        ++s_renderCount;
+        const uint32_t ra = getRegU32(ctx, 31);
+        if (s_renderCount <= 10 || (s_renderCount % 60) == 0)
+        {
+            std::printf("[nfsmw-render] sub_0020B2E8 (Render Dispatcher) #%u ENTER: ra=0x%08X\n", s_renderCount, ra);
+            std::fflush(stdout);
+        }
+        ::sub_0020B2E8_0x20b2e8(rdram, ctx, runtime);
+        if (s_renderCount <= 10 || (s_renderCount % 60) == 0)
+        {
+            std::printf("[nfsmw-render] sub_0020B2E8 #%u DONE: v0=0x%08X pc=0x%08X ra=0x%08X\n",
+                        s_renderCount, getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
+            std::fflush(stdout);
+        }
+    }
+
     // 0x0015B750, 0x00164E30: Jump bridge -> sub_00490C30 (SignalSema)
     void override_sub_0015B750(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
@@ -4273,6 +4446,14 @@ namespace nfsmw
 
         // Memory pool & thread synchronization bridges
         runtime.registerFunction(0x00160FA0u, override_sub_00160FA0);
+        runtime.registerFunction(0x00161F70u, override_sub_00161F70);
+        runtime.registerFunction(0x00162AA8u, override_sub_00162AA8);
+        runtime.registerFunction(0x00243B90u, override_sub_00243B90);
+        runtime.registerFunction(0x00293370u, override_sub_00293370);
+        runtime.registerFunction(0x002A1FF8u, override_sub_002A1FF8);
+        runtime.registerFunction(0x002A2008u, override_sub_002A2008);
+        runtime.registerFunction(0x00317EF8u, override_sub_00317EF8);
+        runtime.registerFunction(0x0020B2E8u, override_sub_0020B2E8);
         runtime.registerFunction(0x0015B750u, override_sub_0015B750);
         runtime.registerFunction(0x0015B758u, override_sub_0015B758);
         runtime.registerFunction(0x0015B760u, override_sub_0015B760);
