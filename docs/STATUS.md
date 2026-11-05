@@ -17,10 +17,10 @@
 | **GS** | Display & Presentation | ✅ Active | Window active at 60 FPS; GS registers (`dispfb1=0x1400`, `display1=0x1bf27f00000000`) initialized |
 | **VU0 / VU1** | Vector Microcode | ⚪ Not Started | `.vutext` (14,976 bytes) and 9 `.DVP.overlay` blocks identified |
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
-| **Filesystem** | Big Archive / CDVD | 🔧 In Progress | `NFS/ZZDATA0.BIN`..`3.BIN`, `ZDIR.BIN` direct file stream access |
+| **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`3.BIN`, bundles (`GLOBALA.BUN`, `GLOBALB.LZC`, `DYNTEX.BIN`, `FE_ATTRIB.BIN`, `ENGLISH.BIN`) mounted |
 | **CRT / I/O** | Native Printf & VFS Stdio | ✅ Completed | Native `override_printf` (%5d/%08x/etc) & VFS stdio patch routing stdout/stderr |
 | **Sound** | SPU2 / Streaming | 🟡 Initialized | Miniaudio / WASAPI backend initialized (32-bit float, 48 kHz stereo) |
-| **Input** | DualShock 2 / Pad | ⚪ Not Started | Dual analog steering, pressure buttons, rumble via XInput/SDL2 |
+| **Input** | DualShock 2 / Pad | ✅ Active | Native `padGetState`, `padRead`, `padInit` emulated; auto-advances splash screens |
 | **Build System** | Fast Iteration Engine | ✅ Completed | Linking in 1–2s, overrides compile in 3s, CMake configure caching verified |
 
 *Legend: ✅ Working / Verified | 🔧 In Progress | 🟡 Initialized / Partial | ⚪ Pending*
@@ -213,6 +213,25 @@
   - `override_sub_00315EA8` & `override_sub_00327CB0`: Resolved indirect jump targets (trampoline to `0x31a908` and native 4-instruction comparator for `qsort`).
   - `ejecutar_err.log` now has **ZERO errors**, **ZERO missing targets**, and **ZERO halts**!
   - Engine is fully in the main update loop (`cGame::Update` -> `Joypad::Update` / `sub_00388B50`) actively uploading frames to the Raylib window at ~25 FPS VSync across 3 threads without any stalls!
+
+### [2026-11-05] File Lookup Hash Discovery (EA bStringHash), Engine Boot Breakthrough & 60 FPS Loop
+- **Exact Root Cause of Startup Stall & OOM:**
+  - `sub_0031A970` (`LookupFile`) was originally overridden with a Jenkins hash. EA's engine actually uses `bStringHash` (`sub_00162B68`: `hash = 0xFFFFFFFF; for (c) hash = (hash * 33) + c;`).
+  - Hash mismatch caused `LookupFile` to return 0 for all assets, causing `func_31BEF0` to return `-1` (`0xFFFFFFFF`), leading to `[CRITICAL-OOM] MemoryPool::Allocate(0xFFFFFFFF)` and leaving `GlobalMemoryFile` uninitialized (zero).
+  - Uninitialized `GlobalMemoryFile` caused `sub_00154008` (`Attrib::Database::AddClass`) to spin indefinitely at `0x154168` while traversing a circular linked list on null memory.
+- **Fixes Applied & Verified:**
+  - Implemented exact EA `bStringHash` in `override_sub_0031A970` (`src/nfs_overrides.cpp`).
+  - Added null-safeguard in `override_sub_00154008` to protect against empty attribute database traversal.
+- **Engine Boot Progression Milestone:**
+  - Boot progressed completely past startup stalls!
+  - Successfully mounted and loaded:
+    - `NFS/ZDIR.BIN` & `NFS/ZZDATA0.BIN`
+    - `GLOBAL/GLOBALA.BUN` & `GLOBAL/FE_ATTRIB.BIN`
+    - `GLOBAL/DYNTEX.BIN`, `GLOBAL/WIDESCREEN_GLOBAL.BUN`, `GLOBAL/THINSCREEN_GLOBAL.BUN`
+    - `LANGUAGES/ENGLISH.BIN` & `memcard/LOCALE_ENGLISH.loc`
+    - Vehicle geometry & textures (`CARS/TEXTURES.BIN`, `CARS/WHEELS/GEOMETRY.BIN`, `CARS/SPOILER/...`)
+    - Sound events (`sound/evt_sys/`) and world tracks (`TRACKS/L2RA_Sunset.BUN`)!
+  - Main game loop actively ticking at full 60 FPS across 3 threads, with pad polling in `sub_00388B50` and frame uploads in Raylib window.
 
 ---
 

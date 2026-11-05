@@ -52,6 +52,7 @@ void sub_0031A540_0x31a540(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_0031A518_0x31a518(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00317598_0x317598(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00317420_0x317420(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00154008_0x154008(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00317160_0x317160(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00315178_0x315178(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00314978_0x314978(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -1721,9 +1722,9 @@ namespace nfsmw
         const uint32_t strPtr = getRegU32(ctx, 4);
         const uint32_t ra = getRegU32(ctx, 31);
 
-        char name[64] = {0};
+        char name[128] = {0};
         if (isValidGuestPtr(strPtr)) {
-            for (size_t i = 0; i < 63; ++i) {
+            for (size_t i = 0; i < 127; ++i) {
                 char c = static_cast<char>(rdram[(strPtr + i) & 0x01FFFFFFu]);
                 if (c == '\0') break;
                 name[i] = (c >= 32 && c <= 126) ? c : '?';
@@ -1732,11 +1733,27 @@ namespace nfsmw
 
         const uint32_t head = 0x00574238u;
         const uint32_t cur = readGuest32(rdram, head);
-        if (std::getenv("NFSMW_DIAG")) {
-            std::printf("[nfsmw-file] sub_0031A970 (LookupFile): name='%s' (0x%08X), head=0x%08X, cur=0x%08X, ra=0x%08X\n",
-                        name, strPtr, head, cur, ra);
-            std::fflush(stdout);
+
+        // Normalize string to uppercase, convert slash to backslash
+        char norm[128] = {0};
+        size_t nlen = 0;
+        for (size_t i = 0; i < 127 && name[i]; ++i) {
+            char c = name[i];
+            if (c >= 'a' && c <= 'z') c -= 32;
+            if (c == '/') c = '\\';
+            norm[nlen++] = c;
         }
+        norm[nlen] = '\0';
+
+        // Compute EA bStringHash (32-bit: init 0xFFFFFFFF, h = h * 33 + char)
+        uint32_t h = 0xFFFFFFFFu;
+        for (size_t i = 0; i < nlen; ++i) {
+            h = (h * 33u) + static_cast<uint8_t>(norm[i]);
+        }
+
+        std::printf("[nfsmw-file] sub_0031A970 (LookupFile): name='%s' norm='%s' (hash=0x%08X), head=0x%08X, cur=0x%08X, ra=0x%08X\n",
+                    name, norm, h, head, cur, ra);
+        std::fflush(stdout);
 
         // If list is empty or uninitialized, return 0 (not found)
         if (cur == 0u || cur == 0xEEEEEEEEu || cur == head) {
@@ -1745,42 +1762,20 @@ namespace nfsmw
             return;
         }
 
-        // Compute Jenkins 32-bit hash of normalized uppercase string
-        char norm[64] = {0};
-        size_t nlen = 0;
-        for (size_t i = 0; i < 63 && name[i]; ++i) {
-            char c = name[i];
-            if (c >= 'a' && c <= 'z') c -= 32;
-            if (c == '/') c = '\\';
-            norm[nlen++] = c;
-        }
-        norm[nlen] = '\0';
-
-        uint32_t h = 0;
-        for (size_t i = 0; i < nlen; ++i) {
-            h += static_cast<uint8_t>(norm[i]);
-            h += (h << 10);
-            h ^= (h >> 6);
-        }
-        h += (h << 3);
-        h ^= (h >> 11);
-        h += (h << 15);
-
         // Safe walk of list
         uint32_t node = cur;
         uint32_t steps = 0;
         while (isValidGuestPtr(node) && node != head && steps < 500) {
             steps++;
             const int32_t count = static_cast<int32_t>(readGuest32(rdram, node + 12u));
-            if (count > 0 && count < 2048) {
+            if (count > 0 && count < 20000) {
                 for (int32_t i = 0; i < count; ++i) {
                     const uint32_t entryAddr = node + 16u + (static_cast<uint32_t>(i) * 20u);
                     const uint32_t entryHash = readGuest32(rdram, entryAddr);
                     if (entryHash == h) {
-                        if (std::getenv("NFSMW_DIAG")) {
-                            std::printf("[nfsmw-file] LookupFile: found '%s' (hash=0x%08X) at 0x%08X\n", norm, h, entryAddr);
-                            std::fflush(stdout);
-                        }
+                        std::printf("[nfsmw-file] LookupFile: FOUND '%s' (hash=0x%08X) at 0x%08X (node=0x%08X, entry #%d)\n",
+                                    norm, h, entryAddr, node, i);
+                        std::fflush(stdout);
                         setReturnU32(ctx, entryAddr);
                         ctx->pc = ra;
                         return;
@@ -1792,8 +1787,34 @@ namespace nfsmw
             node = next;
         }
 
+        std::printf("[nfsmw-file] LookupFile: NOT FOUND '%s' (hash=0x%08X) after %u steps\n", norm, h, steps);
+        std::fflush(stdout);
         setReturnU32(ctx, 0u);
         ctx->pc = ra;
+    }
+
+    // 0x00154008: Attrib::Database::AddClass safeguard against circular loop on null/empty database
+    void override_sub_00154008(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t ra = getRegU32(ctx, 31);
+        if (!isValidGuestPtr(a0) || !isValidGuestPtr(readGuest32(rdram, a0))) {
+            std::printf("[nfsmw-attrib] sub_00154008 (AddClass) bypassed: a0=0x%08X is invalid (ra=0x%08X)\n", a0, ra);
+            std::fflush(stdout);
+            setReturnU32(ctx, 0u);
+            ctx->pc = ra;
+            return;
+        }
+        const uint32_t a2 = readGuest32(rdram, a0);
+        const uint32_t v1 = readGuest32(rdram, a2 + 52u);
+        if (!isValidGuestPtr(v1)) {
+            std::printf("[nfsmw-attrib] sub_00154008 (AddClass) bypassed: a2=0x%08X field_34=0x%08X is invalid (ra=0x%08X)\n", a2, v1, ra);
+            std::fflush(stdout);
+            setReturnU32(ctx, 0u);
+            ctx->pc = ra;
+            return;
+        }
+        sub_00154008_0x154008(rdram, ctx, runtime);
     }
 
     // 0x0031AA28: FindRegisteredObject(const char* name)
@@ -4956,6 +4977,7 @@ namespace nfsmw
         // Registered object lookup safeguard
         runtime.registerFunction(0x0031A970u, override_sub_0031A970);
         runtime.registerFunction(0x0031AA28u, override_sub_0031AA28);
+        runtime.registerFunction(0x00154008u, override_sub_00154008);
 
         // JoyLog subsystem overrides (disable debug playback stream, instant completion)
         runtime.registerFunction(0x003194C0u, override_sub_003194C0);
