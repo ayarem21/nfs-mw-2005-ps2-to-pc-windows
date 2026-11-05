@@ -17,12 +17,14 @@ for ($i = 0; $i -lt $phnum; $i++) {
     Write-Host ("Seg {0}: type=0x{1:X8} offset=0x{2:X8} vaddr=0x{3:X8} filesz=0x{4:X8} memsz=0x{5:X8}" -f $i, $type, $offset, $vaddr, $filesz, $memsz)
 }
 
-# Check address 0x004FA548 virtual -> file offset = 0x004FA548 - vaddr + offset
-$targetVaddr = 0x004FA548
-$fileOffset = $targetVaddr - 0x00100000 + 0x00001000 # Assuming offset is 0x1000
+# Check address 0x004C9240 virtual -> file offset = 0x004C9240 - vaddr + offset
+$targetVaddr = 0x004C9240
+$fileOffset = $targetVaddr - 0x00100000 + 0x00001000
 Write-Host "Assuming vaddr=0x100000 and offset=0x1000 -> fileOffset=0x$([Convert]::ToString($fileOffset, 16))"
 $reader.BaseStream.Seek($fileOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
-$bytesAtOffset = $reader.ReadBytes(32)
-Write-Host ("Bytes at fileOffset: " + [System.BitConverter]::ToString($bytesAtOffset))
+for ($i = 0; $i -lt 16; $i++) {
+    $val = $reader.ReadUInt32()
+    Write-Host ("entry {0,2}: 0x{1:X8}" -f $i, $val)
+}
 $reader.Close()
 $stream.Close()

@@ -28,6 +28,7 @@ void sub_0019E194_0x19e194(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_0019E1F4_0x19e1f4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_001A266C_0x1a266c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00162500_0x162500(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002A3C70_0x2a3c70(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00494110_0x494110(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002086D8_0x2086d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002086F4_0x2086f4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -61,6 +62,7 @@ void sub_003145D8_0x3145d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_003140D8_0x3140d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00314950_0x314950(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00156470_0x156470(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001564F0_0x1564f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_004B9754_0x4b9754(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00385FF0_0x385ff0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00497BC8_0x497bc8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -117,6 +119,7 @@ void sub_0015FE88_0x15fe88(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_001A98E4_0x1a98e4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 
 void sub_00161058_0x161058(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_004902D0_0x4902d0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00490C30_0x490c30(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00490C50_0x490c50(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00490D38_0x490d38(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -168,10 +171,15 @@ namespace nfsmw
         return phys < 0x02000000u;
     }
 
-    // Guest RDRAM heap bump allocator (0x00600000 .. 0x01F80000 = ~25.5 MB free guest RAM)
+    // Guest RDRAM heap allocator with free list (0x00600000 .. 0x01FC0000 = ~25.75 MB free guest RAM)
+    struct GuestFreeChunk {
+        uint32_t addr;
+        uint32_t size;
+    };
     static uint32_t s_guestHeapCur = 0x00600000u;
-    static const uint32_t s_guestHeapEnd = 0x01F80000u;
+    static const uint32_t s_guestHeapEnd = 0x01FC0000u;
     static std::unordered_map<uint32_t, uint32_t> s_guestAllocSizes;
+    static std::vector<GuestFreeChunk> s_guestFreeChunks;
 
     inline void setRegU32(R5900Context* ctx, int reg, uint32_t value)
     {
@@ -817,6 +825,57 @@ namespace nfsmw
         (void)rdram; (void)runtime;
         setReturnS32(ctx, 1);
         ctx->pc = getRegU32(ctx, 31);
+    }
+
+    // 0x004A5720: padGetInfo(int port, int slot)
+    void override_padGetInfo(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)runtime;
+        const uint32_t port = GPR_U32(ctx, 4);    // a0
+        const uint32_t infoBuf = GPR_U32(ctx, 5); // a1
+        const uint32_t ra = getRegU32(ctx, 31);
+        if (port >= 2) {
+            // Sony libpad PAD_ERR_INVALID_PORT (-2147483644 / 0x80000004)
+            // Critical: terminates port scanning loop in sub_00388B50
+            setReturnS32(ctx, (int32_t)0x80000004u);
+            ctx->pc = ra;
+            return;
+        }
+        if (isValidGuestPtr(infoBuf)) {
+            writeGuest32(rdram, infoBuf + 0, 0x4u); // digital pad type
+            writeGuest32(rdram, infoBuf + 4, 0u);
+        }
+        setReturnS32(ctx, 0);
+        ctx->pc = ra;
+    }
+
+    // 0x004A5808: padGetState(int port, int slot)
+    void override_padGetState(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)runtime;
+        (void)rdram;
+        const uint32_t port = GPR_U32(ctx, 4); // a0
+        const uint32_t slot = GPR_U32(ctx, 5); // a1
+        const uint32_t ra = getRegU32(ctx, 31);
+        (void)slot;
+        if (port >= 2) {
+            setReturnS32(ctx, (int32_t)0x80000004u);
+            ctx->pc = ra;
+            return;
+        }
+        // PAD_STATE_DISCONN = 0
+        setReturnS32(ctx, 0);
+        ctx->pc = ra;
+    }
+
+    // 0x004A5A20: padRead(int port, int slot, unsigned char *rdata)
+    void override_padRead(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)runtime;
+        (void)rdram;
+        const uint32_t ra = getRegU32(ctx, 31);
+        setReturnS32(ctx, 0);
+        ctx->pc = ra;
     }
 
     // 0x00491600 / 0x00491604: Fast native memset implementation
@@ -2883,18 +2942,47 @@ namespace nfsmw
         }
 
         const uint32_t allocSize = (size + 15u) & ~15u;
-        const uint32_t alignedCur = (s_guestHeapCur + (align - 1u)) & ~(align - 1u);
-        if (alignedCur > s_guestHeapEnd || allocSize > (s_guestHeapEnd - alignedCur)) {
-            std::printf("[CRITICAL-OOM] Guest heap exhausted in MemoryPool::Allocate! cur=0x%08X need=0x%08X end=0x%08X (ra=0x%08X)\n",
-                        alignedCur, allocSize, s_guestHeapEnd, ra);
-            std::fflush(stdout);
-            setReturnU32(ctx, 0u);
-            ctx->pc = ra;
-            return;
+
+        // 1. Try to find a fitting block in s_guestFreeChunks
+        uint32_t allocatedPtr = 0u;
+        for (auto chunkIt = s_guestFreeChunks.begin(); chunkIt != s_guestFreeChunks.end(); ++chunkIt) {
+            const uint32_t aligned = (chunkIt->addr + (align - 1u)) & ~(align - 1u);
+            const uint32_t pad = aligned - chunkIt->addr;
+            if (chunkIt->size >= pad + allocSize) {
+                allocatedPtr = aligned;
+                const uint32_t leftover = chunkIt->size - (pad + allocSize);
+                const uint32_t origAddr = chunkIt->addr;
+                s_guestFreeChunks.erase(chunkIt);
+
+                if (pad >= 16u) {
+                    s_guestFreeChunks.push_back({origAddr, pad});
+                }
+                if (leftover >= 16u) {
+                    s_guestFreeChunks.push_back({aligned + allocSize, leftover});
+                }
+                std::sort(s_guestFreeChunks.begin(), s_guestFreeChunks.end(),
+                    [](const GuestFreeChunk& a, const GuestFreeChunk& b) {
+                        return a.addr < b.addr;
+                    });
+                break;
+            }
         }
 
-        const uint32_t allocatedPtr = alignedCur;
-        s_guestHeapCur = alignedCur + allocSize;
+        // 2. If no free chunk fit, allocate from bump pointer
+        if (allocatedPtr == 0u) {
+            const uint32_t alignedCur = (s_guestHeapCur + (align - 1u)) & ~(align - 1u);
+            if (alignedCur > s_guestHeapEnd || allocSize > (s_guestHeapEnd - alignedCur)) {
+                std::printf("[CRITICAL-OOM] Guest heap exhausted in MemoryPool::Allocate! cur=0x%08X need=0x%08X end=0x%08X (freeChunks=%zu, ra=0x%08X)\n",
+                            alignedCur, allocSize, s_guestHeapEnd, s_guestFreeChunks.size(), ra);
+                std::fflush(stdout);
+                setReturnU32(ctx, 0u);
+                ctx->pc = ra;
+                return;
+            }
+            allocatedPtr = alignedCur;
+            s_guestHeapCur = alignedCur + allocSize;
+        }
+
         s_guestAllocSizes[allocatedPtr] = allocSize;
 
         // Zero-initialize allocated memory
@@ -2926,10 +3014,44 @@ namespace nfsmw
         auto it = s_guestAllocSizes.find(ptr);
         if (it != s_guestAllocSizes.end()) {
             const uint32_t bsize = it->second;
+            s_guestAllocSizes.erase(it);
+
             if (ptr + bsize == s_guestHeapCur) {
                 s_guestHeapCur = ptr;
+                // Merge any trailing free chunks at the top of the heap
+                while (!s_guestFreeChunks.empty()) {
+                    auto& last = s_guestFreeChunks.back();
+                    if (last.addr + last.size == s_guestHeapCur) {
+                        s_guestHeapCur = last.addr;
+                        s_guestFreeChunks.pop_back();
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                // Insert into free list sorted by address and merge adjacent
+                GuestFreeChunk chunk{ptr, bsize};
+                auto insIt = std::lower_bound(s_guestFreeChunks.begin(), s_guestFreeChunks.end(), chunk,
+                    [](const GuestFreeChunk& a, const GuestFreeChunk& b) {
+                        return a.addr < b.addr;
+                    });
+                
+                // Try merge with previous
+                if (insIt != s_guestFreeChunks.begin() && (insIt - 1)->addr + (insIt - 1)->size == chunk.addr) {
+                    (insIt - 1)->size += chunk.size;
+                    // Check if can also merge with next
+                    if (insIt != s_guestFreeChunks.end() && (insIt - 1)->addr + (insIt - 1)->size == insIt->addr) {
+                        (insIt - 1)->size += insIt->size;
+                        s_guestFreeChunks.erase(insIt);
+                    }
+                } else if (insIt != s_guestFreeChunks.end() && chunk.addr + chunk.size == insIt->addr) {
+                    // Merge with next
+                    insIt->addr = chunk.addr;
+                    insIt->size += chunk.size;
+                } else {
+                    s_guestFreeChunks.insert(insIt, chunk);
+                }
             }
-            s_guestAllocSizes.erase(it);
         }
         setReturnU32(ctx, 1u);
         ctx->pc = ra;
@@ -2991,6 +3113,47 @@ namespace nfsmw
     {
         SET_GPR_U64(ctx, 4, GPR_U64(ctx, 5));
         override_sub_00162500(rdram, ctx, runtime);
+    }
+
+    // 0x00327D50: Small block vs Heap allocation bridge (missing entry point in funcmap)
+    void override_sub_00327D50(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a1 = GPR_U32(ctx, 5);
+        const uint32_t a2 = GPR_U32(ctx, 6);
+        if (a2 < 1025u) {
+            SET_GPR_U64(ctx, 2, 1);
+            setRegU32(ctx, 4, 0x005738B8u);
+            ctx->pc = 0x2A3C70u;
+            ::sub_002A3C70_0x2a3c70(rdram, ctx, runtime);
+        } else {
+            SET_GPR_U64(ctx, 2, 0);
+            setRegU32(ctx, 4, a1);
+            ctx->pc = 0x162500u;
+            override_sub_00162500(rdram, ctx, runtime);
+        }
+    }
+
+    // 0x004902D0: INTC Timer 0 Alarm Callback Dispatcher
+    void override_sub_004902D0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        static uint32_t s_timerCount = 0;
+        if (s_timerCount < 5) {
+            std::printf("[nfsmw-timer] sub_004902D0 count=%u! Table at 0x005A7038:\n", s_timerCount);
+            for (uint32_t i = 0; i < 8; ++i) {
+                uint32_t entry = readGuest32(rdram, 0x005A7038u + i * 4);
+                std::printf("  [%u] = 0x%08X\n", i, entry);
+            }
+            std::fflush(stdout);
+        }
+        ++s_timerCount;
+        for (uint32_t i = 0; i < 8; ++i) {
+            uint32_t entry = readGuest32(rdram, 0x005A7038u + i * 4);
+            if (entry != 0 && (entry < 0x00100000u || entry >= 0x00600000u)) {
+                std::printf("[nfsmw-timer] WARNING: clearing invalid callback [%u] = 0x%08X\n", i, entry);
+                writeGuest32(rdram, 0x005A7038u + i * 4, 0);
+            }
+        }
+        ::sub_004902D0_0x4902d0(rdram, ctx, runtime);
     }
 
     // 0x004A8558: CRT exit(code)
@@ -3147,12 +3310,29 @@ namespace nfsmw
         const uint32_t a0 = getRegU32(ctx, 4);
         const uint32_t a1 = getRegU32(ctx, 5);
         const uint32_t ra = getRegU32(ctx, 31);
+        if (a0 == 0u)
+        {
+            if (a1 != 0u)
+            {
+                writeGuest32(rdram, a1, 0u);
+            }
+            setRegU32(ctx, 3, 0u);           // v1 = 0
+            setRegU32(ctx, 2, 0u);           // v0 = 0
+            ctx->pc = ra;
+            std::printf("[nfsmw-vault] sub_00156470: a0 is NULL -> rem=0 v0=0 (ra=0x%08X)\n", ra);
+            std::fflush(stdout);
+            return;
+        }
+
         const uint32_t count = readGuest32(rdram, a0 + 20);
         const uint32_t table = readGuest32(rdram, a0 + 16);
         const int32_t rem = (int32_t)count - 1;
         const uint32_t safeRem = (rem > 0) ? (uint32_t)rem : 0u;
 
-        writeGuest32(rdram, a1, safeRem);
+        if (a1 != 0u)
+        {
+            writeGuest32(rdram, a1, safeRem);
+        }
         setRegU32(ctx, 3, safeRem);           // v1 = rem
         setRegU32(ctx, 2, table + 4u);        // v0 = table + 4
         ctx->pc = ra;
@@ -3160,6 +3340,22 @@ namespace nfsmw
         std::printf("[nfsmw-vault] sub_00156470: a0=0x%08X a1=0x%08X count=%u -> rem=%u (ra=0x%08X)\n",
                     a0, a1, count, safeRem, ra);
         std::fflush(stdout);
+    }
+
+    // 0x001564F0: Attrib/Vault block commit/destructor (guards against NULL block pointer)
+    void override_sub_001564F0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t ra = getRegU32(ctx, 31);
+        const uint32_t sp = getRegU32(ctx, 29);
+        if (a0 == 0u)
+        {
+            std::printf("[nfsmw-attrib] sub_001564F0 bypassed: a0 is null (ra=0x%08X sp=0x%08X)\n", ra, sp);
+            std::fflush(stdout);
+            ctx->pc = ra;
+            return;
+        }
+        ::sub_001564F0_0x1564f0(rdram, ctx, runtime);
     }
 
     // 0x00317420: LoadGlobalAChunks
@@ -4850,9 +5046,12 @@ namespace nfsmw
         runtime.registerFunction(0x004A5158u, override_sceCdStatus);
         runtime.registerFunction(0x004A5210u, override_sceCdGetError);
         runtime.registerFunction(0x004A52E0u, override_sceCdSuccess); // sceCdBreak
-        runtime.registerFunction(0x004A56C8u, override_sceCdSuccess); // sceCdCallback
-        runtime.registerFunction(0x004A5720u, override_sceCdSync);
-        runtime.registerFunction(0x004A5C38u, override_sceCdSuccess); // sceCdTrayReq
+        runtime.registerFunction(0x004A41B8u, override_sceCdSync);    // sceCdSync (real Sony SDK address)
+
+        // libpad joypad overrides (replaces fake sceCd registrations)
+        runtime.registerFunction(0x004A5720u, override_padGetInfo);
+        runtime.registerFunction(0x004A5808u, override_padGetState);
+        runtime.registerFunction(0x004A5A20u, override_padRead);
 
         // Native memory routines
         runtime.registerFunction(0x00491600u, override_memset);
@@ -4878,6 +5077,8 @@ namespace nfsmw
         runtime.registerFunction(0x00162230u, override_sub_00162230);
         runtime.registerFunction(0x00162500u, override_sub_00162500);
         runtime.registerFunction(0x00163808u, override_sub_00163808); // SymbolTable::Add
+        runtime.registerFunction(0x00327D50u, override_sub_00327D50);
+        runtime.registerFunction(0x004902D0u, override_sub_004902D0);
 
         // Fallthrough function bridges and SIMD memory overrides
         runtime.registerFunction(0x0015BA50u, override_sub_0015BA50);
@@ -5014,6 +5215,7 @@ namespace nfsmw
         runtime.registerFunction(0x00317160u, override_sub_00317160);
         runtime.registerFunction(0x00315178u, override_sub_00315178);
         runtime.registerFunction(0x00156470u, override_sub_00156470);
+        runtime.registerFunction(0x001564F0u, override_sub_001564F0);
         runtime.registerFunction(0x00317420u, override_sub_00317420);
         runtime.registerFunction(0x0031A570u, override_sub_0031A570);
         runtime.registerFunction(0x00314978u, override_sub_00314978);

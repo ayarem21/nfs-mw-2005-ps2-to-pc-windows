@@ -233,6 +233,24 @@
     - Sound events (`sound/evt_sys/`) and world tracks (`TRACKS/L2RA_Sunset.BUN`)!
   - Main game loop actively ticking at full 60 FPS across 3 threads, with pad polling in `sub_00388B50` and frame uploads in Raylib window.
 
+### [2026-11-05] Memory Subsystem Hardening: Free-List Heap Allocator, Attrib Guard & Thread 1 Stability
+- **Missing Small-Block Allocator Target (`0x00327D50`):**
+  - Identified `[guest-branch:missing-target] target=0x327d50` caused by an allocator split missing in `funcmap.csv`.
+  - Implemented `override_sub_00327D50` with small-block / heap threshold routing, registered in `applyNfsOverrides`.
+- **INTC Timer 0 Callback Dispatch Table Protection (`0x004902D0`):**
+  - Detected memory corruption in 8-slot callback table `0x005A7038` caused by entity initialization writes in `sub_002C4970`.
+  - Implemented `override_sub_004902D0` to validate and sanitize dispatch targets before execution, zeroing non-executable pointers (`< 0x00100000` or `>= 0x00600000`).
+- **Attrib/Vault NULL Pointer Crash Prevention (`0x00156470` & `0x001564F0`):**
+  - Root-caused `[ee:pc0_exit] tid=1 ra=0x156520 sp=0x1ffecf0`: when an attribute block was NULL (`a0 == 0`), dereferencing triggered an invalid jump at `0x156550: jr $a0`.
+  - Added NULL checks to `override_sub_00156470` and created `override_sub_001564F0` to bypass execution and return cleanly to caller `sub_00315178` (`ra = 0x3153B8`).
+- **Dynamic Free-List Heap Allocator (`MemoryPool::Allocate` & `MemoryPool::Free`):**
+  - Replaced the simple bump pointer with a coalescing Free-List allocator (`std::vector<GuestFreeChunk>`) in `override_sub_00162258` and `override_sub_00162500`.
+  - Reused freed temporary buffers, expanding heap headroom up to `0x01FC0000`.
+  - Completely resolved `[CRITICAL-OOM]` on 1.45 MB entity pool allocation (`sub_002BB520` at `0x002BB554`), eliminating secondary `[CRITICAL-MEMSET]` errors.
+- **Verification:**
+  - Game runs continuously without any crash or thread dormancy (`[run:thread] id=1 status=0 (RUNNING)`).
+  - Main game thread actively executing `cGame::Update` / `sub_00155FF0` at `tick=480+`, with 127+ presentation frames uploaded to Raylib window.
+
 ---
 
 ## 3. Next Steps
