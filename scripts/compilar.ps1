@@ -23,10 +23,10 @@ $overrides = Join-Path $RepoRoot 'src\nfs_overrides.cpp'
 
 $cmake = Get-NativeCMake
 $ninja = Get-NativeNinja
-$git = 'git'
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { 
-    $git = 'c:\devkitPro\msys2\usr\bin\git.exe'
+if (Test-Path 'D:\IDP\dependencies\Git\cmd') {
+    $env:PATH = "D:\IDP\dependencies\Git\cmd;$env:PATH"
 }
+$git = if (Test-Path 'D:\IDP\dependencies\Git\cmd\git.exe') { 'D:\IDP\dependencies\Git\cmd\git.exe' } else { 'git' }
 
 function Run([string]$exe, [string[]]$a) {
     Write-Host ">> $exe $($a -join ' ')" -ForegroundColor DarkGray
@@ -57,15 +57,23 @@ if (-not (Test-Path -LiteralPath (Join-Path $rec 'CMakeLists.txt'))) {
 Push-Location $rec
 $patchesDir = Join-Path $RepoRoot 'patches'
 if (Test-Path $patchesDir) {
+    $oldPref = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
     foreach ($patch in (Get-ChildItem -Path $patchesDir -Filter '*.patch')) {
-        & $git apply --check --reverse --ignore-whitespace $patch.FullName 2>$null
+        $null = & $git apply --check --reverse --ignore-whitespace $patch.FullName 2>&1
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Patch already applied: $($patch.Name)"
         } else {
-            Write-Host "Applying patch: $($patch.Name)"
-            Run $git @('apply', '--ignore-whitespace', '--verbose', $patch.FullName)
+            $null = & $git apply --check --ignore-whitespace $patch.FullName 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "Applying patch: $($patch.Name)"
+                & $git apply --ignore-whitespace --verbose $patch.FullName
+            } else {
+                Write-Host "Patch already active/merged: $($patch.Name)"
+            }
         }
     }
+    $ErrorActionPreference = $oldPref
 }
 Pop-Location
 
@@ -112,7 +120,12 @@ if ($needConfigure) {
 }
 
 Step 'Building ps2_recomp'
-Run $cmake @('--build', $bld, '--target', 'ps2_recomp')
+$recompExe = Join-Path $bld 'ps2xRecomp\ps2_recomp.exe'
+if (-not (Test-Path $recompExe)) {
+    Run $cmake @('--build', $bld, '--target', 'ps2_recomp')
+} else {
+    Write-Host 'ps2_recomp is already built.' -ForegroundColor Green
+}
 
 Step 'Generating C++ code from SLES_538.57'
 $regFunc = Join-Path $gen 'register_functions.cpp'
@@ -145,14 +158,7 @@ if ($needsRecomp) {
 Step 'Syncing generated code & overrides into runtime'
 $runner = Join-Path $rec 'ps2xRuntime\src\runner'
 if (-not (Test-Path $runner)) { New-Item -ItemType Directory -Force -Path $runner | Out-Null }
-$existingCount = (Get-ChildItem -LiteralPath $runner -Filter '*.cpp' -File -ErrorAction SilentlyContinue).Count
-$genCount = (Get-ChildItem -LiteralPath $gen -Filter '*.cpp' -File -ErrorAction SilentlyContinue).Count
-if ($existingCount -ne ($genCount + 1)) {
-    Write-Host "Incremental robocopy sync to $runner : $genCount files..."
-    robocopy $gen $runner *.cpp *.h /XO /FFT /NJH /NJS /NDL /NC /NS /NP | Out-Null
-} else {
-    Write-Host "Generated code is already synced ($genCount files)." -ForegroundColor Green
-}
+robocopy $gen $runner *.cpp *.h /FFT /NJH /NJS /NDL /NC /NS /NP | Out-Null
 Copy-Item -LiteralPath $overrides -Destination (Join-Path $runner 'nfs_overrides.cpp') -Force
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'src') -Filter '*.h' -File | Copy-Item -Destination $runner -Force
 

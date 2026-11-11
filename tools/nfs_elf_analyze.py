@@ -93,6 +93,83 @@ def analyze_elf(elf_path: Path, output_csv: Path) -> int:
             if imm & 0x8000:
                 text_starts.add(pc)
 
+    # Відомий false-positive пролог у delay slot всередині sub_001FB138
+    text_starts.discard(0x001FB144)
+
+    # 1b. Безпечне розділення vtable/callback функцій у .text за вказівниками з .rodata/.data.
+    # Розділяємо ТІЛЬКИ якщо перед кандидатом завершується попередня функція (jr $ra або tail-call j + delay slot [+ nop padding])
+    # і всередині батьківської функції немає жодного переходу (branch/jump), що перетинає межу кандидата,
+    # а для tail-call меж — ще й відсутні непрямі switch-переходи (jr != $ra).
+    def _precedes_func_end(addr: int) -> str | None:
+        off = addr - text_vaddr
+        if off >= 8 and struct.unpack_from("<I", text, off - 8)[0] == 0x03E00008:
+            return "jr_ra"
+        k = off - 4
+        nops = 0
+        while k >= 8 and struct.unpack_from("<I", text, k)[0] == 0 and nops < 6:
+            k -= 4
+            nops += 1
+        if nops > 0 and k >= 4 and struct.unpack_from("<I", text, k - 4)[0] == 0x03E00008:
+            return "jr_ra_pad"
+        if off >= 8 and (struct.unpack_from("<I", text, off - 8)[0] >> 26) == 2:
+            return "j_tail"
+        if nops > 0 and k >= 4 and (struct.unpack_from("<I", text, k - 4)[0] >> 26) == 2:
+            return "j_tail_pad"
+        return None
+
+    def _has_crossing_branch(fn_s: int, fn_e: int, split_pt: int) -> bool:
+        for addr in range(fn_s, fn_e, 4):
+            w = struct.unpack_from("<I", text, addr - text_vaddr)[0]
+            op = w >> 26
+            target = None
+            if op == 2:
+                target = (addr & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+            elif op in (1, 4, 5, 6, 7, 20, 21, 22, 23) or (op == 0x11 and ((w >> 21) & 0x1F) == 8):
+                imm = w & 0xFFFF
+                if imm & 0x8000:
+                    imm -= 0x10000
+                target = addr + 4 + (imm << 2)
+            if target is not None and fn_s <= target < fn_e:
+                lo, hi = (addr, target) if addr < target else (target, addr)
+                if lo < split_pt <= hi:
+                    return True
+        return False
+
+    def _has_indirect_jr(fn_s: int, fn_e: int) -> bool:
+        for addr in range(fn_s, fn_e, 4):
+            w = struct.unpack_from("<I", text, addr - text_vaddr)[0]
+            if (w >> 26) == 0 and (w & 0x3F) == 8 and ((w >> 21) & 0x1F) != 31:
+                return True
+        return False
+
+    import bisect
+    vtable_cands: set[int] = set()
+    for d in (rodata_bytes, data_bytes):
+        for i in range(0, len(d) - 3, 4):
+            val = struct.unpack_from("<I", d, i)[0]
+            if text_vaddr <= val < text_end and (val & 3) == 0:
+                vtable_cands.add(val)
+
+    base_text_sorted = sorted(s for s in text_starts if text_vaddr <= s < text_end)
+    added_vtable = 0
+    for cand in sorted(vtable_cands - text_starts):
+        kind = _precedes_func_end(cand)
+        if kind is None:
+            continue
+        idx = bisect.bisect_right(base_text_sorted, cand) - 1
+        if idx < 0:
+            continue
+        fn_s = base_text_sorted[idx]
+        fn_e = base_text_sorted[idx + 1] if idx + 1 < len(base_text_sorted) else text_end
+        if _has_crossing_branch(fn_s, fn_e, cand):
+            continue
+        if kind.startswith("j_tail") and _has_indirect_jr(fn_s, fn_e):
+            continue
+        text_starts.add(cand)
+        added_vtable += 1
+    if added_vtable > 0:
+        print(f"Додано безпечних vtable/callback функцій у .text: {added_vtable}")
+
     sorted_text_starts = sorted(list(text_starts))
     print(f"Ідентифіковано функцій у .text: {len(sorted_text_starts)}")
 

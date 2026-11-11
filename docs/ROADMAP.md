@@ -9,10 +9,11 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Configure AI development rules, guidelines, and project conventions.
 - [x] Scan and map all 16,488 MIPS R5900 functions in `.text` (`tools/nfs_elf_analyze.py`).
 - [x] Discover and scan 481 functions in executable Section 14 `.over` (`0x00510680`..`0x00536A08`).
-- [x] Generate complete 16,969-function mapping table (`config/funcmap.csv`).
+- [x] Generate complete function mapping table (`config/funcmap.csv`) — expanded from 16,969 to 20,474 functions via delay-slot merge, orphan-prologue recovery, and internal thunk/vtable splitting.
 - [x] Set up PS2Recomp configuration template (`config/recomp.template.toml`).
 - [x] Compile `ps2_recomp` compiler tool with MSVC 2022 on Windows x64.
-- [x] Run full C++ translation of both `.text` and `.over` sections into `generado/` (16,970 C++ files).
+- [x] Run full C++ translation of both `.text` and `.over` sections into `generado/` (20,567 C++ files).
+- [x] Expand guest RDRAM to 64MB (`patches/ps2recomp-ram-64mb.patch`) with top-of-RAM stack relocation to prevent heap collisions during full bundle loading.
 - [x] Establish CMake & Ninja linking pipeline with `ps2xRuntime`.
 - [x] Implement build speed optimizations: disabled `/GL`, `/LTCG`, and `/OPT:ICF` for fast multi-core compilation.
 - [x] Implement incremental codegen patch (`ps2recomp-incremental-codegen.patch`) to preserve timestamps.
@@ -64,7 +65,9 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Engine render dispatcher identified: `sub_0020B2E8` (10,760 bytes) configuring 24 view passes and per-frame flip (`0x0020DAFC`).
 - [x] Geometry pass dispatcher prelude resolved (`override_sub_001FE000` chained to `sub_001FE00C`).
 - [x] Automated tail-call continuation loop in `dispatchGuestBranch` (`patches/ps2recomp-tailcall-diagnostics.patch`).
-- [x] Scene coordination loop verified (`override_sub_00317EF8` transitioning into `sub_00317598` / `sub_00317160`).
+- [x] Scene coordination loop & scheduler preemption safety verified (`sub_00314978` / `sub_0031A570` native `$ra` preservation, `eDisplayFrame` #1, `27` GIF packets, `20` GS prims, `20` 512x448 frame uploads).
+- [ ] Gate verbose `[nfsmw-vault]` / `[nfsmw-chunks]` logs behind `NFSMW_DIAG=1`, remove dead overrides, and run 60s–90s profile past `GLOBAL\FE_ATTRIB.BIN` Vault init into continuous `eDisplayFrame` loop (`flip #4+`).
+- [ ] Align GS draw framebuffer (`fbp=128`/`404`) with presentation buffer (`displayFbp=0`) and verify `PSM=0x14` / CLUT decoding for first visible UI frames.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.

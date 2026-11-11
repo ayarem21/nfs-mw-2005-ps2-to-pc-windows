@@ -11,10 +11,10 @@
 
 | Subsystem | Component | Implementation Status | Notes |
 |---|---|:---:|---|
-| **EE Core** | Static Recompilation | ✅ Completed | All 16,969 functions (.text + .over) mapped and generated to C++ |
+| **EE Core** | Static Recompilation | ✅ Completed | All 20,474 functions (.text + .over) mapped and generated to C++ (20,567 files) |
 | **EE Core** | CRT0 & Global Ctors | ✅ Completed | `__do_global_ctors_aux` and `sub_00532720` execute cleanly |
-| **EE Core** | Engine Boot & Subsystems | ✅ Completed | List sort (`sub_0015C2E0`), trampolines & Timer 2 IRQ resolved; engine enters main loop |
-| **GS** | Display & Presentation | ✅ Active | Window active at 60 FPS; GS registers (`dispfb1=0x1400`, `display1=0x1bf27f00000000`) initialized |
+| **EE Core** | Engine Boot & Subsystems | ✅ Completed | Preemption stack/RA fixes, Attrib Vault loading, 6 active EE threads cleanly running |
+| **GS** | Display & Presentation | 🟡 Active | 60 FPS window active (`dispfb1=0x11000`); first `eDisplayFrame` + 27 GIF/20 GS prims/20 uploads verified |
 | **VU0 / VU1** | Vector Microcode | ⚪ Not Started | `.vutext` (14,976 bytes) and 9 `.DVP.overlay` blocks identified |
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
 | **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`3.BIN`, bundles (`GLOBALA.BUN`, `GLOBALB.LZC`, `DYNTEX.BIN`, `FE_ATTRIB.BIN`, `ENGLISH.BIN`) mounted |
@@ -251,13 +251,35 @@
   - Game runs continuously without any crash or thread dormancy (`[run:thread] id=1 status=0 (RUNNING)`).
   - Main game thread actively executing `cGame::Update` / `sub_00155FF0` at `tick=480+`, with 127+ presentation frames uploaded to Raylib window.
 
+### [2026-11-11] 64MB RDRAM Expansion, Scheduler Preemption Fixes & Global `funcmap.csv` Audit
+- **64MB RDRAM Expansion (`patches/ps2recomp-ram-64mb.patch`):**
+  - Expanded guest RDRAM to 64MB (`PS2_RAM_SIZE = 64MB`, heap ceiling `0x03E00000`) and relocated top-of-32MB guest stacks to the top of 64MB RAM to avoid heap collisions during full bundle/vault loading.
+  - Updated all physical RDRAM address masks in `src/nfs_overrides.cpp` from 32MB (`0x01FFFFFFu`) to 64MB (`0x03FFFFFFu`), and added missing constructor/allocator overrides (`0x003D3180`, `0x003D32C8`, `0x00337B88`).
+- **Scheduler Preemption `$ra` / `$sp` Corruption Root-Caused & Fixed (`0x000ABB40`):**
+  - Diagnosed why `override_sub_00314978` and `override_sub_0031A570` (`WaitForStreamTasks`) crashed returning to `0x000ABB40`: replacing prologues without allocating the guest stack frame left `saved_ra` only in a C++ local variable, so yielding on `DelayThread` / `WaitMs` caused the native epilogue (`ld $ra, 0($sp)`) to load stale `0x000ABB40`.
+  - Unregistered `override_sub_00314978` and `override_sub_0031A570` so both execute natively and preserve `$ra` on the guest stack across `EeScheduler` yields.
+  - Added `override_sub_001F5A70` fallthrough and guarded `ctx->pc` / `saved_sp` checks in `override_sub_00205E90`, `override_sub_0020B2E8`, `override_sub_00296480`, `override_sub_002436D8`, and `override_sub_00243730` against preemption mid-call.
+- **Global Static Audit & Batch Repair of `config/funcmap.csv` (`16,969` -> `20,474` functions):**
+  - Merged 18 false delay-slot split pairs (where `End - 4` held a conditional branch whose delay slot `addiu $sp, -N` erroneously started the next entry), while keeping `sub_00497308` separate (`jalNext`).
+  - Shifted back 71 unreferenced orphan prologues where `funcmap.csv` started at `addiu $sp, -N` and left `lui`/`move` register setup at the end of the preceding function (including `sub_001A73F8`).
+  - Split 854 verified internal sub-functions, `.rodata` vtable entries, `lui + addiu/ori` callbacks, and packed 8-byte virtual thunks after `jr $ra` or external `j` (including `sub_001A73C0`, `sub_00141D38`, `sub_0017E1C0`), with `0` integrity errors (`20,567` generated C++ files).
+- **25-Second Verification Run (`ejecutar.ps1 -Segundos 25`):**
+  - `logs/ejecutar_err.log`: **ZERO `[guest-branch:missing-target]` errors, ZERO `0x000ABB40` returns, ZERO crashes** (only 2 benign lines: `[SetupHeap]` and empty-path `sceCdSearchFile` at `ra=0x3889cc`).
+  - Engine ran all 25 seconds across **6 active EE threads** up to `tick=1320` (`dispCnt=2,456,355`, `chkCnt=8,606,351`, `dma=5`, `gif=2`, `vif=2`).
+  - Executed `eDisplayFrame` (`sub_0020B2E8` #1 ENTER/EXIT, `nfsmw-vsync` flip #3, `27` `[gs:gif]` packets, `40` `[gs:kick]`, `20` `[gs:prim]`, `20` `[frame:upload]` 512x448 frames), loaded `SOUND\EVT_SYS\*.CSI` & `GLOBAL\WIDESCREEN_GLOBAL.BUN`, and progressed into `GLOBAL\FE_ATTRIB.BIN` Vault deserialization (`sub_002BAEB8` -> `sub_00155FF0` -> `sub_00156470`).
+
 ---
 
 ## 3. Next Steps
-1. **Phase 4: Graphics & Presentation (GIF/DMA & VU1):**
-   - Translate VU0/VU1 microcode (`.vutext`) using ahead-of-time translator `tools/vu1/vu1n_gen.py`.
-   - Wire PATH3 GIF packet parsing to OpenGL render targets to display intro logos and front-end menus.
-2. **Phase 5: Controller Input:** Implement `libpad2` DualShock 2 packet assembler hooked to XInput / Raylib window controls (`gow_pad2_packet.h` approach).
-3. **Phase 6: Audio Streaming:** Route `NFS/IRX281*.BUN` audio streaming banks and SPU2 voices to the active Miniaudio WASAPI backend.
+1. **Throughput & Post-Boot Progression (No-Throttling Run Beyond `tick=1320`):**
+   - Gate verbose `[nfsmw-*]` per-call diagnostics (especially `[nfsmw-vault]` / `[nfsmw-chunks]`) behind `NFSMW_DIAG=1` and remove obsolete debug overrides (`override_sub_00314978`, `override_sub_0031A570`, disabled test stubs) in `src/nfs_overrides.cpp`.
+   - Profile a longer (`60s`–`90s`) run after clean diag gating to let `Attrib::Vault` deserialization (`GLOBAL\FE_ATTRIB.BIN`) complete and verify continuous `eDisplayFrame` (`sub_0020B2E8`) loop iterations (`flip #4+`).
+2. **GS Framebuffer / Presentation Alignment (First Visible Picture):**
+   - Inspect why `displayFbp=0` / `sourceFbp=0` uploads while `gs:prim` draws target `fbp=128` and `fbp=404` (check double-buffer swap in `sub_002088A8`, `DISPFB1`, scissor/alpha, and `PSM=0x14` / CLUT `cbp=14920` decoding in `GSCpuBackend`).
+   - Verify whether any `sub_00205E90` / `sub_001FE000` view passes are skipped or waiting on VU1 completion.
+3. **VU1 Microcode Pipeline & 3D Rendering (`Phase 4`):**
+   - Adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for `.vutext` (`0x004BE9C0`, 14,976 bytes) and 9 `.DVP.overlay` blocks so 3D frontend/vehicle/track geometry executes on native host.
+4. **Input & Audio (`Phase 5 & 6`):**
+   - Validate pad state transitions past splash/press-start screens once `eDisplayFrame` loops cleanly, then wire `NFS/IRX281*.BUN` / CSIS audio streaming to Miniaudio WASAPI.
 
 

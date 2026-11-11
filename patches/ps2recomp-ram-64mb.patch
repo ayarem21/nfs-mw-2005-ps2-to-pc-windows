@@ -1,0 +1,80 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+index ea86a9c..d98d79f 100644
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -23,8 +23,9 @@
+ 
+ class GS;
+ 
+-constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u; // 32MB
+-constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 32MB alignment
++// NFSMW-Port: Expand RDRAM to 64MB for full bundle cache and FE database
++constexpr uint32_t PS2_RAM_SIZE = 64u * 1024u * 1024u; // 64MB
++constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 64MB alignment
+ constexpr uint32_t PS2_RAM_BASE = 0x00000000;          // Physical base of RDRAM
+ constexpr uint32_t PS2_SCRATCHPAD_BASE = 0x70000000;
+ constexpr uint32_t PS2_SCRATCHPAD_ALIAS_BASE = 0xF0000000;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 45cb9d2..14dd45c 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -90,7 +91,8 @@ namespace
+     constexpr uint32_t kGuestHeapDefaultBase = 0x00100000u;
+     constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
+     constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
+-    constexpr uint32_t kGuestHeapHardLimit = 0x01F00000u;
++    // NFSMW-Port: Expand heap limit for 64MB RDRAM
++    constexpr uint32_t kGuestHeapHardLimit = 0x03E00000u;
+ 
+     constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
+     constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index 9614016..0f41d65 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -510,14 +510,21 @@ namespace ps2_syscalls
+         }
+         else if (stack != 0u)
+         {
++            uint32_t effectiveStack = stack;
++            // NFSMW-Port: If stack is at the top of original 32MB RAM, relocate to top of 64MB RAM to prevent heap collision
++            if (PS2_RAM_SIZE > 32u * 1024u * 1024u && effectiveStack >= 0x01E00000u && effectiveStack <= 0x02000000u)
++            {
++                effectiveStack = PS2_RAM_SIZE - (stackSizeSigned > 0 ? static_cast<uint32_t>(stackSizeSigned) : 0x8000u);
++            }
+             if (stackSizeSigned > 0)
+             {
+-                sp = stack + static_cast<uint32_t>(stackSizeSigned);
++                sp = effectiveStack + static_cast<uint32_t>(stackSizeSigned);
+             }
+             else
+             {
+-                sp = stack;
++                sp = effectiveStack;
+             }
++            initialStack = effectiveStack;
+         }
+ 
+         sp &= ~0xFu;
+@@ -525,10 +532,6 @@ namespace ps2_syscalls
+         {
+             initialStack = sp;
+         }
+-        else if (stack != 0u)
+-        {
+-            initialStack = stack;
+-        }
+ 
+         scheduler.setupCurrentThread(initialStack, stackSize, getRegU32(ctx, 28));
+         setReturnU32(ctx, sp);
+@@ -542,8 +545,8 @@ namespace ps2_syscalls
+ 
+         const uint32_t heapBase = (heapBaseRaw + 0xFu) & ~0xFu;
+ 
+-        // Silent Hill and other games often pass -1 (0xFFFFFFFF) to mean "rest of RAM".
+-        static constexpr uint32_t kDefaultGuestHeapEnd = 0x01F00000u;
++        // NFSMW-Port: Expand heap limit for 64MB RAM
++        const uint32_t kDefaultGuestHeapEnd = (PS2_RAM_SIZE > 32u * 1024u * 1024u) ? 0x03E00000u : 0x01F00000u;
+         uint32_t heapLimit = kDefaultGuestHeapEnd;
+ 
+         if (heapSize != 0u && heapSize != 0xFFFFFFFFu)
