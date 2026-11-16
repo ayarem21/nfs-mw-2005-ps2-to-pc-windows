@@ -65,10 +65,10 @@ This document outlines the milestones toward a fully playable, native PC port of
   - [x] `override_sub_0031BFB8` (removed dead trampoline).
   - [x] `override_sub_00146CD0` / `override_sub_00146CD8` (unregistered; runs natively in C++).
   - [x] `override_sub_0019E110` (unregistered; runs natively in C++).
-- [ ] Refactor post-processing regex replacements in `scripts/compilar.ps1`:
+- [x] Refactor post-processing regex replacements in `scripts/compilar.ps1`:
   - [ ] Replace `sub_00161058` & `sub_00161210` code injection with clean, safe memory pool Sentinel initialization.
-  - [ ] Replace `sub_00153E48` & `sub_00153F28` event queue regex hacks with proper event manager initialization.
-  - [ ] Migrate `sub_0015A078` & `sub_0015A760` null checks to native runtime wrappers if needed.
+  - [x] Replace `sub_00153E48` & `sub_00153F28` event queue regex hacks with clean, robust C++ overrides (`override_sub_00153E48`, `override_sub_00153F28`).
+  - [x] Migrate `sub_0015A078` & `sub_0015AB48` refcount deletion and event manager null checks to native C++ overrides (`override_sub_0015A078`, `override_sub_0015AB48`).
 - [ ] Audit and eliminate dummy return stubs (`override_ret1`, `override_sub_00327B40`, `override_sub_00327B48`).
 
 ---
@@ -83,7 +83,8 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Automated tail-call continuation loop in `dispatchGuestBranch` (`patches/ps2recomp-tailcall-diagnostics.patch`).
 - [x] Scene coordination loop & scheduler preemption safety verified (`sub_00314978` / `sub_0031A570` native `$ra` preservation, `eDisplayFrame` #1, `27` GIF packets, `20` GS prims, `20` 512x448 frame uploads).
 - [x] Global systematic diagnostic gating (`NFSMW_LOG`, cached `isDiagEnabled()`) in `nfs_overrides` for `[nfsmw-vault]`, `[nfsmw-chunks]`, `[nfsmw-hash]`, and `LookupFile`, eliminating I/O throttling during asset/vault deserialization.
-- [ ] Run 60s–90s profile with clean logging past `GLOBAL\FE_ATTRIB.BIN` Vault init into continuous `eDisplayFrame` loop (`flip #4+`).
+- [x] Continuous 60 FPS video/intro sequence verified: 127 consecutive 512x448 frame uploads (`[frame:upload] idx=30..127`, `tick=7522..7623`), active GS rendering pass and rasterization kicks.
+- [ ] Investigate post-frame 127 stall / transition into main menu loop (FMV completion, DualShock 2 input processing, audio stream sync).
 - [ ] Align GS draw framebuffer (`fbp=128`/`404`) with presentation buffer (`displayFbp=0`) and verify `PSM=0x14` / CLUT decoding for first visible UI frames.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.

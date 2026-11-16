@@ -166,12 +166,16 @@ robocopy $gen $runner *.cpp *.h /FFT /NJH /NJS /NDL /NC /NS /NP | Out-Null
 Copy-Item -LiteralPath $overrides -Destination (Join-Path $runner 'nfs_overrides.cpp') -Force
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'src') -Filter '*.h' -File | Copy-Item -Destination $runner -Force
 
-# NFSMW-Port: Ensure direct C++ callers of mutex functions route to nfs_overrides
+# NFSMW-Port: Ensure direct C++ callers of redirected functions route to nfs_overrides
 $mutexRedirects = @(
     @{ File = 'sub_00490C50_0x490c50.cpp'; Func = 'sub_00490C50_0x490c50'; Override = 'override_sub_00490C50' },
     @{ File = 'sub_00490D38_0x490d38.cpp'; Func = 'sub_00490D38_0x490d38'; Override = 'override_sub_00490D38' },
     @{ File = 'sub_00490C30_0x490c30.cpp'; Func = 'sub_00490C30_0x490c30'; Override = 'override_sub_00490C30' },
-    @{ File = 'sub_00490BE8_0x490be8.cpp'; Func = 'sub_00490BE8_0x490be8'; Override = 'override_sub_00490BE8' }
+    @{ File = 'sub_00490BE8_0x490be8.cpp'; Func = 'sub_00490BE8_0x490be8'; Override = 'override_sub_00490BE8' },
+    @{ File = 'sub_00153E48_0x153e48.cpp'; Func = 'sub_00153E48_0x153e48'; Override = 'override_sub_00153E48' },
+    @{ File = 'sub_00153F28_0x153f28.cpp'; Func = 'sub_00153F28_0x153f28'; Override = 'override_sub_00153F28' },
+    @{ File = 'sub_0015A078_0x15a078.cpp'; Func = 'sub_0015A078_0x15a078'; Override = 'override_sub_0015A078' },
+    @{ File = 'sub_0015AB48_0x15ab48.cpp'; Func = 'sub_0015AB48_0x15ab48'; Override = 'override_sub_0015AB48' }
 )
 foreach ($mr in $mutexRedirects) {
     $fPath = Join-Path $runner $mr.File
@@ -218,53 +222,6 @@ if (Test-Path $poolAlloc) {
     $c = $c -replace 'const bool branch_taken_0x1612ac = \(GPR_U64\(ctx, 16\) == GPR_U64\(ctx, 20\)\);',
         'const bool branch_taken_0x1612ac = (GPR_U64(ctx, 16) == GPR_U64(ctx, 20) || GPR_U64(ctx, 16) == 0);'
     Set-Content -LiteralPath $poolAlloc -Value $c -Encoding UTF8
-}
-
-# NFSMW-Port: Patch event queue & observer linked list null pointer loops in sub_00153E48 and sub_00153F28
-Copy-Item (Join-Path $gen 'sub_00153E48_0x153e48.cpp') (Join-Path $runner 'sub_00153E48_0x153e48.cpp') -Force
-Copy-Item (Join-Path $gen 'sub_00153F28_0x153f28.cpp') (Join-Path $runner 'sub_00153F28_0x153f28.cpp') -Force
-Copy-Item (Join-Path $gen 'sub_0015A078_0x15a078.cpp') (Join-Path $runner 'sub_0015A078_0x15a078.cpp') -Force
-$evtRemove = Join-Path $runner 'sub_00153E48_0x153e48.cpp'
-if (Test-Path $evtRemove) {
-    $c = Get-Content -LiteralPath $evtRemove -Raw
-    if ($c -notmatch 'sAddr_153e48') {
-        $c = $c -replace 'SET_GPR_S32\(ctx, 2, \(int32_t\)READ32\(ADD32\(GPR_U32\(ctx, 4\), 0\)\)\);',
-            "SET_GPR_S32(ctx, 2, (int32_t)READ32(ADD32(GPR_U32(ctx, 4), 0)));`n    if (GPR_U32(ctx, 2) == 0) { ctx->pc = GPR_U32(ctx, 31); SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 0x90)); return; }`n    { uint32_t sAddr_153e48 = GPR_U32(ctx, 2) + 0x34; if (READ32(sAddr_153e48) == 0 || READ32(sAddr_153e48 + 4) == 0) { WRITE32(sAddr_153e48, sAddr_153e48); WRITE32(sAddr_153e48 + 4, sAddr_153e48); } }"
-        $c = $c -replace 'label_153e98:(\r?\n)\s+// 0x153e98:',
-            "label_153e98:`n    { uint32_t currNode = GPR_U32(ctx, 3); uint32_t sentinel = GPR_U32(ctx, 5); uint32_t nextNode = READ32(ADD32(currNode, 0)); if (nextNode == 0 || nextNode == currNode || nextNode == sentinel) { SET_GPR_S32(ctx, 4, (int32_t)sentinel); ctx->pc = 0x153EB4u; goto label_153eb4; } }`n    // 0x153e98:"
-        $c = $c -replace 'const bool branch_taken_0x153e7c = \(GPR_U64\(ctx, 3\) == GPR_U64\(ctx, 6\)\);',
-            'const bool branch_taken_0x153e7c = (GPR_U64(ctx, 3) == GPR_U64(ctx, 6) || GPR_U64(ctx, 3) == 0);'
-        $c = $c -replace 'const bool branch_taken_0x153e9c = \(GPR_U64\(ctx, 4\) == GPR_U64\(ctx, 5\)\);',
-            'const bool branch_taken_0x153e9c = (GPR_U64(ctx, 4) == GPR_U64(ctx, 5) || GPR_U64(ctx, 4) == 0);'
-        Set-Content -LiteralPath $evtRemove -Value $c -Encoding UTF8
-    }
-}
-
-$evtFind = Join-Path $runner 'sub_00153F28_0x153f28.cpp'
-if (Test-Path $evtFind) {
-    $c = Get-Content -LiteralPath $evtFind -Raw
-    if ($c -notmatch 'sAddr_153f28') {
-        $c = $c -replace 'SET_GPR_S32\(ctx, 2, \(int32_t\)READ32\(ADD32\(GPR_U32\(ctx, 4\), 0\)\)\);',
-            "SET_GPR_S32(ctx, 2, (int32_t)READ32(ADD32(GPR_U32(ctx, 4), 0)));`n    if (GPR_U32(ctx, 2) == 0) { ctx->pc = GPR_U32(ctx, 31); SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 0x90)); return; }`n    { uint32_t sAddr_153f28 = GPR_U32(ctx, 2) + 0x38; if (READ32(sAddr_153f28) == 0 || READ32(sAddr_153f28 + 4) == 0) { WRITE32(sAddr_153f28, sAddr_153f28); WRITE32(sAddr_153f28 + 4, sAddr_153f28); } }"
-        $c = $c -replace 'label_153f78:(\r?\n)\s+// 0x153f78:',
-            "label_153f78:`n    { uint32_t currNode = GPR_U32(ctx, 3); uint32_t sentinel = GPR_U32(ctx, 5); uint32_t nextNode = READ32(ADD32(currNode, 0)); if (nextNode == 0 || nextNode == currNode || nextNode == sentinel) { SET_GPR_S32(ctx, 4, (int32_t)sentinel); ctx->pc = 0x153F94u; goto label_153f94; } }`n    // 0x153f78:"
-        $c = $c -replace 'const bool branch_taken_0x153f5c = \(GPR_U64\(ctx, 3\) == GPR_U64\(ctx, 6\)\);',
-            'const bool branch_taken_0x153f5c = (GPR_U64(ctx, 3) == GPR_U64(ctx, 6) || GPR_U64(ctx, 3) == 0);'
-        $c = $c -replace 'const bool branch_taken_0x153f7c = \(GPR_U64\(ctx, 4\) == GPR_U64\(ctx, 5\)\);',
-            'const bool branch_taken_0x153f7c = (GPR_U64(ctx, 4) == GPR_U64(ctx, 5) || GPR_U64(ctx, 4) == 0);'
-        Set-Content -LiteralPath $evtFind -Value $c -Encoding UTF8
-    }
-}
-
-# NFSMW-Port: Protect against null event manager or uninitialized object in sub_0015A078
-$evtRelease = Join-Path $runner 'sub_0015A078_0x15a078.cpp'
-if (Test-Path $evtRelease) {
-    $c = Get-Content -LiteralPath $evtRelease -Raw
-    if ($c -notmatch 'FAST_READ32\(0x538694u\) == 0') {
-        $c = $c -replace 'SET_GPR_S32\(ctx, 4, \(int32_t\)FAST_READ32\(0x538694u\)\);',
-            "SET_GPR_S32(ctx, 4, (int32_t)FAST_READ32(0x538694u));`n    if (GPR_U32(ctx, 4) == 0) { WRITE32(ADD32(GPR_U32(ctx, 3), 28), GPR_U32(ctx, 0)); ctx->pc = GPR_U32(ctx, 31); return; }"
-        Set-Content -LiteralPath $evtRelease -Value $c -Encoding UTF8
-    }
 }
 
 # NFSMW-Port: Fast-boot hardware delay bypass in sub_002BAEB8 (Attrib::Vault)

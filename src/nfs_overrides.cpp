@@ -28,6 +28,7 @@ void sub_002032F0_0x2032f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_0020E3E0_0x20e3e0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0020E980_0x20e980(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00162500_0x162500(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002A3BA8_0x2a3ba8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002A3C70_0x2a3c70(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00494110_0x494110(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002086D8_0x2086d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -2285,6 +2286,207 @@ namespace nfsmw
         ctx->pc = callerRa;
     }
 
+    // 0x00208350: WaitForFrameRender / GS Frame Sync
+    void override_sub_00208350(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)runtime;
+        const uint32_t callerRa = getRegU32(ctx, 31);
+        const uint32_t callerSp = getRegU32(ctx, 29);
+
+        // Check re-entrancy flag 0x00544B78
+        if (readGuest32(rdram, 0x00544B78u) != 0u) {
+            ctx->pc = callerRa;
+            return;
+        }
+
+        // 1. If frame render is in flight, complete it synchronously
+        // In PS2Recomp, VIF1 DMA executes synchronously during sceDmaSend.
+        // We trigger the state updates normally performed by INTC 5 handler sub_00207F30:
+        if (readGuest32(rdram, 0x0054B8F0u) != 0u) {
+            writeGuest32(rdram, 0x0054B8F0u, 0u);
+            writeGuest32(rdram, 0x0054B8F4u, 1u);
+            writeGuest32(rdram, 0x00552B34u, 1u);
+
+            // Copy render statistics structure (0x68 bytes from 0x00552A50 to 0x00552AC0) as done by sub_00207F30
+            for (uint32_t offset = 0; offset < 0x68; offset += 4) {
+                writeGuest32(rdram, 0x00552AC0u + offset, readGuest32(rdram, 0x00552A50u + offset));
+            }
+        }
+
+        // 2. Consume ready frame (normally done by VBLANK handler sub_002085A0):
+        if (readGuest32(rdram, 0x0054B8F4u) != 0u) {
+            const uint32_t vblank = readGuest32(rdram, 0x0054B8ECu) + 1;
+            writeGuest32(rdram, 0x0054B8ECu, vblank);
+            writeGuest32(rdram, 0x00552B38u, ctx->cop0_count);
+
+            // Clear frame ready flag
+            writeGuest32(rdram, 0x0054B8F4u, 0u);
+        }
+
+        static uint32_t s_waitCount = 0;
+        if ((s_waitCount++ <= 20) || (s_waitCount % 60 == 0)) {
+            std::printf("[nfsmw-sync] sub_00208350 #%u: callerRa=0x%08X sp=0x%08X\n",
+                        s_waitCount, callerRa, callerSp);
+            std::fflush(stdout);
+        }
+
+        ctx->pc = callerRa;
+    }
+
+    // ------------------------------------------------------------------------------
+    // Event Manager & Observer Release Overrides (0x00153E48, 0x00153F28, 0x0015A078, 0x0015AB48)
+    // ------------------------------------------------------------------------------
+    static void eventManagerEnqueuePendingDelete(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t listOffset)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t targetObj = getRegU32(ctx, 5);
+        const uint32_t callerRa = getRegU32(ctx, 31);
+
+        if (a0 < 0x00100000u || a0 >= 0x02000000u || targetObj < 0x00100000u || targetObj >= 0x02000000u) {
+            ctx->pc = callerRa;
+            return;
+        }
+
+        uint32_t evMgr = a0;
+        const uint32_t deref = readGuest32(rdram, evMgr);
+        if (deref >= 0x00100000u && deref < 0x02000000u) {
+            evMgr = deref;
+        }
+
+        const uint32_t sentinel = readGuest32(rdram, evMgr + listOffset);
+        if (sentinel < 0x00100000u || sentinel >= 0x02000000u) {
+            ctx->pc = callerRa;
+            return;
+        }
+
+        // Check if sentinel links are intact; self-heal if uninitialized or broken
+        uint32_t next = readGuest32(rdram, sentinel + 0);
+        uint32_t prev = readGuest32(rdram, sentinel + 4);
+        if (next < 0x00100000u || next >= 0x02000000u) {
+            writeGuest32(rdram, sentinel + 0, sentinel);
+            writeGuest32(rdram, sentinel + 4, sentinel);
+            next = sentinel;
+            prev = sentinel;
+        }
+
+        // Traverse to check if targetObj is already present in this pending deletion list
+        uint32_t curr = next;
+        uint32_t safety = 0;
+        while (curr != sentinel && curr >= 0x00100000u && curr < 0x02000000u && safety++ < 1000) {
+            if (readGuest32(rdram, curr + 8) == targetObj) {
+                // Already queued for deletion, do not duplicate
+                ctx->pc = callerRa;
+                return;
+            }
+            curr = readGuest32(rdram, curr + 0);
+        }
+
+        // If a cycle or broken link was encountered, restore sentinel links
+        if (curr != sentinel) {
+            writeGuest32(rdram, sentinel + 0, sentinel);
+            writeGuest32(rdram, sentinel + 4, sentinel);
+            prev = sentinel;
+        } else {
+            prev = readGuest32(rdram, sentinel + 4);
+            if (prev < 0x00100000u || prev >= 0x02000000u) {
+                prev = sentinel;
+            }
+        }
+
+        // Allocate 12-byte node from pool 0x005738B8 with tag 0x004D90C0
+        const uint32_t savedSp = getRegU32(ctx, 29);
+        if (savedSp >= 0x00100000u && savedSp < 0x02000000u) {
+            SET_GPR_S32(ctx, 29, static_cast<int32_t>(savedSp - 0x40));
+            writeGuest64(rdram, savedSp - 0x40 + 0x30, callerRa);
+        }
+
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(0x005738B8u));
+        SET_GPR_S32(ctx, 5, 12);
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(0x004D90C0u));
+        SET_GPR_U32(ctx, 31, 0x153EE8u);
+        ctx->pc = 0x2A3BA8u;
+        sub_002A3BA8_0x2a3ba8(rdram, ctx, runtime);
+
+        const uint32_t newNode = getRegU32(ctx, 2);
+        SET_GPR_S32(ctx, 29, static_cast<int32_t>(savedSp));
+        SET_GPR_U32(ctx, 31, callerRa);
+
+        if (newNode >= 0x00100000u && newNode < 0x02000000u) {
+            writeGuest32(rdram, newNode + 8, targetObj);
+            writeGuest32(rdram, newNode + 0, sentinel);
+            writeGuest32(rdram, newNode + 4, prev);
+            writeGuest32(rdram, prev + 0, newNode);
+            writeGuest32(rdram, sentinel + 4, newNode);
+        }
+
+        ctx->pc = callerRa;
+    }
+
+    void override_sub_00153E48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        eventManagerEnqueuePendingDelete(rdram, ctx, runtime, 0x34);
+    }
+
+    void override_sub_00153F28(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        eventManagerEnqueuePendingDelete(rdram, ctx, runtime, 0x38);
+    }
+
+    void override_sub_0015A078(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t obj = getRegU32(ctx, 4);
+        const uint32_t callerRa = getRegU32(ctx, 31);
+        if (obj < 0x00100000u || obj >= 0x02000000u) {
+            ctx->pc = callerRa;
+            return;
+        }
+        const uint32_t refCount = readGuest32(rdram, obj + 0x1C);
+        if (refCount >= 2u) {
+            writeGuest32(rdram, obj + 0x1C, refCount - 1u);
+            setReturnU32(ctx, refCount - 1u);
+            ctx->pc = callerRa;
+            return;
+        }
+        // RefCount drops to 0
+        writeGuest32(rdram, obj + 0x1C, 0u);
+        setReturnU32(ctx, 0u);
+        const uint32_t evMgrPtr = readGuest32(rdram, 0x00538694u);
+        if (evMgrPtr < 0x00100000u || evMgrPtr >= 0x02000000u) {
+            ctx->pc = callerRa;
+            return;
+        }
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(evMgrPtr));
+        SET_GPR_S32(ctx, 5, static_cast<int32_t>(obj));
+        override_sub_00153E48(rdram, ctx, runtime);
+    }
+
+    void override_sub_0015AB48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t obj = getRegU32(ctx, 4);
+        const uint32_t callerRa = getRegU32(ctx, 31);
+        if (obj < 0x00100000u || obj >= 0x02000000u) {
+            ctx->pc = callerRa;
+            return;
+        }
+        const uint32_t refCount = readGuest32(rdram, obj + 0x04);
+        if (refCount >= 2u) {
+            writeGuest32(rdram, obj + 0x04, refCount - 1u);
+            setReturnU32(ctx, refCount - 1u);
+            ctx->pc = callerRa;
+            return;
+        }
+        // RefCount drops to 0
+        writeGuest32(rdram, obj + 0x04, 0u);
+        setReturnU32(ctx, 0u);
+        const uint32_t evMgrPtr = readGuest32(rdram, 0x00538694u);
+        if (evMgrPtr < 0x00100000u || evMgrPtr >= 0x02000000u) {
+            ctx->pc = callerRa;
+            return;
+        }
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(evMgrPtr));
+        SET_GPR_S32(ctx, 5, static_cast<int32_t>(obj));
+        override_sub_00153F28(rdram, ctx, runtime);
+    }
 
     // Safety stub for 0x005488F0 (unmapped data branch)
     void override_stub_005488F0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
@@ -7211,8 +7413,7 @@ namespace nfsmw
         runtime.registerFunction(0x0015B650u, override_sub_0015B650);
         runtime.registerFunction(0x002088A8u, override_sub_002088A8);
         runtime.registerFunction(0x002082E0u, override_sub_002082E0);
-        // runtime.registerFunction(0x00208350u, override_sub_00208350); // NFSMW-Port: Removed obsolete split bridge, runs natively in C++
-        // runtime.registerFunction(0x00208354u, override_sub_00208350); // NFSMW-Port: Removed obsolete split bridge, runs natively in C++
+        runtime.registerFunction(0x00208350u, override_sub_00208350);
         // 0x002085A0 runs natively
         runtime.registerFunction(0x005488F0u, override_stub_005488F0);
         runtime.registerFunction(0x00313490u, override_sub_00313490);
@@ -7226,6 +7427,10 @@ namespace nfsmw
         // runtime.registerFunction(0x00317160u, override_sub_00317160);
         // runtime.registerFunction(0x00315178u, override_sub_00315178);
         runtime.registerFunction(0x00153A58u, override_sub_00153A58);
+        runtime.registerFunction(0x00153E48u, override_sub_00153E48);
+        runtime.registerFunction(0x00153F28u, override_sub_00153F28);
+        runtime.registerFunction(0x0015A078u, override_sub_0015A078);
+        runtime.registerFunction(0x0015AB48u, override_sub_0015AB48);
         runtime.registerFunction(0x003D3020u, override_sub_003D3020);
         runtime.registerFunction(0x003D2FC0u, override_sub_003D2FC0);
         runtime.registerFunction(0x003D3180u, override_sub_003D3180);

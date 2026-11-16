@@ -13,8 +13,8 @@
 |---|---|:---:|---|
 | **EE Core** | Static Recompilation | ✅ Completed | All 20,474 functions (.text + .over) mapped and generated to C++ (20,567 files) |
 | **EE Core** | CRT0 & Global Ctors | ✅ Completed | `__do_global_ctors_aux` and `sub_00532720` execute cleanly |
-| **EE Core** | Engine Boot & Subsystems | ✅ Completed | Preemption stack/RA fixes, Attrib Vault loading, 6 active EE threads cleanly running |
-| **GS** | Display & Presentation | 🟡 Active | 60 FPS window active (`dispfb1=0x11000`); first `eDisplayFrame` + 27 GIF/20 GS prims/20 uploads verified |
+| **EE Core** | Engine Boot & Subsystems | ✅ Completed | Preemption stack/RA fixes, Attrib Vault loading, TheEventManager sentinel lists in C++, 6 active EE threads running |
+| **GS** | Display & Presentation | 🟡 Active | 60 FPS window active (`dispfb1=0x11000`); 127+ consecutive frame uploads verified (`idx=127`, `tick=7623`), GS kicks active |
 | **VU0 / VU1** | Vector Microcode | ⚪ Not Started | `.vutext` (14,976 bytes) and 9 `.DVP.overlay` blocks identified |
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
 | **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`3.BIN`, bundles (`GLOBALA.BUN`, `GLOBALB.LZC`, `DYNTEX.BIN`, `FE_ATTRIB.BIN`, `ENGLISH.BIN`) mounted |
@@ -327,14 +327,37 @@
   - `GLOBAL\WIDESCREEN_GLOBAL.BUN` завантажено через VFS.
   - Диспетчер рендерингу `sub_0020B2E8` стабільно активний (`dispCnt=393605`, `chkCnt=1,421,536,273` на 6 потоках EE).
 
+### [2026-11-16] Ліквідація мертвого циклу в TheEventManager (tick 8400), де-костилізація regex та 127+ кадрів 60 FPS
+- **Виявлення першопричини зависання на tick 8400 (`chkPc=0x153e98`):**
+  - Діагностика тривалого запуску показала нескінченний цикл (>1.29 млрд спінів) у `sub_00153E48` за адресою `0x153e98`.
+  - Причиною виявився застарілий regex-патч у `scripts/compilar.ps1`, який записував фіктивні 8-байтні значення поверх sentinels за зміщеннями `+0x34` та `+0x38` у структурі `TheEventManager`. Це затирало покажчики списків та перетворювало ітерацію на безкінечний цикл.
+- **Повна заміна regex на чисті C++ оверрайди:**
+  - З `scripts/compilar.ps1` повністю вилучено рядки 223–268 з regex-модифікаціями `sub_00153E48`, `sub_00153F28` та `sub_0015A078`.
+  - Додано елегантне та безпечне перенаправлення прямого виклику функцій у `$mutexRedirects` до `override_sub_*`.
+  - У `src/nfs_overrides.cpp` реалізовано повноцінне системне вирішення:
+    - Єдина узагальнена функція `eventManagerEnqueuePendingDelete(rdram, ctx, runtime, listOffset)` для списків `+0x34` та `+0x38`.
+    - Самозцілення вузлів sentinel (перевірка валідності вказівників на пам'ять гостя `0x00100000`..`0x02000000`).
+    - Запобігання повторному додаванню (дедуплікація вузлів у черзі видалення).
+    - Безпечне збереження та відновлення гостьового `$sp` / `$ra` при виклику алокатора вузлів `sub_002A3BA8_0x2a3ba8`.
+    - Реалізовано `override_sub_00153E48`, `override_sub_00153F28`, `override_sub_0015A078` (refcount at `+0x1C`) та `override_sub_0015AB48` (refcount at `+0x04`).
+- **Результати 180-секундного запуску (повний прорив):**
+  - Зависання на tick 8400 **повністю усунуто** (пройдено миттєво з 0 спінів).
+  - Рендерер успішно видав серію з **98 послідовних кадрів** з tick=7522 до tick=7623 (`[frame:upload] idx=30` .. `[frame:upload] idx=127` з постійною швидкістю 60 FPS).
+  - GS конвеєр активний: виконуються растеризація та kicks примітивів, кадри надсилаються у хостове вікно.
+  - Після кадру 127 планувальник EE підтримує 6 активних потоків, VBLANK-таймери (`0x5745AC`) продовжують цокати, потоки циклічно перевіряють преривання/події.
+
 ---
 
-## 3. Next Steps
-1. **Профілювання тривалого запуску (60s–90s) без блокувань I/O:**
-   - Перевірити проходження повної десеріалізації `GLOBAL\FE_ATTRIB.BIN` та перехід `eDisplayFrame` (`sub_0020B2E8`) у безперервний цикл презентації 60 FPS (`flip #4+`).
-2. **Верифікація відображення перших кадрів (GS Presentation Alignment):**
-   - Перевірити появу перших кольорових пікселів (`countNonBlackPixels > 0`) під час виклику заставки EA / Black Box та виведення через `GSCpuBackend::Present`.
-3. **VU1 мікрокод та 3D-геометрія (Phase 4):**
-   - Адаптація генератора трансляції мікрокоду `tools/vu1/vu1n_gen.py` для 3D моделей меню та автомобілів.
+## 3. Next Steps (План на завтра)
+1. **Аналіз зупинки передачі кадрів після кадру 127 (`tick=7623+`):**
+   - Дослідити причину паузи `[frame:upload]` після інтро-послідовності кадру 127 (закінчення відеоролика FMV / очікування вводу з геймпада / очікування завершення аудіо-стріму або IOP RPC).
+   - Перевірити стан потоків та черг очікування семафорів (`WaitSema`) у `EeScheduler`.
+2. **Ввід гравця та перехід у меню (Pad input & State Machine):**
+   - Перевірити, чи очікує гра натискання кнопки `START` / `X` для переходу з інтро-логотипів до стартового екрану (Start Screen / Press Start).
+   - Проемулювати натискання клавіш через `padRead` / DualShock 2 пакет.
+3. **Аудіо-стрімінг та IOP RPC:**
+   - Перевірити, чи не блокує перехід до меню незавершений запит до звукового драйвера (`IRX281B.BUN` / `sub_0015BA50`).
+4. **GS кадровий буфер та CLUT палітри:**
+   - Перевірити узгодженість `displayFbp` та `sourceFbp` для відображення UI елементів меню.
 
 

@@ -33,6 +33,12 @@ namespace nfsmw
     void override_sub_00490C30(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_00490C50(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_00490D38(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+
+    // Event Manager & Observer RefCount Deletion Overrides
+    void override_sub_00153E48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_00153F28(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_0015A078(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_0015AB48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
 }
 
 // Global systematic diagnostic macros
