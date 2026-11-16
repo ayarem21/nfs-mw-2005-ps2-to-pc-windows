@@ -27,6 +27,12 @@ namespace nfsmw
     // Guest memory helper accessors
     uint32_t readGuest32(const uint8_t* rdram, uint32_t addr);
     void writeGuest32(uint8_t* rdram, uint32_t addr, uint32_t value);
+
+    // Global Mutex Overrides (for generated code redirection)
+    void override_sub_00490BE8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_00490C30(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_00490C50(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_00490D38(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
 }
 
 // Global systematic diagnostic macros

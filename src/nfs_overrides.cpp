@@ -46,6 +46,7 @@ void sub_0043E128_0x43e128(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_00243B90_0x243b90(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0015BB6C_0x15bb6c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00201B5C_0x201b5c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002085A4_0x2085a4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_001A5FA4_0x1a5fa4(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0015BABC_0x15babc(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00385F34_0x385f34(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -1837,11 +1838,7 @@ namespace nfsmw
         const int id = static_cast<int>(getRegU32(ctx, 4));
         const uint32_t ra = getRegU32(ctx, 31);
         const uint32_t sp = getRegU32(ctx, 29);
-        if (std::getenv("NFSMW_DIAG")) {
-            std::printf("[sync-diag] WaitSema(id=%d) called from ra=0x%08X (sp=0x%08X)\n",
-                        id, ra, sp);
-            std::fflush(stdout);
-        }
+        NFSMW_LOG("[sync-diag] WaitSema(id=%d) called from ra=0x%08X (sp=0x%08X)\n", id, ra, sp);
         ctx->pc = ra;
         if (ra == 0x00490CE0u) {
             // Called from MutexLock (sub_00490C50).
@@ -1851,10 +1848,7 @@ namespace nfsmw
                 mutexPtr = readGuest32(rdram, sp + 0x30u);
             }
             const uint32_t callerRa = readGuest32(rdram, sp + 0x0u);
-            if (std::getenv("NFSMW_DIAG")) {
-                std::printf("[sync-diag] MutexLock unblocking: mutex=0x%08X (callerRa=0x%08X)\n", mutexPtr, callerRa);
-                std::fflush(stdout);
-            }
+            NFSMW_LOG("[sync-diag] MutexLock unblocking: mutex=0x%08X (callerRa=0x%08X)\n", mutexPtr, callerRa);
             if (isValidGuestPtr(mutexPtr)) {
                 writeGuest32(rdram, mutexPtr + 0u, 1u);  // semaId
                 writeGuest32(rdram, mutexPtr + 4u, 0u);  // owner
@@ -1872,7 +1866,7 @@ namespace nfsmw
         runtime->handleSyscall(rdram, ctx, 0x0u);
     }
 
-    // 0x00490BE8: MutexInit(Mutex* m)
+    // Global Mutex Overrides (with external linkage for generated code redirection)
     void override_sub_00490BE8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         (void)runtime;
@@ -1884,15 +1878,11 @@ namespace nfsmw
             writeGuest32(rdram, m + 8u, 0u);  // lockCount = 0
             writeGuest32(rdram, m + 12u, 0u); // waiters = 0
         }
-        if (std::getenv("NFSMW_DIAG")) {
-            std::printf("[nfsmw-mutex] MutexInit(0x%08X) (ra=0x%08X)\n", m, ra);
-            std::fflush(stdout);
-        }
+        NFSMW_LOG("[nfsmw-mutex] MutexInit(0x%08X) (ra=0x%08X)\n", m, ra);
         setReturnU32(ctx, 0u);
         ctx->pc = ra;
     }
 
-    // 0x00490C30: MutexDelete(Mutex* m)
     void override_sub_00490C30(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         (void)runtime;
@@ -1904,15 +1894,11 @@ namespace nfsmw
             writeGuest32(rdram, m + 8u, 0u);
             writeGuest32(rdram, m + 12u, 0u);
         }
-        if (std::getenv("NFSMW_DIAG")) {
-            std::printf("[nfsmw-mutex] MutexDelete(0x%08X) (ra=0x%08X)\n", m, ra);
-            std::fflush(stdout);
-        }
+        NFSMW_LOG("[nfsmw-mutex] MutexDelete(0x%08X) (ra=0x%08X)\n", m, ra);
         setReturnU32(ctx, 0u);
         ctx->pc = ra;
     }
 
-    // 0x00490C50: MutexLock(Mutex* m)
     void override_sub_00490C50(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         (void)runtime;
@@ -1930,15 +1916,11 @@ namespace nfsmw
                 writeGuest32(rdram, m + 8u, count + 1u);
             }
         }
-        if (std::getenv("NFSMW_DIAG")) {
-            std::printf("[nfsmw-mutex] MutexLock(0x%08X) -> acquired (ra=0x%08X)\n", m, ra);
-            std::fflush(stdout);
-        }
+        NFSMW_LOG("[nfsmw-mutex] MutexLock(0x%08X) -> acquired (ra=0x%08X)\n", m, ra);
         setReturnU32(ctx, 0u);
         ctx->pc = ra;
     }
 
-    // 0x00490D38: MutexUnlock(Mutex* m)
     void override_sub_00490D38(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         (void)runtime;
@@ -1954,10 +1936,7 @@ namespace nfsmw
                 }
             }
         }
-        if (std::getenv("NFSMW_DIAG")) {
-            std::printf("[nfsmw-mutex] MutexUnlock(0x%08X) -> released (ra=0x%08X)\n", m, ra);
-            std::fflush(stdout);
-        }
+        NFSMW_LOG("[nfsmw-mutex] MutexUnlock(0x%08X) -> released (ra=0x%08X)\n", m, ra);
         setReturnU32(ctx, 0u);
         ctx->pc = ra;
     }
@@ -2490,24 +2469,12 @@ namespace nfsmw
         ::sub_00208354_0x208354(rdram, ctx, runtime);
     }
 
-    // 0x002085A0, 0x002085A4: VSync / buffer flip state update
-    void override_sub_002085A4(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    // 0x002085A0: lui $v1, 85 and fallthrough into sub_002085A4
+    void override_sub_002085A0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
-        (void)runtime;
-        const uint32_t callerRa = getRegU32(ctx, 31);
-        const uint32_t vblank = readGuest32(rdram, 0x0054B8ECu) + 1;
-        writeGuest32(rdram, 0x0054B8ECu, vblank);
-        writeGuest32(rdram, 0x00552B38u, ctx->cop0_count);
-        writeGuest32(rdram, 0x0054B8F8u, 0u);
-        writeGuest32(rdram, 0x0054B8F4u, 0u);
-        const uint32_t ed80 = readGuest32(rdram, 0x0054ED80u);
-        writeGuest32(rdram, 0x0054ED7Cu, ed80);
-        writeGuest32(rdram, 0x0054ED80u, 0u);
-        const uint32_t ed88 = readGuest32(rdram, 0x0054ED88u);
-        writeGuest32(rdram, 0x0054ED84u, ed88);
-        writeGuest32(rdram, 0x0054ED88u, 0u);
-        setReturnU32(ctx, ed88);
-        ctx->pc = callerRa;
+        SET_GPR_S32(ctx, 3, (int32_t)((uint32_t)85 << 16));
+        ctx->pc = 0x002085A4u;
+        ::sub_002085A4_0x2085a4(rdram, ctx, runtime);
     }
 
     // Safety stub for 0x005488F0 (unmapped data branch)
@@ -5464,8 +5431,11 @@ namespace nfsmw
         setRegU32(ctx, 2, table + 4u);        // v0 = table + 4
         ctx->pc = ra;
 
-        NFSMW_LOG("[nfsmw-vault] sub_00156470: a0=0x%08X a1=0x%08X count=%u -> rem=%u (ra=0x%08X)\n",
-                  a0, a1, count, safeRem, ra);
+        static uint32_t s_6470Count = 0;
+        if (++s_6470Count <= 5 || (s_6470Count % 500) == 0) {
+            NFSMW_LOG("[nfsmw-vault] sub_00156470 #%u: a0=0x%08X a1=0x%08X count=%u -> rem=%u (ra=0x%08X)\n",
+                      s_6470Count, a0, a1, count, safeRem, ra);
+        }
     }
 
     // 0x001564F0: Attrib/Vault block commit/destructor (guards against NULL block pointer)
@@ -6598,25 +6568,22 @@ namespace nfsmw
         }
     }
 
-    // 0x0015B750, 0x00164E30: Jump bridge -> sub_00490C30 (SignalSema)
+    // 0x0015B750, 0x00164E30: Jump bridge -> MutexDelete (sub_00490C30)
     void override_sub_0015B750(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
-        ctx->pc = 0x00490C30u;
-        ::sub_00490C30_0x490c30(rdram, ctx, runtime);
+        override_sub_00490C30(rdram, ctx, runtime);
     }
 
-    // 0x0015B758, 0x00164E28: Jump bridge -> sub_00490C50 (WaitSema)
+    // 0x0015B758, 0x00164E28: Jump bridge -> MutexLock (sub_00490C50)
     void override_sub_0015B758(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
-        ctx->pc = 0x00490C50u;
-        ::sub_00490C50_0x490c50(rdram, ctx, runtime);
+        override_sub_00490C50(rdram, ctx, runtime);
     }
 
-    // 0x0015B760, 0x00164E20: Jump bridge -> sub_00490D38 (Sync / Cache Flush)
+    // 0x0015B760, 0x00164E20: Jump bridge -> MutexUnlock (sub_00490D38)
     void override_sub_0015B760(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
-        ctx->pc = 0x00490D38u;
-        ::sub_00490D38_0x490d38(rdram, ctx, runtime);
+        override_sub_00490D38(rdram, ctx, runtime);
     }
 
     // 0x00164E38: Return zero stub (jr $ra; move $v0, $zero)
@@ -7420,6 +7387,7 @@ namespace nfsmw
 
     void applyNfsOverrides(PS2Runtime& runtime)
     {
+        runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::SkipCallDebug);
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         std::setvbuf(stderr, nullptr, _IONBF, 0);
 
@@ -7690,10 +7658,10 @@ namespace nfsmw
         runtime.registerFunction(0x002082E0u, override_sub_002082E0);
         runtime.registerFunction(0x00208350u, override_sub_00208350);
         runtime.registerFunction(0x00208354u, override_sub_00208350);
-        runtime.registerFunction(0x002085A0u, override_sub_002085A4);
-        runtime.registerFunction(0x002085A4u, override_sub_002085A4);
+        runtime.registerFunction(0x002085A0u, override_sub_002085A0);
+        // 0x002085A4 runs natively
         runtime.registerFunction(0x005488F0u, override_stub_005488F0);
-        // runtime.registerFunction(0x00313490u, override_sub_00313490);
+        runtime.registerFunction(0x00313490u, override_sub_00313490);
         // runtime.registerFunction(0x004A8558u, override_sub_004A8558);
         // runtime.registerFunction(0x002DC658u, override_sub_002DC658);
         // runtime.registerFunction(0x00313650u, override_sub_00313650);
@@ -7794,12 +7762,23 @@ namespace nfsmw
         runtime.registerFunction(0x001FE000u, override_sub_001FE000);
         // runtime.registerFunction(0x00205E90u, override_sub_00205E90);
         runtime.registerFunction(0x0020B2E8u, override_sub_0020B2E8);
-        runtime.registerFunction(0x0015B750u, override_sub_0015B750);
-        runtime.registerFunction(0x0015B758u, override_sub_0015B758);
-        runtime.registerFunction(0x0015B760u, override_sub_0015B760);
-        runtime.registerFunction(0x00164E20u, override_sub_0015B760);
-        runtime.registerFunction(0x00164E28u, override_sub_0015B758);
-        runtime.registerFunction(0x00164E30u, override_sub_0015B750);
+        // Mutex helper bridges & trampolines
+        runtime.registerFunction(0x0015B750u, override_sub_00490C30);
+        runtime.registerFunction(0x00164E30u, override_sub_00490C30);
+        runtime.registerFunction(0x001C6A68u, override_sub_00490C30);
+        runtime.registerFunction(0x0024E9A8u, override_sub_00490C30);
+
+        runtime.registerFunction(0x0015B758u, override_sub_00490C50);
+        runtime.registerFunction(0x00164E28u, override_sub_00490C50);
+        runtime.registerFunction(0x001C6A60u, override_sub_00490C50);
+        runtime.registerFunction(0x0024E9A0u, override_sub_00490C50);
+        runtime.registerFunction(0x00327B80u, override_sub_00490C50);
+
+        runtime.registerFunction(0x0015B760u, override_sub_00490D38);
+        runtime.registerFunction(0x00164E20u, override_sub_00490D38);
+        runtime.registerFunction(0x001C6A58u, override_sub_00490D38);
+        runtime.registerFunction(0x0024E998u, override_sub_00490D38);
+        runtime.registerFunction(0x00327B78u, override_sub_00490D38);
         runtime.registerFunction(0x00164E38u, override_sub_00164E38);
         runtime.registerFunction(0x00315EA8u, override_sub_00315EA8);
         runtime.registerFunction(0x00327CB0u, override_sub_00327CB0);
