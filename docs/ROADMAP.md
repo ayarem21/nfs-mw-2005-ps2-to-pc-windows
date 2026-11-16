@@ -66,7 +66,8 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Geometry pass dispatcher prelude resolved (`override_sub_001FE000` chained to `sub_001FE00C`).
 - [x] Automated tail-call continuation loop in `dispatchGuestBranch` (`patches/ps2recomp-tailcall-diagnostics.patch`).
 - [x] Scene coordination loop & scheduler preemption safety verified (`sub_00314978` / `sub_0031A570` native `$ra` preservation, `eDisplayFrame` #1, `27` GIF packets, `20` GS prims, `20` 512x448 frame uploads).
-- [ ] Gate verbose `[nfsmw-vault]` / `[nfsmw-chunks]` logs behind `NFSMW_DIAG=1`, remove dead overrides, and run 60s–90s profile past `GLOBAL\FE_ATTRIB.BIN` Vault init into continuous `eDisplayFrame` loop (`flip #4+`).
+- [x] Global systematic diagnostic gating (`NFSMW_LOG`, cached `isDiagEnabled()`) in `nfs_overrides` for `[nfsmw-vault]`, `[nfsmw-chunks]`, `[nfsmw-hash]`, and `LookupFile`, eliminating I/O throttling during asset/vault deserialization.
+- [ ] Run 60s–90s profile with clean logging past `GLOBAL\FE_ATTRIB.BIN` Vault init into continuous `eDisplayFrame` loop (`flip #4+`).
 - [ ] Align GS draw framebuffer (`fbp=128`/`404`) with presentation buffer (`displayFbp=0`) and verify `PSM=0x14` / CLUT decoding for first visible UI frames.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.

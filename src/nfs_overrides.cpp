@@ -2107,9 +2107,11 @@ namespace nfsmw
             h = (h * 33u) + static_cast<uint8_t>(norm[i]);
         }
 
-        std::printf("[nfsmw-file] sub_0031A970 (LookupFile): name='%s' norm='%s' (hash=0x%08X), head=0x%08X, cur=0x%08X, ra=0x%08X\n",
-                    name, norm, h, head, cur, ra);
-        std::fflush(stdout);
+        if (std::getenv("NFSMW_DIAG")) {
+            std::printf("[nfsmw-file] sub_0031A970 (LookupFile): name='%s' norm='%s' (hash=0x%08X), head=0x%08X, cur=0x%08X, ra=0x%08X\n",
+                        name, norm, h, head, cur, ra);
+            std::fflush(stdout);
+        }
 
         // If list is empty or uninitialized, return 0 (not found)
         if (cur == 0u || cur == 0xEEEEEEEEu || cur == head) {
@@ -2129,9 +2131,11 @@ namespace nfsmw
                     const uint32_t entryAddr = node + 16u + (static_cast<uint32_t>(i) * 20u);
                     const uint32_t entryHash = readGuest32(rdram, entryAddr);
                     if (entryHash == h) {
-                        std::printf("[nfsmw-file] LookupFile: FOUND '%s' (hash=0x%08X) at 0x%08X (node=0x%08X, entry #%d)\n",
-                                    norm, h, entryAddr, node, i);
-                        std::fflush(stdout);
+                        if (std::getenv("NFSMW_DIAG")) {
+                            std::printf("[nfsmw-file] LookupFile: FOUND '%s' (hash=0x%08X) at 0x%08X (node=0x%08X, entry #%d)\n",
+                                        norm, h, entryAddr, node, i);
+                            std::fflush(stdout);
+                        }
                         setReturnU32(ctx, entryAddr);
                         ctx->pc = ra;
                         return;
@@ -2143,8 +2147,10 @@ namespace nfsmw
             node = next;
         }
 
-        std::printf("[nfsmw-file] LookupFile: NOT FOUND '%s' (hash=0x%08X) after %u steps\n", norm, h, steps);
-        std::fflush(stdout);
+        if (std::getenv("NFSMW_DIAG")) {
+            std::printf("[nfsmw-file] LookupFile: NOT FOUND '%s' (hash=0x%08X) after %u steps\n", norm, h, steps);
+            std::fflush(stdout);
+        }
         setReturnU32(ctx, 0u);
         ctx->pc = ra;
     }
@@ -4729,9 +4735,8 @@ namespace nfsmw
         static uint32_t s_ff0Count = 0;
         s_ff0Count++;
         if (s_ff0Count <= 20 || (s_ff0Count % 100) == 0) {
-            std::printf("[nfsmw-chunks] sub_00155FF0 #%u ENTER: s1=0x%08X a1=0x%08X a2=0x%08X buf=0x%08X len=%u ra=0x%08X\n",
-                        s_ff0Count, s1, a1, a2, bufStart, bufLen, ra);
-            std::fflush(stdout);
+            NFSMW_LOG("[nfsmw-chunks] sub_00155FF0 #%u ENTER: s1=0x%08X a1=0x%08X a2=0x%08X buf=0x%08X len=%u ra=0x%08X\n",
+                      s_ff0Count, s1, a1, a2, bufStart, bufLen, ra);
         }
 
         if (bufStart != 0 && isValidGuestPtr(bufStart) && bufLen > 0) {
@@ -4745,9 +4750,8 @@ namespace nfsmw
                 // If zero padding or invalid size reached, clamp buffer length to end of valid chunks
                 if (sz < 8 || cur + sz > end) {
                     if (tag == 0 || sz == 0) {
-                        std::printf("[nfsmw-chunks] sub_00155FF0 #%u: End of chunks / zero-padding at 0x%08X (clamping len from %u to %u)\n",
-                                    s_ff0Count, cur, bufLen, cur - bufStart);
-                        std::fflush(stdout);
+                        NFSMW_LOG("[nfsmw-chunks] sub_00155FF0 #%u: End of chunks / zero-padding at 0x%08X (clamping len from %u to %u)\n",
+                                  s_ff0Count, cur, bufLen, cur - bufStart);
                         bufLen = cur - bufStart;
                         setRegU32(ctx, 8, bufLen); // Update $t0
                     }
@@ -4761,9 +4765,8 @@ namespace nfsmw
         ::sub_00155FF0_0x155ff0(rdram, ctx, runtime);
 
         if (s_ff0Count <= 20 || (s_ff0Count % 100) == 0) {
-            std::printf("[nfsmw-chunks] sub_00155FF0 #%u DONE: v0=0x%08X pc=0x%08X\n",
-                        s_ff0Count, getRegU32(ctx, 2), ctx->pc);
-            std::fflush(stdout);
+            NFSMW_LOG("[nfsmw-chunks] sub_00155FF0 #%u DONE: v0=0x%08X pc=0x%08X\n",
+                      s_ff0Count, getRegU32(ctx, 2), ctx->pc);
         }
     }
 
@@ -4776,13 +4779,12 @@ namespace nfsmw
         const uint32_t ra = getRegU32(ctx, 31);
         static uint32_t s_hCount = 0;
         s_hCount++;
-        std::printf("[nfsmw-hash] sub_001504F8 #%u ENTER: a0=0x%08X a1=0x%08X a2=%u ra=0x%08X\n",
-                    s_hCount, a0, a1, a2, ra);
+        NFSMW_LOG("[nfsmw-hash] sub_001504F8 #%u ENTER: a0=0x%08X a1=0x%08X a2=%u ra=0x%08X\n",
+                  s_hCount, a0, a1, a2, ra);
 
         if (a2 == 0 || (a0 == 0 && a1 == 0)) {
-            std::printf("[nfsmw-hash] sub_001504F8 #%u bypassed (a2=0 or null table/buffer): a0=0x%08X a1=0x%08X a2=%u (ra=0x%08X)\n",
-                        s_hCount, a0, a1, a2, ra);
-            std::fflush(stdout);
+            NFSMW_LOG("[nfsmw-hash] sub_001504F8 #%u bypassed (a2=0 or null table/buffer): a0=0x%08X a1=0x%08X a2=%u (ra=0x%08X)\n",
+                      s_hCount, a0, a1, a2, ra);
             setRegU32(ctx, 2, 0u);
             ctx->pc = ra;
             return;
@@ -4793,16 +4795,14 @@ namespace nfsmw
             if (s0 != 0 && isValidGuestPtr(s0)) {
                 const uint32_t curBuf = readGuest32(rdram, s0 + 0x1C);
                 const uint32_t curCap = readGuest32(rdram, s0 + 0x20);
-                std::printf("[nfsmw-hash]   s0=0x%08X curBuf=0x%08X curCap=%u\n", s0, curBuf, curCap);
+                NFSMW_LOG("[nfsmw-hash]   s0=0x%08X curBuf=0x%08X curCap=%u\n", s0, curBuf, curCap);
             }
         }
-        std::fflush(stdout);
 
         ::sub_001504F8_0x1504f8(rdram, ctx, runtime);
 
-        std::printf("[nfsmw-hash] sub_001504F8 #%u DONE: v0=0x%08X pc=0x%08X\n",
-                    s_hCount, getRegU32(ctx, 2), ctx->pc);
-        std::fflush(stdout);
+        NFSMW_LOG("[nfsmw-hash] sub_001504F8 #%u DONE: v0=0x%08X pc=0x%08X\n",
+                  s_hCount, getRegU32(ctx, 2), ctx->pc);
     }
 
     // 0x00385FF0: EA Engine CommandLine / System Init
@@ -5447,8 +5447,7 @@ namespace nfsmw
             setRegU32(ctx, 3, 0u);           // v1 = 0
             setRegU32(ctx, 2, 0u);           // v0 = 0
             ctx->pc = ra;
-            std::printf("[nfsmw-vault] sub_00156470: a0 is NULL -> rem=0 v0=0 (ra=0x%08X)\n", ra);
-            std::fflush(stdout);
+            NFSMW_LOG("[nfsmw-vault] sub_00156470: a0 is NULL -> rem=0 v0=0 (ra=0x%08X)\n", ra);
             return;
         }
 
@@ -5465,9 +5464,8 @@ namespace nfsmw
         setRegU32(ctx, 2, table + 4u);        // v0 = table + 4
         ctx->pc = ra;
 
-        std::printf("[nfsmw-vault] sub_00156470: a0=0x%08X a1=0x%08X count=%u -> rem=%u (ra=0x%08X)\n",
-                    a0, a1, count, safeRem, ra);
-        std::fflush(stdout);
+        NFSMW_LOG("[nfsmw-vault] sub_00156470: a0=0x%08X a1=0x%08X count=%u -> rem=%u (ra=0x%08X)\n",
+                  a0, a1, count, safeRem, ra);
     }
 
     // 0x001564F0: Attrib/Vault block commit/destructor (guards against NULL block pointer)
@@ -5478,8 +5476,7 @@ namespace nfsmw
         const uint32_t sp = getRegU32(ctx, 29);
         if (a0 == 0u)
         {
-            std::printf("[nfsmw-attrib] sub_001564F0 bypassed: a0 is null (ra=0x%08X sp=0x%08X)\n", ra, sp);
-            std::fflush(stdout);
+            NFSMW_LOG("[nfsmw-attrib] sub_001564F0 bypassed: a0 is null (ra=0x%08X sp=0x%08X)\n", ra, sp);
             ctx->pc = ra;
             return;
         }

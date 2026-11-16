@@ -268,18 +268,25 @@
   - Engine ran all 25 seconds across **6 active EE threads** up to `tick=1320` (`dispCnt=2,456,355`, `chkCnt=8,606,351`, `dma=5`, `gif=2`, `vif=2`).
   - Executed `eDisplayFrame` (`sub_0020B2E8` #1 ENTER/EXIT, `nfsmw-vsync` flip #3, `27` `[gs:gif]` packets, `40` `[gs:kick]`, `20` `[gs:prim]`, `20` `[frame:upload]` 512x448 frames), loaded `SOUND\EVT_SYS\*.CSI` & `GLOBAL\WIDESCREEN_GLOBAL.BUN`, and progressed into `GLOBAL\FE_ATTRIB.BIN` Vault deserialization (`sub_002BAEB8` -> `sub_00155FF0` -> `sub_00156470`).
 
+### [2026-11-16] Глобальна оптимізація I/O логування та закріплення системних правил розробки
+- **Глобальне діагностичне логування (`NFSMW_LOG` & `isDiagEnabled`):**
+  - Усунуто накладні витрати високої частоти від сотень некешованих `getenv("NFSMW_DIAG")` та блокуючих `std::printf` / `fflush` у критичних функціях завантаження (`sub_0031A970 LookupFile`, `sub_00155FF0 Chunks`, `sub_001504F8 HashTable`, `sub_00156470 Vault`, `sub_001564F0 Attrib`).
+  - Введено єдиний системний макрос `NFSMW_LOG(...)` та кешовану функцію `nfsmw::isDiagEnabled()` у [nfs_overrides.h](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/src/nfs_overrides.h).
+- **Формалізація обов'язкових правил розробки (Розділ 6 в AGENTS.md та GEMINI.md):**
+  - **Заборона точкових "милиць"**: кожна проблема розглядається як клас помилок, що вимагає глобального сканування та системного закриття по всьому бінарнику.
+  - **Глобальний аудит `funcmap.csv`**: регулярний аналіз границь функцій, розривів delay slots, orphan prologues, jump-таблиць у `.rodata` та динамічних `lui+addiu` колбеків.
+  - **Безпека преемпції ($sp / $ra)**: мінімізація оверрайдів для функцій, що можуть виконуватися нативно; суворе збереження гостьового стеку при передачі керування планувальнику.
+  - **Контроль I/O та виводу**: заборона "сирих" логів у циклах без кешованого фільтру `NFSMW_LOG`.
+  - **GS подвійна буферизація**: аудит синхронізації `FRAME_1`/`FRAME_2` з `DISPFB1`/`DISPFB2` та логіки `countNonBlackPixels` у `GSCpuBackend`.
+
 ---
 
 ## 3. Next Steps
-1. **Throughput & Post-Boot Progression (No-Throttling Run Beyond `tick=1320`):**
-   - Gate verbose `[nfsmw-*]` per-call diagnostics (especially `[nfsmw-vault]` / `[nfsmw-chunks]`) behind `NFSMW_DIAG=1` and remove obsolete debug overrides (`override_sub_00314978`, `override_sub_0031A570`, disabled test stubs) in `src/nfs_overrides.cpp`.
-   - Profile a longer (`60s`–`90s`) run after clean diag gating to let `Attrib::Vault` deserialization (`GLOBAL\FE_ATTRIB.BIN`) complete and verify continuous `eDisplayFrame` (`sub_0020B2E8`) loop iterations (`flip #4+`).
-2. **GS Framebuffer / Presentation Alignment (First Visible Picture):**
-   - Inspect why `displayFbp=0` / `sourceFbp=0` uploads while `gs:prim` draws target `fbp=128` and `fbp=404` (check double-buffer swap in `sub_002088A8`, `DISPFB1`, scissor/alpha, and `PSM=0x14` / CLUT `cbp=14920` decoding in `GSCpuBackend`).
-   - Verify whether any `sub_00205E90` / `sub_001FE000` view passes are skipped or waiting on VU1 completion.
-3. **VU1 Microcode Pipeline & 3D Rendering (`Phase 4`):**
-   - Adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for `.vutext` (`0x004BE9C0`, 14,976 bytes) and 9 `.DVP.overlay` blocks so 3D frontend/vehicle/track geometry executes on native host.
-4. **Input & Audio (`Phase 5 & 6`):**
-   - Validate pad state transitions past splash/press-start screens once `eDisplayFrame` loops cleanly, then wire `NFS/IRX281*.BUN` / CSIS audio streaming to Miniaudio WASAPI.
+1. **Профілювання тривалого запуску (60s–90s) без блокувань I/O:**
+   - Перевірити проходження повної десеріалізації `GLOBAL\FE_ATTRIB.BIN` та перехід `eDisplayFrame` (`sub_0020B2E8`) у безперервний цикл презентації 60 FPS (`flip #4+`).
+2. **Верифікація відображення перших кадрів (GS Presentation Alignment):**
+   - Перевірити появу перших кольорових пікселів (`countNonBlackPixels > 0`) під час виклику заставки EA / Black Box та виведення через `GSCpuBackend::Present`.
+3. **VU1 мікрокод та 3D-геометрія (Phase 4):**
+   - Адаптація генератора трансляції мікрокоду `tools/vu1/vu1n_gen.py` для 3D моделей меню та автомобілів.
 
 
