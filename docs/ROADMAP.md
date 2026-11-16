@@ -57,6 +57,22 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
+## Phase 3.5: Codebase Cleanup & De-crutching (Системне очищення від "костилів") 🔧 (Active)
+- [x] Run global prologue audit & merge with strict target pointer preservation (`tools/merge_funcmap_prologs.py`): 515 preambles merged, 29 genuine preambles adjusted, 0 callable targets lost across all 19,959 functions.
+- [x] Eliminate 24 obsolete split-bridge overrides from `src/nfs_overrides.cpp` (allowing `eInitEngine`, `JoyLog`, `IRXLoader`, and timers to run 100% natively).
+- [x] Add auto-cleanup of obsolete `sub_*` files in `scripts/compilar.ps1` to prevent linking zombie functions.
+- [x] Remove obsolete manual branch trampolines in `src/nfs_overrides.cpp`:
+  - [x] `override_sub_0031BFB8` (removed dead trampoline).
+  - [x] `override_sub_00146CD0` / `override_sub_00146CD8` (unregistered; runs natively in C++).
+  - [x] `override_sub_0019E110` (unregistered; runs natively in C++).
+- [ ] Refactor post-processing regex replacements in `scripts/compilar.ps1`:
+  - [ ] Replace `sub_00161058` & `sub_00161210` code injection with clean, safe memory pool Sentinel initialization.
+  - [ ] Replace `sub_00153E48` & `sub_00153F28` event queue regex hacks with proper event manager initialization.
+  - [ ] Migrate `sub_0015A078` & `sub_0015A760` null checks to native runtime wrappers if needed.
+- [ ] Audit and eliminate dummy return stubs (`override_ret1`, `override_sub_00327B40`, `override_sub_00327B48`).
+
+---
+
 ## Phase 4: Graphics, GS & Presentation 🟡 (Active / In Progress)
 - [x] Host window creation via Desktop GLFW / Win32 backend with OpenGL device context.
 - [x] GPU hardware detection verified: NVIDIA GeForce RTX 4060 Laptop GPU.

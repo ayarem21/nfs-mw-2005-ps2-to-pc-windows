@@ -135,6 +135,7 @@ $needsRecomp = $ForceRebuild -or (-not (Test-Path $gen)) -or ((Get-ChildItem $ge
 
 if ($needsRecomp) {
     New-Item -ItemType Directory -Force -Path $gen | Out-Null
+    Get-ChildItem -LiteralPath $gen -Filter 'sub_*' -File | Remove-Item -Force -ErrorAction SilentlyContinue
     
     $fw = { param($p) $p -replace '\\', '/' }
     $elfWork = Join-Path $work 'SLES_538.57'
@@ -158,6 +159,9 @@ if ($needsRecomp) {
 Step 'Syncing generated code & overrides into runtime'
 $runner = Join-Path $rec 'ps2xRuntime\src\runner'
 if (-not (Test-Path $runner)) { New-Item -ItemType Directory -Force -Path $runner | Out-Null }
+if ($needsRecomp) {
+    Get-ChildItem -LiteralPath $runner -Filter 'sub_*' -File | Remove-Item -Force -ErrorAction SilentlyContinue
+}
 robocopy $gen $runner *.cpp *.h /FFT /NJH /NJS /NDL /NC /NS /NP | Out-Null
 Copy-Item -LiteralPath $overrides -Destination (Join-Path $runner 'nfs_overrides.cpp') -Force
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'src') -Filter '*.h' -File | Copy-Item -Destination $runner -Force
