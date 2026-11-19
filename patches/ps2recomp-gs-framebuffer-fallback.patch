@@ -11,7 +11,7 @@ index 4c3f641..19f7a16 100644
      static constexpr size_t kDebugHistoryCapacity = 512;
      std::array<GSDebugHistoryEntry, kDebugHistoryCapacity> m_debugHistory{};
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad507..5315a5c 100644
+index f0ad507..b328b7f 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -6,6 +6,7 @@
@@ -134,7 +134,7 @@ index f0ad507..5315a5c 100644
      if (!data || sizeBytes == 0u || !m_vram || m_transferState.direction != 0u)
          return;
      if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
-@@ -1899,20 +1962,80 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1899,20 +1962,93 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
              return false;
  
@@ -148,16 +148,17 @@ index f0ad507..5315a5c 100644
 +            std::vector<GSFrameReg> candidates;
              for (const GSFrameReg &candidate : request.contextFrames)
 +            {
-+                if (candidate.fbp != 0u)
++                if (candidate.fbw != 0u)
 +                    candidates.push_back(candidate);
 +            }
 +            const uint32_t fbw = displayFrame.fbw ? displayFrame.fbw : 8u;
-+            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT32, 0u});
++            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT32, 0u});
++            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT16, 0u});
 +            candidates.push_back(GSFrameReg{404u, 4u, GS_PSM_CT16S, 0u});
-+            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT16, 0u});
++            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT32, 0u});
 +
 +            static uint32_t s_candSearchDiag = 0u;
-+            const bool logDiag = (s_candSearchDiag < 20u);
++            const bool logDiag = (s_candSearchDiag < 20u || (s_candSearchDiag % 60u) == 0u);
 +            if (logDiag)
 +            {
 +                RUNTIME_LOG("[gs:cand-start] dispFbp=" << displayFrame.fbp << " bestNb=" << bestNonBlack << " candCount=" << candidates.size() << std::endl);
@@ -212,7 +213,19 @@ index f0ad507..5315a5c 100644
 +                const uint32_t nb = ok ? countNonBlackPixels(candidatePixels, width, height) : 0u;
 +                if (logDiag)
 +                {
-+                    RUNTIME_LOG("[gs:cand-eval] fbp=" << candidate.fbp << " fbw=" << candidate.fbw << " psm=" << static_cast<uint32_t>(candidate.psm) << " ok=" << ok << " nb=" << nb << std::endl);
++                    uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
++                    if (ok && nb > 0)
++                    {
++                        for (size_t i = 0; i < candidatePixels.size(); i += 4)
++                        {
++                            if (candidatePixels[i] != 0u || candidatePixels[i+1] != 0u || candidatePixels[i+2] != 0u)
++                            {
++                                pr = candidatePixels[i]; pg = candidatePixels[i+1]; pb = candidatePixels[i+2]; pa = candidatePixels[i+3];
++                                break;
++                            }
++                        }
++                    }
++                    RUNTIME_LOG("[gs:cand-eval] fbp=" << candidate.fbp << " fbw=" << candidate.fbw << " psm=" << static_cast<uint32_t>(candidate.psm) << " ok=" << ok << " nb=" << nb << " sample=(" << (int)pr << "," << (int)pg << "," << (int)pb << "," << (int)pa << ")" << std::endl);
 +                }
 +                if (nb > bestNonBlack)
 +                {
@@ -223,7 +236,7 @@ index f0ad507..5315a5c 100644
              }
          }
          return true;
-@@ -1923,9 +2046,57 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1923,9 +2059,72 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          GSFrameReg selected1{}, selected2{};
          std::vector<uint8_t> crt1, crt2;
          bool preferred1 = false, preferred2 = false;
@@ -242,9 +255,11 @@ index f0ad507..5315a5c 100644
 +                RUNTIME_LOG("[gs:diag] #" << s_presentDiagCount
 +                                          << " dispFbp1=" << displayFrame1.fbp
 +                                          << " sel1Fbp=" << selected1.fbp
++                                          << " sel1Psm=" << static_cast<uint32_t>(selected1.psm)
 +                                          << " nb1=" << nonBlack1
 +                                          << " dispFbp2=" << displayFrame2.fbp
 +                                          << " sel2Fbp=" << selected2.fbp
++                                          << " sel2Psm=" << static_cast<uint32_t>(selected2.psm)
 +                                          << " nb2=" << nonBlack2
 +                                          << " ctx0fbp=" << request.contextFrames[0].fbp
 +                                          << " ctx1fbp=" << request.contextFrames[1].fbp
@@ -252,7 +267,20 @@ index f0ad507..5315a5c 100644
 +                ++s_presentDiagCount;
 +            }
 +
-+            // NFSMW-Port: If only one circuit has visual content, present it directly without blending into black
++            // NFSMW-Port: If both circuits resolved to the same buffer or only one has content, present directly!
++            if (selected1.fbp == selected2.fbp && nonBlack1 > 0u)
++            {
++                result.width = width1;
++                result.height = height1;
++                result.pixels = std::move(crt1);
++                result.displayFbp = displayFrame1.fbp;
++                result.sourceFbp = selected1.fbp;
++                result.usedPreferred = preferred1 || preferred2;
++                normalizePresentationAlpha(result.pixels, result.width, result.height);
++                if (fieldMode)
++                    applyFieldPresentation(result.pixels, result.width, result.height, oddField);
++                return result;
++            }
 +            if (nonBlack1 > 0u && nonBlack2 == 0u)
 +            {
 +                result.width = width1;
@@ -283,7 +311,7 @@ index f0ad507..5315a5c 100644
              result.width = std::max(width1, width2);
              result.height = std::max(height1, height2);
              result.pixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
-@@ -1950,16 +2121,27 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1950,16 +2149,27 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
                      const uint8_t *src = crt1.data() + (y * kHostFrameWidth + x) * 4u;
                      uint8_t *dst = result.pixels.data() + (y * kHostFrameWidth + x) * 4u;
                      const uint32_t factor = pmode.mmod ? pmode.alp : std::min<uint32_t>(255u, static_cast<uint32_t>(src[3]) * 2u);
