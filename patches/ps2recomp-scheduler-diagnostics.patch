@@ -1,5 +1,5 @@
-﻿diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index c5e31c4..26a4b58 100644
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index c5e31c4..64e53ad 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -5,6 +5,7 @@
@@ -10,24 +10,28 @@ index c5e31c4..26a4b58 100644
  #include <cstring>
  #include <limits>
  #include <stdexcept>
-@@ -246,6 +247,50 @@ void EeScheduler::run()
+@@ -246,6 +247,54 @@ void EeScheduler::run()
                  }
                  continue;
              }
-+            std::printf("[SCHED-PC0] Thread %d (entry=0x%08X) context.pc==0! ra=0x%08X sp=0x%08X\n",
-+                        running->id, running->entry, getRegU32(&context, 31), getRegU32(&context, 29));
 +            const uint32_t sp = getRegU32(&context, 29);
-+            if (sp >= 0x00100000u && sp < 0x08000000u) {
-+                std::printf("[SCHED-PC0] Stack dump from sp=0x%08X:\n", sp);
-+                for (uint32_t i = 0; i < 16; ++i) {
-+                    uint32_t val = 0;
-+                    if (sp + i*4 + 4 <= 0x08000000u) {
-+                        std::memcpy(&val, m_rdram + (sp + i*4), 4);
-+                        std::printf("  [sp+0x%02X] = 0x%08X\n", i*4, val);
++            const uint32_t raVal = getRegU32(&context, 31);
++            if (running->id >= 0)
++            {
++                std::printf("[SCHED-PC0] Thread %d (entry=0x%08X) context.pc==0! ra=0x%08X sp=0x%08X\n",
++                            running->id, running->entry, raVal, sp);
++                if (sp >= 0x00100000u && sp < 0x08000000u) {
++                    std::printf("[SCHED-PC0] Stack dump from sp=0x%08X:\n", sp);
++                    for (uint32_t i = 0; i < 16; ++i) {
++                        uint32_t val = 0;
++                        if (sp + i*4 + 4 <= 0x08000000u) {
++                            std::memcpy(&val, m_rdram + (sp + i*4), 4);
++                            std::printf("  [sp+0x%02X] = 0x%08X\n", i*4, val);
++                        }
 +                    }
 +                }
++                std::fflush(stdout);
 +            }
-+            std::fflush(stdout);
 +
 +            // NFSMW-Port: Protect main game thread (Thread 1) from permanent dormancy on unexpected pc==0.
 +            // Attempt recovery from $ra or stack frame instead of permanently halting the entire game loop.
@@ -61,7 +65,7 @@ index c5e31c4..26a4b58 100644
              makeDormant(*running);
              m_currentThreadId = 0;
              copyMainContextToRuntime();
-@@ -274,6 +319,10 @@ void EeScheduler::run()
+@@ -274,6 +323,10 @@ void EeScheduler::run()
              }
              else
              {
@@ -72,7 +76,7 @@ index c5e31c4..26a4b58 100644
                  m_runtime.reportMissingFunction(m_rdram,
                                                  &context,
                                                  context.pc,
-@@ -398,6 +447,18 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
+@@ -398,6 +451,18 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
      {
          m_checkpointPending.store(true, std::memory_order_release);
      }
@@ -91,7 +95,7 @@ index c5e31c4..26a4b58 100644
  }
  
  bool EeScheduler::isExecutingGuest() const noexcept
-@@ -515,6 +576,12 @@ int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, b
+@@ -515,6 +580,12 @@ int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, b
      assert(exiting != nullptr);
      const int id = exiting->id;
      const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
@@ -104,52 +108,24 @@ index c5e31c4..26a4b58 100644
      makeDormant(*exiting);
      m_currentThreadId = 0;
      if (deleteThreadRecord && id != kMainThreadId)
-@@ -1640,6 +1707,12 @@ void EeScheduler::makeRunning(GuestThread &item)
+@@ -1640,6 +1711,15 @@ void EeScheduler::makeRunning(GuestThread &item)
  
  void EeScheduler::makeDormant(GuestThread &item)
  {
-+    const uint32_t pc = item.activeContext().pc;
-+    const uint32_t ra = getRegU32(&item.activeContext(), 31);
-+    const uint32_t sp = getRegU32(&item.activeContext(), 29);
-+    std::printf("[SCHED-DORMANT] Thread %d (entry=0x%08X) made DORMANT! pc=0x%08X ra=0x%08X sp=0x%08X\n",
-+                item.id, item.entry, pc, ra, sp);
-+    std::fflush(stdout);
++    if (item.id >= 0)
++    {
++        const uint32_t pc = item.activeContext().pc;
++        const uint32_t ra = getRegU32(&item.activeContext(), 31);
++        const uint32_t sp = getRegU32(&item.activeContext(), 29);
++        std::printf("[SCHED-DORMANT] Thread %d (entry=0x%08X) made DORMANT! pc=0x%08X ra=0x%08X sp=0x%08X\n",
++                    item.id, item.entry, pc, ra, sp);
++        std::fflush(stdout);
++    }
      removeReady(item);
      removeFromWaitObject(item);
      item.status = EeThreadStatus::Dormant;
-diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
-index 5110ee2..f0ec7d9 100644
---- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
-+++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
-@@ -1,6 +1,7 @@
- #include "Common.h"
- #include "Thread.h"
- #include "runtime/ee_scheduler.h"
-+#include <cstdio>
- 
- namespace ps2_syscalls
- {
-@@ -289,12 +290,18 @@ namespace ps2_syscalls
-     void ExitThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-     {
-         EeScheduler &ee = scheduler(rdram, ctx, runtime);
-+        std::printf("[SYSCALL-EXIT] ExitThread called by thread %d! pc=0x%08X ra=0x%08X sp=0x%08X\n",
-+                    ee.currentThreadId(), ctx->pc, getRegU32(ctx, 31), getRegU32(ctx, 29));
-+        std::fflush(stdout);
-         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, false);
-     }
- 
-     void ExitDeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-     {
-         EeScheduler &ee = scheduler(rdram, ctx, runtime);
-+        std::printf("[SYSCALL-EXIT] ExitDeleteThread called by thread %d! pc=0x%08X ra=0x%08X sp=0x%08X\n",
-+                    ee.currentThreadId(), ctx->pc, getRegU32(ctx, 31), getRegU32(ctx, 29));
-+        std::fflush(stdout);
-         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
-     }
- 
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 45cb9d2..cb88a62 100644
+index 45cb9d2..dcb95b3 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -26,6 +26,7 @@
@@ -209,7 +185,17 @@ index 45cb9d2..cb88a62 100644
              displayFbp != s_lastDisplayFbp ||
              sourceFbp != s_lastSourceFbp ||
              usedPreferredDisplaySource != s_lastPreferred ||
-@@ -1070,6 +1084,10 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -455,7 +469,8 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+     {
+         const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
+         const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
+-        const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
++        // NFSMW-Port: GS local memory conversion always produces scanlines spaced by kHostFrameWidth * 4u (2560 bytes)
++        const size_t srcRowBytes = (s_scratch.size() >= static_cast<size_t>(height) * 2560u) ? 2560u : static_cast<size_t>(width) * 4u;
+         const size_t dstRowBytes = static_cast<size_t>(FB_WIDTH) * 4u;
+         const size_t copyRowBytes = static_cast<size_t>(copyWidth) * 4u;
+         for (uint32_t y = 0; y < copyHeight; ++y)
+@@ -1070,6 +1085,10 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
  
  namespace
  {
@@ -220,7 +206,7 @@ index 45cb9d2..cb88a62 100644
      bool generatedFunctionTableSlot(uint32_t address, uint32_t &slot)
      {
          if ((address & 3u) != 0u || g_ps2RecompiledFunctionTableSlotCount == 0u)
-@@ -1093,11 +1111,9 @@ bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
+@@ -1093,11 +1112,9 @@ bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
      uint32_t slot = 0u;
      if (!generatedFunctionTableSlot(address, slot))
      {
@@ -235,7 +221,7 @@ index 45cb9d2..cb88a62 100644
      }
  
      g_ps2RecompiledFunctionTable[slot] = func;
-@@ -1112,7 +1128,12 @@ bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
+@@ -1112,7 +1129,12 @@ bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
  bool PS2Runtime::hasFunction(uint32_t address) const
  {
      uint32_t slot = 0u;
@@ -249,7 +235,7 @@ index 45cb9d2..cb88a62 100644
  }
  
  const char *describeGuestBranchKind(PS2Runtime::GuestBranchKind kind)
-@@ -1148,6 +1169,15 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
+@@ -1148,6 +1170,15 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
          }
      }
  
@@ -265,7 +251,7 @@ index 45cb9d2..cb88a62 100644
      std::cerr << "Error: No exact recompiled function for guest PC 0x" << std::hex << address
                << " tableBase=0x" << g_ps2RecompiledFunctionTableBase
                << " tableEnd=0x" << g_ps2RecompiledFunctionTableEnd
-@@ -1342,6 +1372,10 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1342,6 +1373,10 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -276,7 +262,7 @@ index 45cb9d2..cb88a62 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1350,17 +1384,34 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1350,17 +1385,34 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       GuestBranchKind kind,
                                       const char *debugName)
  {
@@ -313,7 +299,7 @@ index 45cb9d2..cb88a62 100644
      if (!isCall)
      {
          if (!hasFunction(targetPc))
-@@ -1368,6 +1419,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1368,6 +1420,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
              reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
          }
  
@@ -323,7 +309,7 @@ index 45cb9d2..cb88a62 100644
          ctx->pc = targetPc;
          return false;
      }
-@@ -1400,6 +1454,17 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1400,6 +1455,17 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (isStopRequested() || ctx->pc == 0u)
      {
@@ -341,7 +327,7 @@ index 45cb9d2..cb88a62 100644
          return false;
      }
  
-@@ -1408,6 +1473,31 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1408,6 +1474,31 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          ctx->pc = fallthroughPc;
      }
  
@@ -373,7 +359,7 @@ index 45cb9d2..cb88a62 100644
      return ctx->pc == fallthroughPc;
  }
  
-@@ -2211,7 +2301,20 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2211,7 +2302,20 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -395,7 +381,7 @@ index 45cb9d2..cb88a62 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2405,12 +2508,17 @@ void PS2Runtime::run()
+@@ -2405,12 +2509,17 @@ void PS2Runtime::run()
  
                  RUNTIME_LOG("[run:tick] tick=" << tick
                                                 << " pc=0x" << std::hex << dbgPc
@@ -413,7 +399,7 @@ index 45cb9d2..cb88a62 100644
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
-@@ -2418,6 +2526,38 @@ void PS2Runtime::run()
+@@ -2418,6 +2527,38 @@ void PS2Runtime::run()
                                                 << " vif=" << curVif
                                                 << std::endl);
  
