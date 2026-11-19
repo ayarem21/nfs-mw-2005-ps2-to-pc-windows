@@ -1,0 +1,116 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f0ad507..b7f43ad 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -1899,9 +1899,21 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+         if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
+             return false;
+ 
+-        if (!usedPreferred && displayFrame.fbp == 0u && countNonBlackPixels(pixels, width, height) == 0u)
++        if (!usedPreferred && countNonBlackPixels(pixels, width, height) == 0u)
+         {
++            std::vector<GSFrameReg> candidates;
+             for (const GSFrameReg &candidate : request.contextFrames)
++            {
++                candidates.push_back(candidate);
++            }
++            const uint32_t fbw = displayFrame.fbw ? displayFrame.fbw : 8u;
++            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT32, 0u});
++            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT16, 0u});
++            candidates.push_back(GSFrameReg{404u, 4u, GS_PSM_CT16S, 0u});
++            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT32, 0u});
++            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT16, 0u});
++
++            for (const GSFrameReg &candidate : candidates)
+             {
+                 if (candidate.fbp == selected.fbp && candidate.fbw == selected.fbw && candidate.psm == selected.psm)
+                     continue;
+@@ -1923,9 +1935,41 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+         GSFrameReg selected1{}, selected2{};
+         std::vector<uint8_t> crt1, crt2;
+         bool preferred1 = false, preferred2 = false;
+-        if (copySource(displayFrame1, origin1, width1, height1, false, true, selected1, crt1, preferred1) &&
+-            copySource(displayFrame2, origin2, width2, height2, false, true, selected2, crt2, preferred2))
++        // NFSMW-Port: allowPreferred must be true so the active drawn buffer can be selected
++        if (copySource(displayFrame1, origin1, width1, height1, true, false, selected1, crt1, preferred1) &&
++            copySource(displayFrame2, origin2, width2, height2, true, false, selected2, crt2, preferred2))
+         {
++            const uint32_t nonBlack1 = countNonBlackPixels(crt1, width1, height1);
++            const uint32_t nonBlack2 = countNonBlackPixels(crt2, width2, height2);
++
++            // NFSMW-Port: If only one circuit has visual content, present it directly without blending into black
++            if (nonBlack1 > 0u && nonBlack2 == 0u)
++            {
++                result.width = width1;
++                result.height = height1;
++                result.pixels = std::move(crt1);
++                result.displayFbp = displayFrame1.fbp;
++                result.sourceFbp = selected1.fbp;
++                result.usedPreferred = preferred1;
++                normalizePresentationAlpha(result.pixels, result.width, result.height);
++                if (fieldMode)
++                    applyFieldPresentation(result.pixels, result.width, result.height, oddField);
++                return result;
++            }
++            if (nonBlack2 > 0u && nonBlack1 == 0u)
++            {
++                result.width = width2;
++                result.height = height2;
++                result.pixels = std::move(crt2);
++                result.displayFbp = displayFrame2.fbp;
++                result.sourceFbp = selected2.fbp;
++                result.usedPreferred = preferred2;
++                normalizePresentationAlpha(result.pixels, result.width, result.height);
++                if (fieldMode)
++                    applyFieldPresentation(result.pixels, result.width, result.height, oddField);
++                return result;
++            }
++
+             result.width = std::max(width1, width2);
+             result.height = std::max(height1, height2);
+             result.pixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
+@@ -1950,16 +1994,27 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+                     const uint8_t *src = crt1.data() + (y * kHostFrameWidth + x) * 4u;
+                     uint8_t *dst = result.pixels.data() + (y * kHostFrameWidth + x) * 4u;
+                     const uint32_t factor = pmode.mmod ? pmode.alp : std::min<uint32_t>(255u, static_cast<uint32_t>(src[3]) * 2u);
+-                    dst[0] = blendPresentationChannel(src[0], dst[0], factor);
+-                    dst[1] = blendPresentationChannel(src[1], dst[1], factor);
+-                    dst[2] = blendPresentationChannel(src[2], dst[2], factor);
++                    // NFSMW-Port: If factor is 0, but src has content while dst is background, don't erase it to black!
++                    if (factor == 0u && (src[0] != 0u || src[1] != 0u || src[2] != 0u) && dst[0] == bgR && dst[1] == bgG && dst[2] == bgB)
++                    {
++                        dst[0] = src[0];
++                        dst[1] = src[1];
++                        dst[2] = src[2];
++                    }
++                    else
++                    {
++                        dst[0] = blendPresentationChannel(src[0], dst[0], factor);
++                        dst[1] = blendPresentationChannel(src[1], dst[1], factor);
++                        dst[2] = blendPresentationChannel(src[2], dst[2], factor);
++                    }
+                     dst[3] = pmode.amod ? dst[3] : src[3];
+                 }
+             normalizePresentationAlpha(result.pixels, result.width, result.height);
+             if (fieldMode)
+                 applyFieldPresentation(result.pixels, result.width, result.height, oddField);
+             result.displayFbp = displayFrame1.fbp;
+-            result.sourceFbp = selected1.fbp;
++            result.sourceFbp = (nonBlack1 >= nonBlack2) ? selected1.fbp : selected2.fbp;
++            result.usedPreferred = preferred1 || preferred2;
+             return result;
+         }
+     }
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9281d5f..d62d028 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1726,7 +1726,7 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+     const bool displayCopy = state.prim.tme && state.prim.abe && state.prim.fst && state.prim.ctxt &&
+                              ctx.frame.fbp != ctx.tex0.tbp0 && alphaMode == 0x64u &&
+                              (alphaFix == 0x60u || alphaFix == 0x80u) &&
+-                             x0 <= 0 && y0 <= 0 && xEnd >= 639 && yEnd >= 447;
++                             x0 <= 0 && y0 <= 0 && xEnd >= 500 && yEnd >= 440;
+     if (displayCopy)
+     {
+         m_preferredDisplaySourceFrame = {ctx.tex0.tbp0, ctx.tex0.tbw, ctx.tex0.psm, 0u};

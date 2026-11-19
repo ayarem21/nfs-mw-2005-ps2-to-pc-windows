@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
-index ea86a9c..d98d79f 100644
+index ea86a9c..d04f698 100644
 --- a/ps2xRuntime/include/runtime/ps2_memory.h
 +++ b/ps2xRuntime/include/runtime/ps2_memory.h
 @@ -23,8 +23,9 @@
@@ -8,9 +8,9 @@ index ea86a9c..d98d79f 100644
  
 -constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u; // 32MB
 -constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 32MB alignment
-+// NFSMW-Port: Expand RDRAM to 64MB for full bundle cache and FE database
-+constexpr uint32_t PS2_RAM_SIZE = 64u * 1024u * 1024u; // 64MB
-+constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 64MB alignment
++// NFSMW-Port: Expand RDRAM to 128MB for full bundle cache and FE database
++constexpr uint32_t PS2_RAM_SIZE = 128u * 1024u * 1024u; // 128MB
++constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 128MB alignment
  constexpr uint32_t PS2_RAM_BASE = 0x00000000;          // Physical base of RDRAM
  constexpr uint32_t PS2_SCRATCHPAD_BASE = 0x70000000;
  constexpr uint32_t PS2_SCRATCHPAD_ALIAS_BASE = 0xF0000000;
@@ -23,8 +23,8 @@ index 45cb9d2..14dd45c 100644
      constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
      constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
 -    constexpr uint32_t kGuestHeapHardLimit = 0x01F00000u;
-+    // NFSMW-Port: Expand heap limit for 64MB RDRAM
-+    constexpr uint32_t kGuestHeapHardLimit = 0x03E00000u;
++    // NFSMW-Port: Expand heap limit for 128MB RDRAM
++    constexpr uint32_t kGuestHeapHardLimit = 0x07E00000u;
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
      constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
@@ -37,7 +37,7 @@ index 9614016..0f41d65 100644
          else if (stack != 0u)
          {
 +            uint32_t effectiveStack = stack;
-+            // NFSMW-Port: If stack is at the top of original 32MB RAM, relocate to top of 64MB RAM to prevent heap collision
++            // NFSMW-Port: If stack is at the top of original 32MB RAM, relocate to top of 128MB RAM to prevent heap collision
 +            if (PS2_RAM_SIZE > 32u * 1024u * 1024u && effectiveStack >= 0x01E00000u && effectiveStack <= 0x02000000u)
 +            {
 +                effectiveStack = PS2_RAM_SIZE - (stackSizeSigned > 0 ? static_cast<uint32_t>(stackSizeSigned) : 0x8000u);
@@ -73,8 +73,8 @@ index 9614016..0f41d65 100644
  
 -        // Silent Hill and other games often pass -1 (0xFFFFFFFF) to mean "rest of RAM".
 -        static constexpr uint32_t kDefaultGuestHeapEnd = 0x01F00000u;
-+        // NFSMW-Port: Expand heap limit for 64MB RAM
-+        const uint32_t kDefaultGuestHeapEnd = (PS2_RAM_SIZE > 32u * 1024u * 1024u) ? 0x03E00000u : 0x01F00000u;
++        // NFSMW-Port: Expand heap limit for 128MB RAM
++        const uint32_t kDefaultGuestHeapEnd = (PS2_RAM_SIZE > 32u * 1024u * 1024u) ? 0x07E00000u : 0x01F00000u;
          uint32_t heapLimit = kDefaultGuestHeapEnd;
  
          if (heapSize != 0u && heapSize != 0xFFFFFFFFu)

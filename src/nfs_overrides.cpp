@@ -31,6 +31,8 @@ void sub_00162500_0x162500(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_002A3BA8_0x2a3ba8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002A3C70_0x2a3c70(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00494110_0x494110(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00494840_0x494840(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_004947E0_0x4947e0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002086D8_0x2086d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0043693C_0x43693c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00436978_0x436978(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -193,40 +195,40 @@ namespace nfsmw
     uint32_t readGuest32(const uint8_t* rdram, uint32_t addr)
     {
         uint32_t val;
-        std::memcpy(&val, rdram + (addr & 0x03FFFFFFu), sizeof(val));
+        std::memcpy(&val, rdram + (addr & 0x07FFFFFFu), sizeof(val));
         return val;
     }
 
     uint16_t readGuest16(const uint8_t* rdram, uint32_t addr)
     {
         uint16_t val;
-        std::memcpy(&val, rdram + (addr & 0x03FFFFFFu), sizeof(val));
+        std::memcpy(&val, rdram + (addr & 0x07FFFFFFu), sizeof(val));
         return val;
     }
 
     void writeGuest32(uint8_t* rdram, uint32_t addr, uint32_t value)
     {
-        std::memcpy(rdram + (addr & 0x03FFFFFFu), &value, sizeof(value));
+        std::memcpy(rdram + (addr & 0x07FFFFFFu), &value, sizeof(value));
     }
 
     void writeGuest64(uint8_t* rdram, uint32_t addr, uint64_t value)
     {
-        std::memcpy(rdram + (addr & 0x03FFFFFFu), &value, sizeof(value));
+        std::memcpy(rdram + (addr & 0x07FFFFFFu), &value, sizeof(value));
     }
 
     void writeGuest16(uint8_t* rdram, uint32_t addr, uint16_t value)
     {
-        std::memcpy(rdram + (addr & 0x03FFFFFFu), &value, sizeof(value));
+        std::memcpy(rdram + (addr & 0x07FFFFFFu), &value, sizeof(value));
     }
 
     void writeGuest8(uint8_t* rdram, uint32_t addr, uint8_t value)
     {
-        rdram[addr & 0x03FFFFFFu] = value;
+        rdram[addr & 0x07FFFFFFu] = value;
     }
 
     uint8_t readGuest8(const uint8_t* rdram, uint32_t addr)
     {
-        return rdram[addr & 0x03FFFFFFu];
+        return rdram[addr & 0x07FFFFFFu];
     }
 
     inline bool isValidGuestPtr(uint32_t addr)
@@ -235,7 +237,7 @@ namespace nfsmw
             return false;
         }
         const uint32_t phys = addr & 0x1FFFFFFFu;
-        return phys < 0x04000000u;
+        return phys < 0x08000000u;
     }
 
     inline bool isValidGuestCodePtr(uint32_t addr)
@@ -243,13 +245,13 @@ namespace nfsmw
         return addr >= 0x00100000u && addr <= 0x00550000u;
     }
 
-    // Guest RDRAM heap allocator with free list (0x00600000 .. 0x03E00000 = ~56 MB free guest RAM)
+    // Guest RDRAM heap allocator with free list (0x00600000 .. 0x07E00000 = ~120 MB free guest RAM)
     struct GuestFreeChunk {
         uint32_t addr;
         uint32_t size;
     };
     static uint32_t s_guestHeapCur = 0x00600000u;
-    static const uint32_t s_guestHeapEnd = 0x03E00000u;
+    static const uint32_t s_guestHeapEnd = 0x07E00000u;
     static std::unordered_map<uint32_t, uint32_t> s_guestAllocSizes;
     static std::vector<GuestFreeChunk> s_guestFreeChunks;
 
@@ -271,7 +273,7 @@ namespace nfsmw
     inline uint64_t readGuest64(const uint8_t* rdram, uint32_t addr)
     {
         uint64_t val = 0;
-        std::memcpy(&val, rdram + (addr & 0x03FFFFFFu), sizeof(val));
+        std::memcpy(&val, rdram + (addr & 0x07FFFFFFu), sizeof(val));
         return val;
     }
 
@@ -340,7 +342,7 @@ namespace nfsmw
         }
 
         // Global String/Symbol table descriptor at 0x0053DA40 (from ELF .data)
-        std::memset(rdram + (0x0053DA40u & 0x03FFFFFFu), 0, 0x58);
+        std::memset(rdram + (0x0053DA40u & 0x07FFFFFFu), 0, 0x58);
         writeGuest32(rdram, 0x0053DA98u, 2u);
         writeGuest32(rdram, 0x0053DA9Cu, 256u);
         writeGuest32(rdram, 0x0053DAA0u, 1u);
@@ -377,11 +379,11 @@ namespace nfsmw
         if (std::getenv("NFSMW_DIAG")) {
             std::printf("[nfsmw-override] sub_0049A380 (SyscallTableSetup) intercepted!\n");
             std::printf("[check-irx] rdram[0x004FA548] = '%.16s' (hex: %02X %02X %02X %02X)\n",
-                        reinterpret_cast<const char*>(rdram + (0x004FA548u & 0x03FFFFFFu)),
-                        rdram[(0x004FA548u + 0) & 0x03FFFFFFu],
-                        rdram[(0x004FA548u + 1) & 0x03FFFFFFu],
-                        rdram[(0x004FA548u + 2) & 0x03FFFFFFu],
-                        rdram[(0x004FA548u + 3) & 0x03FFFFFFu]);
+                        reinterpret_cast<const char*>(rdram + (0x004FA548u & 0x07FFFFFFu)),
+                        rdram[(0x004FA548u + 0) & 0x07FFFFFFu],
+                        rdram[(0x004FA548u + 1) & 0x07FFFFFFu],
+                        rdram[(0x004FA548u + 2) & 0x07FFFFFFu],
+                        rdram[(0x004FA548u + 3) & 0x07FFFFFFu]);
             std::fflush(stdout);
         }
 
@@ -485,7 +487,7 @@ namespace nfsmw
         writeGuest32(rdram, 0x0059431Cu, 0x00594318u);
         writeGuest32(rdram, 0x00594320u, 0x00594318u);
 
-        std::memset(rdram + (0x005D3A48u & 0x03FFFFFFu), 0, 0x200);
+        std::memset(rdram + (0x005D3A48u & 0x07FFFFFFu), 0, 0x200);
 
         // Pre-initialize JoyLog flags to disabled and clean channel statuses
         writeGuest32(rdram, 0x005740C0u, 0u);
@@ -1142,9 +1144,9 @@ namespace nfsmw
                         ptr, size, ra);
             std::fflush(stdout);
         }
-        if (ptr != 0u && size > 0u && size <= 0x04000000u) {
-            const uint32_t ptrOff = ptr & 0x03FFFFFFu;
-            if (ptrOff + size <= 0x04000000u) {
+        if (ptr != 0u && size > 0u && size <= 0x08000000u) {
+            const uint32_t ptrOff = ptr & 0x07FFFFFFu;
+            if (ptrOff + size <= 0x08000000u) {
                 if ((ptr >= 0x004C2480u && ptr < 0x00510610u) || ((ptr + size) > 0x004C2480u && ptr < 0x00510610u)) {
                     std::printf("[CRITICAL-MEMSET-RODATA] Overwrite attempt on .rodata! ptr=0x%08X size=0x%08X val=0x%02X ra=0x%08X\n",
                                 ptr, size, val & 0xFFu, ra);
@@ -1172,9 +1174,9 @@ namespace nfsmw
         const uint32_t ptr = getRegU32(ctx, 4);
         const uint32_t size = getRegU32(ctx, 5);
         const uint32_t ra = getRegU32(ctx, 31);
-        if (ptr != 0u && size > 0u && size <= 0x04000000u) {
-            const uint32_t ptrOff = ptr & 0x03FFFFFFu;
-            if (ptrOff + size <= 0x04000000u) {
+        if (ptr != 0u && size > 0u && size <= 0x08000000u) {
+            const uint32_t ptrOff = ptr & 0x07FFFFFFu;
+            if (ptrOff + size <= 0x08000000u) {
                 if ((ptr >= 0x004C2480u && ptr < 0x00510610u) || ((ptr + size) > 0x004C2480u && ptr < 0x00510610u)) {
                     std::printf("[CRITICAL-BZERO-RODATA] Overwrite attempt on .rodata! ptr=0x%08X size=0x%08X ra=0x%08X\n",
                                 ptr, size, ra);
@@ -1212,10 +1214,10 @@ namespace nfsmw
             }
         }
 
-        if (dst != 0u && src != 0u && size > 0u && size <= 0x04000000u) {
-            const uint32_t dstOff = dst & 0x03FFFFFFu;
-            const uint32_t srcOff = src & 0x03FFFFFFu;
-            if (dstOff + size <= 0x04000000u && srcOff + size <= 0x04000000u) {
+        if (dst != 0u && src != 0u && size > 0u && size <= 0x08000000u) {
+            const uint32_t dstOff = dst & 0x07FFFFFFu;
+            const uint32_t srcOff = src & 0x07FFFFFFu;
+            if (dstOff + size <= 0x08000000u && srcOff + size <= 0x08000000u) {
                 if ((dst >= 0x004C2480u && dst < 0x00510610u) || ((dst + size) > 0x004C2480u && dst < 0x00510610u)) {
                     std::printf("[CRITICAL-MEMCPY-RODATA] Overwrite attempt on .rodata! dst=0x%08X src=0x%08X size=0x%08X ra=0x%08X\n",
                                 dst, src, size, ra);
@@ -1241,8 +1243,8 @@ namespace nfsmw
         const uint32_t src = getRegU32(ctx, 5);
         const uint32_t ra  = getRegU32(ctx, 31);
         if (isValidGuestPtr(dst) && isValidGuestPtr(src)) {
-            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x03FFFFFFu));
-            char* d = reinterpret_cast<char*>(rdram + (dst & 0x03FFFFFFu));
+            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x07FFFFFFu));
+            char* d = reinterpret_cast<char*>(rdram + (dst & 0x07FFFFFFu));
             size_t i = 0;
             while (i < 4096u && s[i] != '\0') {
                 d[i] = s[i];
@@ -1262,8 +1264,8 @@ namespace nfsmw
         const uint32_t src = getRegU32(ctx, 5);
         const uint32_t ra  = getRegU32(ctx, 31);
         if (isValidGuestPtr(dst) && isValidGuestPtr(src)) {
-            char* d = reinterpret_cast<char*>(rdram + (dst & 0x03FFFFFFu));
-            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x03FFFFFFu));
+            char* d = reinterpret_cast<char*>(rdram + (dst & 0x07FFFFFFu));
+            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x07FFFFFFu));
             size_t dlen = 0;
             while (dlen < 4096u && d[dlen] != '\0') {
                 dlen++;
@@ -1287,9 +1289,9 @@ namespace nfsmw
         const uint32_t src = getRegU32(ctx, 5);
         const uint32_t n   = getRegU32(ctx, 6);
         const uint32_t ra  = getRegU32(ctx, 31);
-        if (isValidGuestPtr(dst) && isValidGuestPtr(src) && n > 0u && n <= 0x04000000u) {
-            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x03FFFFFFu));
-            char* d = reinterpret_cast<char*>(rdram + (dst & 0x03FFFFFFu));
+        if (isValidGuestPtr(dst) && isValidGuestPtr(src) && n > 0u && n <= 0x08000000u) {
+            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x07FFFFFFu));
+            char* d = reinterpret_cast<char*>(rdram + (dst & 0x07FFFFFFu));
             size_t i = 0;
             while (i < n && s[i] != '\0') {
                 d[i] = s[i];
@@ -1311,7 +1313,7 @@ namespace nfsmw
         const uint32_t ra  = getRegU32(ctx, 31);
         uint32_t len = 0;
         if (isValidGuestPtr(src)) {
-            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x03FFFFFFu));
+            const char* s = reinterpret_cast<const char*>(rdram + (src & 0x07FFFFFFu));
             while (len < 0x01000000u && s[len] != '\0') {
                 len++;
             }
@@ -1329,7 +1331,7 @@ namespace nfsmw
         const uint32_t ra    = getRegU32(ctx, 31);
         uint32_t ret = 0u;
         if (isValidGuestPtr(sAddr)) {
-            const char* s = reinterpret_cast<const char*>(rdram + (sAddr & 0x03FFFFFFu));
+            const char* s = reinterpret_cast<const char*>(rdram + (sAddr & 0x07FFFFFFu));
             const char* p = std::strchr(s, static_cast<int>(c));
             if (p) {
                 ret = static_cast<uint32_t>(sAddr + static_cast<uint32_t>(p - s));
@@ -1352,8 +1354,8 @@ namespace nfsmw
         }
         uint16_t v1 = 0;
         uint16_t a2 = 0;
-        std::memcpy(&v1, rdram + ((a1 + 10u) & 0x03FFFFFFu), sizeof(v1));
-        std::memcpy(&a2, rdram + ((a0 + 10u) & 0x03FFFFFFu), sizeof(a2));
+        std::memcpy(&v1, rdram + ((a1 + 10u) & 0x07FFFFFFu), sizeof(v1));
+        std::memcpy(&a2, rdram + ((a0 + 10u) & 0x07FFFFFFu), sizeof(a2));
         const uint32_t diff1 = a1 - v1;
         const uint32_t diff0 = a0 - a2;
         uint32_t res = (diff1 < diff0) ? 1u : 0u;
@@ -1813,9 +1815,9 @@ namespace nfsmw
         // If strPtr points to 0x004FA548 (or known bundle string) but memory has 0xEE or corrupted:
         if (strPtr == 0x004FA548u) {
             const char* expected = "NFS\\IRX281B.BUN";
-            if (std::memcmp(rdram + (strPtr & 0x03FFFFFFu), expected, 15) != 0) {
+            if (std::memcmp(rdram + (strPtr & 0x07FFFFFFu), expected, 15) != 0) {
                 std::printf("[nfsmw-symbol] Restoring corrupted string at 0x004FA548 -> '%s'\n", expected);
-                std::memcpy(rdram + (strPtr & 0x03FFFFFFu), expected, 16);
+                std::memcpy(rdram + (strPtr & 0x07FFFFFFu), expected, 16);
             }
         }
 
@@ -1824,7 +1826,7 @@ namespace nfsmw
         char printBuf[128];
         size_t len = 0;
         while (len < 64) {
-            const unsigned char uc = rdram[(strPtr + len) & 0x03FFFFFFu];
+            const unsigned char uc = rdram[(strPtr + len) & 0x07FFFFFFu];
             if (uc == 0 || uc == 0xEE || uc == 0xCD || uc < 32 || uc > 126) break;
             safeBuf[len] = static_cast<char>(uc);
             printBuf[len] = static_cast<char>(uc);
@@ -1842,14 +1844,14 @@ namespace nfsmw
         if (std::getenv("NFSMW_DIAG")) {
             std::printf("[nfsmw-symbol] SymbolTable::Add: table=0x%08X, str='%s' (len=%zu, ptr=0x%08X, hex=[%02X %02X %02X %02X %02X %02X %02X %02X]), ra=0x%08X\n",
                         table, printBuf, len, strPtr,
-                        rdram[(strPtr + 0) & 0x03FFFFFFu],
-                        rdram[(strPtr + 1) & 0x03FFFFFFu],
-                        rdram[(strPtr + 2) & 0x03FFFFFFu],
-                        rdram[(strPtr + 3) & 0x03FFFFFFu],
-                        rdram[(strPtr + 4) & 0x03FFFFFFu],
-                        rdram[(strPtr + 5) & 0x03FFFFFFu],
-                        rdram[(strPtr + 6) & 0x03FFFFFFu],
-                        rdram[(strPtr + 7) & 0x03FFFFFFu],
+                        rdram[(strPtr + 0) & 0x07FFFFFFu],
+                        rdram[(strPtr + 1) & 0x07FFFFFFu],
+                        rdram[(strPtr + 2) & 0x07FFFFFFu],
+                        rdram[(strPtr + 3) & 0x07FFFFFFu],
+                        rdram[(strPtr + 4) & 0x07FFFFFFu],
+                        rdram[(strPtr + 5) & 0x07FFFFFFu],
+                        rdram[(strPtr + 6) & 0x07FFFFFFu],
+                        rdram[(strPtr + 7) & 0x07FFFFFFu],
                         ra);
             std::fflush(stdout);
         }
@@ -1872,7 +1874,7 @@ namespace nfsmw
         writeGuest16(rdram, entryPtr + 0u, 0u); // next
         writeGuest16(rdram, entryPtr + 2u, 0u);
         writeGuest16(rdram, entryPtr + 4u, 1u); // refCount = 1
-        std::memcpy(rdram + ((entryPtr + 6u) & 0x03FFFFFFu), safeBuf, len + 1);
+        std::memcpy(rdram + ((entryPtr + 6u) & 0x07FFFFFFu), safeBuf, len + 1);
 
         const uint32_t retStrPtr = entryPtr + 6u;
         s_internMap[s] = retStrPtr;
@@ -1916,7 +1918,7 @@ namespace nfsmw
         char name[128] = {0};
         if (isValidGuestPtr(strPtr)) {
             for (size_t i = 0; i < 127; ++i) {
-                char c = static_cast<char>(rdram[(strPtr + i) & 0x03FFFFFFu]);
+                char c = static_cast<char>(rdram[(strPtr + i) & 0x07FFFFFFu]);
                 if (c == '\0') break;
                 name[i] = (c >= 32 && c <= 126) ? c : '?';
             }
@@ -2026,7 +2028,7 @@ namespace nfsmw
         size_t nlen = 0;
         if (isValidGuestPtr(namePtr)) {
             while (nlen < 63) {
-                char c = static_cast<char>(rdram[(namePtr + nlen) & 0x03FFFFFFu]);
+                char c = static_cast<char>(rdram[(namePtr + nlen) & 0x07FFFFFFu]);
                 if (c == '\0') break;
                 safeName[nlen] = c;
                 printName[nlen] = (c >= 32 && c <= 126) ? c : '?';
@@ -2066,7 +2068,7 @@ namespace nfsmw
                 char nodeName[64];
                 size_t n = 0;
                 while (n < 63) {
-                    char c = static_cast<char>(rdram[(nodeNamePtr + n) & 0x03FFFFFFu]);
+                    char c = static_cast<char>(rdram[(nodeNamePtr + n) & 0x07FFFFFFu]);
                     if (c == '\0') break;
                     nodeName[n++] = c;
                 }
@@ -2230,10 +2232,198 @@ namespace nfsmw
         override_sub_0015B678(rdram, ctx, runtime);
     }
 
+    // -------------------------------------------------------------------------
+    // NFS MW Controller / DualShock 2 Input Subsystem
+    // -------------------------------------------------------------------------
+    static uint32_t g_nfsPadDataAddr[2] = {0u, 0u};
+    static uint32_t g_nfsPadFrameCounter = 0u;
+
+    void updateNfsPadData(uint8_t* rdram)
+    {
+        uint16_t btn = 0xFFFFu; // active low (0 = pressed, 1 = released)
+
+#ifdef _WIN32
+        const bool kEnter = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+        const bool kSpace = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+        const bool kEsc   = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+        const bool kBack  = (GetAsyncKeyState(VK_BACK) & 0x8000) != 0;
+        const bool kTab   = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+        const bool kUp    = (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
+        const bool kDown  = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
+        const bool kLeft  = (GetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
+        const bool kRight = (GetAsyncKeyState(VK_RIGHT) & 0x8000) != 0;
+        const bool kW     = (GetAsyncKeyState('W') & 0x8000) != 0;
+        const bool kS     = (GetAsyncKeyState('S') & 0x8000) != 0;
+        const bool kA     = (GetAsyncKeyState('A') & 0x8000) != 0;
+        const bool kD     = (GetAsyncKeyState('D') & 0x8000) != 0;
+        const bool kX     = (GetAsyncKeyState('X') & 0x8000) != 0;
+        const bool kZ     = (GetAsyncKeyState('Z') & 0x8000) != 0;
+        const bool kC     = (GetAsyncKeyState('C') & 0x8000) != 0;
+        const bool kV     = (GetAsyncKeyState('V') & 0x8000) != 0;
+        const bool kQ     = (GetAsyncKeyState('Q') & 0x8000) != 0;
+        const bool kE     = (GetAsyncKeyState('E') & 0x8000) != 0;
+        const bool kShift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        const bool kCtrl  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        const bool kR     = (GetAsyncKeyState('R') & 0x8000) != 0;
+        const bool kP     = (GetAsyncKeyState('P') & 0x8000) != 0;
+
+        // Start (bit 3) - Enter, Space, P
+        if (kEnter || kSpace || kP)
+            btn &= ~(1u << 3);
+        // Select (bit 0) - Tab, Backspace, R
+        if (kTab || kBack || kR)
+            btn &= ~(1u << 0);
+
+        // D-Pad: Arrow keys / WASD
+        if (kUp || kW)
+            btn &= ~(1u << 4); // Up
+        if (kRight || kD)
+            btn &= ~(1u << 5); // Right
+        if (kDown || kS)
+            btn &= ~(1u << 6); // Down
+        if (kLeft || kA)
+            btn &= ~(1u << 7); // Left
+
+        // Action buttons:
+        // Cross (bit 14) - Enter, Space, X, W, Up (Confirm / Accelerate)
+        if (kX || kEnter || kSpace || kW || kUp)
+            btn &= ~(1u << 14);
+        // Square (bit 15) - Z, S, Down (Brake / Reverse)
+        if (kZ || kS || kDown)
+            btn &= ~(1u << 15);
+        // Circle (bit 13) - C, Ctrl (Handbrake / Cancel)
+        if (kC || kCtrl)
+            btn &= ~(1u << 13);
+        // Triangle (bit 12) - V, Esc, Back (Camera / Back)
+        if (kV || kEsc || kBack)
+            btn &= ~(1u << 12);
+
+        // Shoulder buttons:
+        // L1 (bit 10) - Shift, Q (Nitrous / NOS)
+        if (kShift || kQ)
+            btn &= ~(1u << 10);
+        // R1 (bit 11) - E (Handbrake / Speedbreaker)
+        if (kE)
+            btn &= ~(1u << 11);
+        // L2 (bit 8) - '1'
+        if (GetAsyncKeyState('1') & 0x8000)
+            btn &= ~(1u << 8);
+        // R2 (bit 9) - '3'
+        if (GetAsyncKeyState('3') & 0x8000)
+            btn &= ~(1u << 9);
+#endif
+
+        uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
+#ifdef _WIN32
+        if (kW || kUp)    ly = 0x00;
+        if (kS || kDown)  ly = 0xFF;
+        if (kA || kLeft)  lx = 0x00;
+        if (kD || kRight) lx = 0xFF;
+#endif
+
+        ++g_nfsPadFrameCounter;
+
+        // Auto-pulse START and CROSS during automated benchmark/headless runs
+        // After frame 180 (~3 seconds), pulse START to skip intro logos & advance past splash
+        if (g_nfsPadFrameCounter > 180u && (g_nfsPadFrameCounter % 120u) < 40u) {
+            btn &= ~(1u << 3);  // Pulse Start
+        }
+        if (g_nfsPadFrameCounter > 360u && ((g_nfsPadFrameCounter + 60u) % 120u) < 40u) {
+            btn &= ~(1u << 14); // Pulse Cross
+        }
+
+#ifdef _WIN32
+        static uint16_t s_prevLoggedBtn = 0xFFFFu;
+        if (btn != 0xFFFFu && btn != s_prevLoggedBtn) {
+            std::printf("[nfsmw-input] Keypress: 0x%04X (Cross=%d Sq=%d Cir=%d Tri=%d Start=%d Up=%d Down=%d Left=%d Right=%d)\n",
+                        btn,
+                        !(btn & (1u << 14)), !(btn & (1u << 15)), !(btn & (1u << 13)), !(btn & (1u << 12)),
+                        !(btn & (1u << 3)), !(btn & (1u << 4)), !(btn & (1u << 6)), !(btn & (1u << 7)), !(btn & (1u << 5)));
+            std::fflush(stdout);
+            s_prevLoggedBtn = btn;
+        } else if (btn == 0xFFFFu) {
+            s_prevLoggedBtn = 0xFFFFu;
+        }
+#endif
+
+        for (int port = 0; port < 2; ++port) {
+            const uint32_t base = g_nfsPadDataAddr[port];
+            if (base < 0x00100000u || base >= 0x02000000u) continue;
+
+            if (port == 0) {
+                // DualShock 2 pressure-sensitive buttons (0xFF = max pressure, 0x00 = none)
+                uint8_t pressure[12] = {0};
+                if (!(btn & (1u << 5)))  pressure[0]  = 0xFF; // Right (offset +8)
+                if (!(btn & (1u << 7)))  pressure[1]  = 0xFF; // Left (+9)
+                if (!(btn & (1u << 4)))  pressure[2]  = 0xFF; // Up (+10)
+                if (!(btn & (1u << 6)))  pressure[3]  = 0xFF; // Down (+11)
+                if (!(btn & (1u << 12))) pressure[4]  = 0xFF; // Triangle (+12)
+                if (!(btn & (1u << 13))) pressure[5]  = 0xFF; // Circle (+13)
+                if (!(btn & (1u << 14))) pressure[6]  = 0xFF; // Cross / Throttle (+14)
+                if (!(btn & (1u << 15))) pressure[7]  = 0xFF; // Square / Brake (+15)
+                if (!(btn & (1u << 10))) pressure[8]  = 0xFF; // L1 (+16)
+                if (!(btn & (1u << 11))) pressure[9]  = 0xFF; // R1 (+17)
+                if (!(btn & (1u << 8)))  pressure[10] = 0xFF; // L2 (+18)
+                if (!(btn & (1u << 9)))  pressure[11] = 0xFF; // R2 (+19)
+
+                // Buffer 0: offset 0x00
+                writeGuest8(rdram, base + 0x00u, 0x00); // status OK
+                writeGuest8(rdram, base + 0x01u, 0x73); // DualShock 2 analog
+                writeGuest8(rdram, base + 0x02u, static_cast<uint8_t>(btn & 0xFFu));
+                writeGuest8(rdram, base + 0x03u, static_cast<uint8_t>((btn >> 8) & 0xFFu));
+                writeGuest8(rdram, base + 0x04u, rx);
+                writeGuest8(rdram, base + 0x05u, ry);
+                writeGuest8(rdram, base + 0x06u, lx);
+                writeGuest8(rdram, base + 0x07u, ly);
+                for (uint32_t k = 0u; k < 12u; ++k) {
+                    writeGuest8(rdram, base + 8u + k, pressure[k]);
+                }
+                writeGuest32(rdram, base + 0x58u, g_nfsPadFrameCounter);
+                writeGuest8(rdram, base + 0x70u, 6); // PAD_STATE_STABLE
+                writeGuest8(rdram, base + 0x71u, 0); // PAD_RSTAT_COMPLETE
+                writeGuest8(rdram, base + 0x72u, 1); // Mode
+
+                // Buffer 1: offset 0x80 (ping-pong, always set newer counter)
+                writeGuest8(rdram, base + 0x80u, 0x00); // status OK
+                writeGuest8(rdram, base + 0x81u, 0x73); // DualShock 2 analog
+                writeGuest8(rdram, base + 0x82u, static_cast<uint8_t>(btn & 0xFFu));
+                writeGuest8(rdram, base + 0x83u, static_cast<uint8_t>((btn >> 8) & 0xFFu));
+                writeGuest8(rdram, base + 0x84u, rx);
+                writeGuest8(rdram, base + 0x85u, ry);
+                writeGuest8(rdram, base + 0x86u, lx);
+                writeGuest8(rdram, base + 0x87u, ly);
+                for (uint32_t k = 0u; k < 12u; ++k) {
+                    writeGuest8(rdram, base + 0x80u + 8u + k, pressure[k]);
+                }
+                writeGuest32(rdram, base + 0xD8u, g_nfsPadFrameCounter + 1u);
+                writeGuest8(rdram, base + 0xF0u, 6); // PAD_STATE_STABLE
+                writeGuest8(rdram, base + 0xF1u, 0); // PAD_RSTAT_COMPLETE
+                writeGuest8(rdram, base + 0xF2u, 1); // Mode
+            }
+        }
+    }
+
+    // 0x00494840: scePadRead
+    void override_sub_00494840(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        updateNfsPadData(rdram);
+        ::sub_00494840_0x494840(rdram, ctx, runtime);
+    }
+
+    // 0x004947E0: scePadGetState
+    void override_sub_004947E0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        updateNfsPadData(rdram);
+        ::sub_004947E0_0x4947e0(rdram, ctx, runtime);
+    }
+
     // 0x002088A8: GS VSync wait and display frame buffer flip
     void override_sub_002088A8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         const uint32_t callerRa = getRegU32(ctx, 31);
+
+        // Update DualShock 2 controller state before frame flip
+        updateNfsPadData(rdram);
 
         // Execute GS display setup/flip via sub_002086D8 and sub_002086F4
         setRegU32(ctx, 31, 0x002088D8u);
@@ -2273,6 +2463,9 @@ namespace nfsmw
         (void)runtime;
         const uint32_t callerRa = getRegU32(ctx, 31);
 
+        // Update DualShock 2 controller state on VBlank wait
+        updateNfsPadData(rdram);
+
         // Advance VBLANK counter
         const uint32_t vblank = readGuest32(rdram, 0x0054B8ECu) + 1;
         writeGuest32(rdram, 0x0054B8ECu, vblank);
@@ -2292,6 +2485,9 @@ namespace nfsmw
         (void)runtime;
         const uint32_t callerRa = getRegU32(ctx, 31);
         const uint32_t callerSp = getRegU32(ctx, 29);
+
+        // Update DualShock 2 controller state on frame render sync
+        updateNfsPadData(rdram);
 
         // Check re-entrancy flag 0x00544B78
         if (readGuest32(rdram, 0x00544B78u) != 0u) {
@@ -2597,7 +2793,7 @@ namespace nfsmw
                 writeGuest32(rdram, dst + (i * 4), s_defaultDriverConfig[i]);
             }
         } else {
-            std::memcpy(rdram + (dst & 0x03FFFFFFu), rdram + (src & 0x03FFFFFFu), 80);
+            std::memcpy(rdram + (dst & 0x07FFFFFFu), rdram + (src & 0x07FFFFFFu), 80);
         }
 
         // Ensure driver pointer at offset 4 (0x005A6E8C) is valid
@@ -2640,7 +2836,7 @@ namespace nfsmw
         const uint32_t ra = getRegU32(ctx, 31);
         const uint32_t src = 0x005A6E88u;
 
-        std::memcpy(rdram + (dst & 0x03FFFFFFu), rdram + (src & 0x03FFFFFFu), 80);
+        std::memcpy(rdram + (dst & 0x07FFFFFFu), rdram + (src & 0x07FFFFFFu), 80);
 
         if (std::getenv("NFSMW_DIAG")) {
             std::printf("[nfsmw-override] sub_0048EEB8 (GetSoundDriverConfig): copied 80 bytes to 0x%08X (ra=0x%08X)\n",
@@ -2686,7 +2882,7 @@ namespace nfsmw
         char nameBuf[128] = {0};
         if (isValidGuestPtr(namePtr)) {
             for (size_t i = 0; i < sizeof(nameBuf) - 1; ++i) {
-                char c = static_cast<char>(rdram[(namePtr + i) & 0x03FFFFFFu]);
+                char c = static_cast<char>(rdram[(namePtr + i) & 0x07FFFFFFu]);
                 if (!c) break;
                 nameBuf[i] = (c >= 32 && c <= 126) ? c : '?';
             }
@@ -2774,7 +2970,7 @@ namespace nfsmw
         const uint32_t ra = getRegU32(ctx, 31);
         const uint32_t sp = getRegU32(ctx, 29);
         if (std::getenv("NFSMW_DIAG")) {
-            const char* str = isValidGuestPtr(strAddr) ? reinterpret_cast<const char*>(rdram + (strAddr & 0x03FFFFFFu)) : "<invalid>";
+            const char* str = isValidGuestPtr(strAddr) ? reinterpret_cast<const char*>(rdram + (strAddr & 0x07FFFFFFu)) : "<invalid>";
             std::printf("[nfsmw-override] sub_0048E138 (DevicePathFormat): prefix='%s' (0x%08X), mode=%u (sp=0x%08X, ra=0x%08X)\n",
                         str, strAddr, mode, sp, ra);
             std::fflush(stdout);
@@ -2912,9 +3108,9 @@ namespace nfsmw
         const uint32_t size = getRegU32(ctx, 6);
         const uint32_t ra = getRegU32(ctx, 31);
 
-        if (ptr != 0u && size > 0u && size <= 0x04000000u) {
-            const uint32_t ptrOff = ptr & 0x03FFFFFFu;
-            if (ptrOff + size <= 0x04000000u) {
+        if (ptr != 0u && size > 0u && size <= 0x08000000u) {
+            const uint32_t ptrOff = ptr & 0x07FFFFFFu;
+            if (ptrOff + size <= 0x08000000u) {
                 // Protect code (.text) and read-only data (.rodata)
                 const bool overlapsCode = (ptrOff < 0x004C2480u && (ptrOff + size) > 0x00100000u);
                 const bool overlapsRodata = (ptrOff < 0x00510680u && (ptrOff + size) > 0x004C2480u);
@@ -3026,6 +3222,41 @@ namespace nfsmw
             std::printf("[nfsmw-override] sub_00497BC8 #%u ENTER: a0=0x%08X a1=%u a2=0x%08X a3=0x%08X t0=%u t1=0x%08X t2=%u ra=0x%08X caller_ra=0x%08X sp=0x%08X\n",
                         s_bc8Count, a0, a1, a2, a3, t0, t1, t2, ra, caller_ra, sp);
             std::fflush(stdout);
+        }
+
+        // NFSMW-Port: Handle Padman SIF RPC (port 0=0x80000100, port 1=0x80000101)
+        const uint32_t clientRpcId = isValidGuestPtr(a0) ? readGuest32(rdram, a0 + 0x04u) : 0u;
+        if (clientRpcId == 0x80000100u || clientRpcId == 0x80000101u ||
+            a0 == 0x005CD2C0u || a0 == 0x005CD2E8u)
+        {
+            const uint32_t port = (clientRpcId == 0x80000101u || a0 == 0x005CD2E8u) ? 1u : 0u;
+            const uint32_t cmd = isValidGuestPtr(a3) ? readGuest32(rdram, a3 + 0x00u) : 0u;
+            if (isValidGuestPtr(t1)) {
+                if (cmd == 18u) {
+                    // PAD_RPCCMD_GET_MODVERSION: returns module version 4.0 in offset 12
+                    writeGuest32(rdram, t1 + 0x0Cu, 0x0400u);
+                } else if (cmd == 1u) {
+                    // PAD_RPCCMD_OPEN:
+                    // a3+4: port, a3+8: slot, a3+16: padDataAddr
+                    const uint32_t padDataAddr = isValidGuestPtr(a3) ? readGuest32(rdram, a3 + 0x10u) : 0u;
+                    if (isValidGuestPtr(padDataAddr) && port < 2) {
+                        g_nfsPadDataAddr[port] = padDataAddr;
+                        updateNfsPadData(rdram);
+                    }
+                    writeGuest32(rdram, t1 + 0x0Cu, 1u); // return success
+                    writeGuest32(rdram, t1 + 0x14u, 0x005CD600u + port * 0x100u);
+                } else {
+                    // Other commands: INIT(16), END(15), SET_MAIN_MODE(2), etc.
+                    writeGuest32(rdram, t1 + 0x0Cu, 1u);
+                }
+            }
+            if (s_bc8Count <= 20 || (s_bc8Count % 60) == 0) {
+                std::printf("[nfsmw-pad] SIF RPC port=%u cmd=%u -> success (ra=0x%08X)\n", port, cmd, ra);
+                std::fflush(stdout);
+            }
+            setReturnS32(ctx, 0);
+            ctx->pc = ra;
+            return;
         }
 
         // 1. Allocate a display context slot from the 32-slot pool at 0x005CE140
@@ -3230,7 +3461,7 @@ namespace nfsmw
 
         const char* tag = "(anonymous)";
         if (isValidGuestPtr(namePtr)) {
-            tag = reinterpret_cast<const char*>(rdram + (namePtr & 0x03FFFFFFu));
+            tag = reinterpret_cast<const char*>(rdram + (namePtr & 0x07FFFFFFu));
         }
 
         static const bool s_diagMem = (std::getenv("NFSMW_DIAG_MEM") != nullptr);
@@ -3322,7 +3553,7 @@ namespace nfsmw
         s_guestAllocSizes[allocatedPtr] = allocSize;
 
         // Zero-initialize allocated memory
-        std::memset(rdram + (allocatedPtr & 0x03FFFFFFu), 0, allocSize);
+        std::memset(rdram + (allocatedPtr & 0x07FFFFFFu), 0, allocSize);
 
         setReturnU32(ctx, allocatedPtr);
         ctx->pc = ra;
@@ -3613,7 +3844,7 @@ namespace nfsmw
         const uint32_t ra = getRegU32(ctx, 31);
         const uint32_t sp = getRegU32(ctx, 29);
         std::printf("[nfsmw-exit] *** exit(code=%u) CALLED! *** ra=0x%08X sp=0x%08X\n", code, ra, sp);
-        if (sp >= 0x00100000u && sp < 0x04000000u) {
+        if (sp >= 0x00100000u && sp < 0x08000000u) {
             std::printf("[nfsmw-exit] Stack frames:\n");
             for (uint32_t i = 0; i < 48; ++i) {
                 uint32_t val = 0;
@@ -3690,10 +3921,15 @@ namespace nfsmw
         ::sub_00312D78_0x312d78(rdram, ctx, runtime);
         std::printf("[nfsmw-init] sub_00312D78 (InitEngine) FINISHED: v0=0x%08X pc=0x%08X ra=0x%08X\n",
                     getRegU32(ctx, 2), ctx->pc, getRegU32(ctx, 31));
-        if (ctx->pc == 0x437F0000u || !isValidGuestCodePtr(ctx->pc)) {
-            std::printf("[nfsmw-init] sub_00312D78: fixing corrupted return pc=0x%08X -> 0x%08X\n", ctx->pc, entryRa);
-            ctx->pc = entryRa;
-            setRegU32(ctx, 31, entryRa);
+        const uint32_t safeRa = (isValidGuestCodePtr(entryRa) && runtime->hasFunction(entryRa)) ? entryRa : 0x003136A4u;
+        if (ctx->pc == 0 || ctx->pc == 0x437F0000u || !isValidGuestCodePtr(ctx->pc)) {
+            std::printf("[nfsmw-init] sub_00312D78: fixing corrupted return pc=0x%08X -> 0x%08X (sp=0x%08X -> 0x%08X)\n",
+                        ctx->pc, safeRa, getRegU32(ctx, 29), entrySp);
+            ctx->pc = safeRa;
+            setRegU32(ctx, 31, safeRa);
+        }
+        if (getRegU32(ctx, 29) != entrySp) {
+            setRegU32(ctx, 29, entrySp);
         }
         std::fflush(stdout);
     }
@@ -3707,7 +3943,7 @@ namespace nfsmw
         uint32_t qCount = readGuest32(rdram, 0x0057426Cu);
 
         // Sanitize corrupted circular queue head pointer or underflowed/overflowed count
-        if (qHead == 0x78005742u || (qHead != 0x00574278u && (qHead < 0x00100000u || qHead >= 0x04000000u)) || qCount > 10000u) {
+        if (qHead == 0x78005742u || (qHead != 0x00574278u && (qHead < 0x00100000u || qHead >= 0x08000000u)) || qCount > 10000u) {
             std::printf("[nfsmw-queue] Sanitize corrupted queue: head=0x%08X count=%u -> resetting to empty (0x00574278)\n",
                         qHead, qCount);
             std::fflush(stdout);
@@ -3795,7 +4031,7 @@ namespace nfsmw
         const uint32_t nodePtr = getRegU32(ctx, 4);
         const uint32_t qCount = readGuest32(rdram, 0x0057426Cu);
 
-        if (nodePtr == 0x78005742u || nodePtr < 0x00100000u || nodePtr >= 0x04000000u) {
+        if (nodePtr == 0x78005742u || nodePtr < 0x00100000u || nodePtr >= 0x08000000u) {
             std::printf("[nfsmw-queue] B6D8 #%u: ABORT invalid a0=0x%08X count=%u ra=0x%08X\n",
                         s_b6d8Count, nodePtr, qCount, getRegU32(ctx, 31));
             std::fflush(stdout);
@@ -3877,8 +4113,8 @@ namespace nfsmw
         const uint32_t namePtr = getRegU32(ctx, 4);
         std::string fname = "<invalid>";
         if (isValidGuestPtr(namePtr)) {
-            const uint32_t phys = namePtr & 0x03FFFFFFu;
-            const size_t maxLen = (phys < 0x04000000u) ? std::min<size_t>(128u, 0x04000000u - phys) : 0u;
+            const uint32_t phys = namePtr & 0x07FFFFFFu;
+            const size_t maxLen = (phys < 0x08000000u) ? std::min<size_t>(128u, 0x08000000u - phys) : 0u;
             const char* p = reinterpret_cast<const char*>(rdram + phys);
             size_t len = 0;
             while (len < maxLen && p[len] != '\0') ++len;
@@ -3936,8 +4172,8 @@ namespace nfsmw
     static std::string readZdirPath(const uint8_t* rdram, uint32_t ptr)
     {
         if (!isValidGuestPtr(ptr)) return "<invalid>";
-        const uint32_t phys = ptr & 0x03FFFFFFu;
-        const size_t maxLen = (phys < 0x04000000u) ? std::min<size_t>(160u, 0x04000000u - phys) : 0u;
+        const uint32_t phys = ptr & 0x07FFFFFFu;
+        const size_t maxLen = (phys < 0x08000000u) ? std::min<size_t>(160u, 0x08000000u - phys) : 0u;
         const char* p = reinterpret_cast<const char*>(rdram + phys);
         return std::string(p, ::strnlen(p, maxLen));
     }
@@ -4007,8 +4243,8 @@ namespace nfsmw
         const uint32_t namePtr = getRegU32(ctx, 4);
         std::string fname = "<invalid>";
         if (isValidGuestPtr(namePtr)) {
-            const uint32_t phys = namePtr & 0x03FFFFFFu;
-            const size_t maxLen = (phys < 0x04000000u) ? std::min<size_t>(128u, 0x04000000u - phys) : 0u;
+            const uint32_t phys = namePtr & 0x07FFFFFFu;
+            const size_t maxLen = (phys < 0x08000000u) ? std::min<size_t>(128u, 0x08000000u - phys) : 0u;
             const char* p = reinterpret_cast<const char*>(rdram + phys);
             size_t len = 0;
             while (len < maxLen && p[len] != '\0') ++len;
@@ -4050,7 +4286,7 @@ namespace nfsmw
         const uint32_t q4228 = readGuest32(rdram, 0x00574228u);
         const uint32_t q422c = readGuest32(rdram, 0x0057422Cu);
         uint32_t cb2c = 0, cb30 = 0, cb34 = 0, cb38 = 0, st40 = 0;
-        if (q4228 >= 0x00100000u && q4228 < 0x04000000u) {
+        if (q4228 >= 0x00100000u && q4228 < 0x08000000u) {
             cb2c = readGuest32(rdram, q4228 + 0x2Cu);
             cb30 = readGuest32(rdram, q4228 + 0x30u);
             cb34 = readGuest32(rdram, q4228 + 0x34u);
@@ -5426,7 +5662,7 @@ namespace nfsmw
         uint32_t head = readGuest32(rdram, 0x00573D70u);
 
         // Sanitize corrupted loader queue head pointer
-        if (head == 0x5000A122u || (head != 0x00573D70u && (head < 0x00100000u || head >= 0x04000000u))) {
+        if (head == 0x5000A122u || (head != 0x00573D70u && (head < 0x00100000u || head >= 0x08000000u))) {
             std::printf("[nfsmw-loader] Sanitize corrupted loader head: 0x%08X -> reset to empty (0x00573D70)\n", head);
             std::fflush(stdout);
             writeGuest32(rdram, 0x00573D70u, 0x00573D70u);
@@ -5447,7 +5683,7 @@ namespace nfsmw
             }
             uint32_t cur = head;
             int n = 0;
-            while (cur != 0 && cur != 0x00573D70u && cur >= 0x00100000u && cur < 0x04000000u && n < 8) {
+            while (cur != 0 && cur != 0x00573D70u && cur >= 0x00100000u && cur < 0x08000000u && n < 8) {
                 uint32_t next = readGuest32(rdram, cur + 0x00);
                 uint32_t flags = readGuest32(rdram, cur + 0x10);
                 uint32_t pend = readGuest32(rdram, cur + 0x2C);
@@ -5784,7 +6020,7 @@ namespace nfsmw
         const uint32_t fileObj = getRegU32(ctx, 4);
         const uint32_t namePtr = getRegU32(ctx, 5);
         const uint32_t ra = getRegU32(ctx, 31);
-        const char* name = isValidGuestPtr(namePtr) ? reinterpret_cast<const char*>(rdram + (namePtr & 0x03FFFFFFu)) : "<null>";
+        const char* name = isValidGuestPtr(namePtr) ? reinterpret_cast<const char*>(rdram + (namePtr & 0x07FFFFFFu)) : "<null>";
         std::printf("[nfsmw-vfs] sub_0048C898 ENTER: open fileObj=0x%08X name='%s' (ra=0x%08X)\n",
                     fileObj, name, ra);
         std::fflush(stdout);
@@ -5868,8 +6104,8 @@ namespace nfsmw
     void override_sub_0028E248(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         const uint32_t dest = getRegU32(ctx, 4);
-        if (isValidGuestPtr(dest) && ((dest & 0x03FFFFFFu) + 0x1Cu) <= 0x04000000u) {
-            std::memset(rdram + (dest & 0x03FFFFFFu), 0, 0x1Cu);
+        if (isValidGuestPtr(dest) && ((dest & 0x07FFFFFFu) + 0x1Cu) <= 0x08000000u) {
+            std::memset(rdram + (dest & 0x07FFFFFFu), 0, 0x1Cu);
         }
         setRegU32(ctx, 2, dest);
         ctx->pc = getRegU32(ctx, 31);
@@ -6086,7 +6322,7 @@ namespace nfsmw
         const uint32_t callerRa = getRegU32(ctx, 31);
         const uint32_t savedSp = getRegU32(ctx, 29);
 
-        if (head == 0 || head >= 0x04000000u) {
+        if (head == 0 || head >= 0x08000000u) {
             setReturnU32(ctx, 0u);
             ctx->pc = callerRa;
             return;
@@ -6185,7 +6421,7 @@ namespace nfsmw
             std::fflush(stdout);
         }
 
-        if (head == 0 || head >= 0x04000000u) {
+        if (head == 0 || head >= 0x08000000u) {
             setReturnU32(ctx, 0u);
             ctx->pc = callerRa;
             return;
@@ -6239,17 +6475,17 @@ namespace nfsmw
             // Unlink foundNode:
             const uint32_t v1 = readGuest32(rdram, foundNode + 0);
             const uint32_t a0_prev = readGuest32(rdram, foundNode + 4);
-            if (a0_prev != 0 && a0_prev < 0x04000000u) {
+            if (a0_prev != 0 && a0_prev < 0x08000000u) {
                 writeGuest32(rdram, a0_prev + 0, v1);
             }
-            if (v1 != 0 && v1 < 0x04000000u) {
+            if (v1 != 0 && v1 < 0x08000000u) {
                 writeGuest32(rdram, v1 + 4, a0_prev);
             }
 
             // Insert foundNode at front of head:
             const uint32_t a1_first = readGuest32(rdram, head + 0);
             writeGuest32(rdram, head + 0, foundNode);
-            if (a1_first != 0 && a1_first < 0x04000000u) {
+            if (a1_first != 0 && a1_first < 0x08000000u) {
                 writeGuest32(rdram, a1_first + 4, foundNode);
             }
             writeGuest32(rdram, foundNode + 4, head);
@@ -6450,9 +6686,9 @@ namespace nfsmw
         const uint32_t val = readGuest32(rdram, 0x0053DF94u);
         writeGuest32(rdram, 0x0053DF90u, val);
         // 2. Clear 256 words at 0x0053DB20
-        std::memset(rdram + (0x0053DB20u & 0x03FFFFFFu), 0, 256 * sizeof(uint32_t));
+        std::memset(rdram + (0x0053DB20u & 0x07FFFFFFu), 0, 256 * sizeof(uint32_t));
         // 3. Clear 26 words at 0x0053DF20
-        std::memset(rdram + (0x0053DF20u & 0x03FFFFFFu), 0, 26 * sizeof(uint32_t));
+        std::memset(rdram + (0x0053DF20u & 0x07FFFFFFu), 0, 26 * sizeof(uint32_t));
         ctx->pc = ra;
     }
 
@@ -6536,7 +6772,7 @@ namespace nfsmw
             const uint32_t pathBuf = readGuest32(rdram, dev + 0x68u);
             const uint32_t nameBuf = readGuest32(rdram, dev + 0x64u);
             if (isValidGuestPtr(pathBuf)) {
-                std::strcpy(reinterpret_cast<char*>(rdram + (pathBuf & 0x03FFFFFFu)), "sb:\\");
+                std::strcpy(reinterpret_cast<char*>(rdram + (pathBuf & 0x07FFFFFFu)), "sb:\\");
             }
             if (isValidGuestPtr(nameBuf)) {
                 writeGuest32(rdram, nameBuf, pathBuf);
@@ -6707,7 +6943,7 @@ namespace nfsmw
             return;
         }
 
-        const char* str = reinterpret_cast<const char*>(rdram + (strAddr & 0x03FFFFFFu));
+        const char* str = reinterpret_cast<const char*>(rdram + (strAddr & 0x07FFFFFFu));
         if (*str == '\0') {
             setReturnU32(ctx, 0u);
             ctx->pc = ra;
@@ -6735,7 +6971,7 @@ namespace nfsmw
             return;
         }
 
-        const uint8_t* buf = rdram + (bufAddr & 0x03FFFFFFu);
+        const uint8_t* buf = rdram + (bufAddr & 0x07FFFFFFu);
         const uint32_t hash = bStringHash32_calc(buf, len, seed);
         setReturnU32(ctx, hash);
         ctx->pc = ra;
@@ -6753,7 +6989,7 @@ namespace nfsmw
             return;
         }
 
-        const char* str = reinterpret_cast<const char*>(rdram + (strAddr & 0x03FFFFFFu));
+        const char* str = reinterpret_cast<const char*>(rdram + (strAddr & 0x07FFFFFFu));
         if (*str == '\0') {
             SET_GPR_U64(ctx, 2, 0u);
             ctx->pc = ra;
@@ -6781,7 +7017,7 @@ namespace nfsmw
             return;
         }
 
-        const uint8_t* buf = rdram + (bufAddr & 0x03FFFFFFu);
+        const uint8_t* buf = rdram + (bufAddr & 0x07FFFFFFu);
         const uint64_t hash = bStringHash64_calc(buf, len, seed);
         SET_GPR_U64(ctx, 2, hash);
         ctx->pc = ra;
@@ -6798,10 +7034,10 @@ namespace nfsmw
 
         if (ctx->pc != 0x00161578u && isValidGuestPtr(sp + 48u)) {
             uint64_t saved_s0 = 0, saved_s1 = 0, saved_s2 = 0, saved_ra = 0;
-            std::memcpy(&saved_s0, rdram + ((sp + 0u) & 0x03FFFFFFu), 8);
-            std::memcpy(&saved_s1, rdram + ((sp + 16u) & 0x03FFFFFFu), 8);
-            std::memcpy(&saved_s2, rdram + ((sp + 32u) & 0x03FFFFFFu), 8);
-            std::memcpy(&saved_ra, rdram + ((sp + 48u) & 0x03FFFFFFu), 8);
+            std::memcpy(&saved_s0, rdram + ((sp + 0u) & 0x07FFFFFFu), 8);
+            std::memcpy(&saved_s1, rdram + ((sp + 16u) & 0x07FFFFFFu), 8);
+            std::memcpy(&saved_s2, rdram + ((sp + 32u) & 0x07FFFFFFu), 8);
+            std::memcpy(&saved_ra, rdram + ((sp + 48u) & 0x07FFFFFFu), 8);
             SET_GPR_U64(ctx, 16, saved_s0);
             SET_GPR_U64(ctx, 17, saved_s1);
             SET_GPR_U64(ctx, 18, saved_s2);
@@ -6846,10 +7082,10 @@ namespace nfsmw
 
         if (ctx->pc != 0x001615F0u && isValidGuestPtr(sp + 48u)) {
             uint64_t saved_s0 = 0, saved_s1 = 0, saved_s2 = 0, saved_ra = 0;
-            std::memcpy(&saved_s0, rdram + ((sp + 0u) & 0x03FFFFFFu), 8);
-            std::memcpy(&saved_s1, rdram + ((sp + 16u) & 0x03FFFFFFu), 8);
-            std::memcpy(&saved_s2, rdram + ((sp + 32u) & 0x03FFFFFFu), 8);
-            std::memcpy(&saved_ra, rdram + ((sp + 48u) & 0x03FFFFFFu), 8);
+            std::memcpy(&saved_s0, rdram + ((sp + 0u) & 0x07FFFFFFu), 8);
+            std::memcpy(&saved_s1, rdram + ((sp + 16u) & 0x07FFFFFFu), 8);
+            std::memcpy(&saved_s2, rdram + ((sp + 32u) & 0x07FFFFFFu), 8);
+            std::memcpy(&saved_ra, rdram + ((sp + 48u) & 0x07FFFFFFu), 8);
             SET_GPR_U64(ctx, 16, saved_s0);
             SET_GPR_U64(ctx, 17, saved_s1);
             SET_GPR_U64(ctx, 18, saved_s2);
@@ -6974,7 +7210,7 @@ namespace nfsmw
             return;
         }
 
-        const uint8_t* rawFmt = rdram + (fmtAddr & 0x03FFFFFFu);
+        const uint8_t* rawFmt = rdram + (fmtAddr & 0x07FFFFFFu);
         size_t fmtLen = 0;
         bool validFmt = false;
         while (fmtLen < 1024) {
@@ -7048,7 +7284,7 @@ namespace nfsmw
                     const char* sPtr = "(null)";
                     char safeStr[128];
                     if (isValidGuestPtr(sAddr)) {
-                        const uint8_t* raw = rdram + (sAddr & 0x03FFFFFFu);
+                        const uint8_t* raw = rdram + (sAddr & 0x07FFFFFFu);
                         size_t len = 0;
                         bool printable = true;
                         while (len < sizeof(safeStr) - 1 && raw[len] != '\0') {
@@ -7414,18 +7650,20 @@ namespace nfsmw
         runtime.registerFunction(0x002088A8u, override_sub_002088A8);
         runtime.registerFunction(0x002082E0u, override_sub_002082E0);
         runtime.registerFunction(0x00208350u, override_sub_00208350);
+        runtime.registerFunction(0x00494840u, override_sub_00494840); // scePadRead (DualShock 2)
+        runtime.registerFunction(0x004947E0u, override_sub_004947E0); // scePadGetState (DualShock 2)
         // 0x002085A0 runs natively
         runtime.registerFunction(0x005488F0u, override_stub_005488F0);
         runtime.registerFunction(0x00313490u, override_sub_00313490);
-        // runtime.registerFunction(0x004A8558u, override_sub_004A8558);
+        runtime.registerFunction(0x004A8558u, override_sub_004A8558);
         // runtime.registerFunction(0x002DC658u, override_sub_002DC658);
-        // runtime.registerFunction(0x00313650u, override_sub_00313650);
-        // runtime.registerFunction(0x0017C738u, override_sub_0017C738);
-        // runtime.registerFunction(0x00312D78u, override_sub_00312D78);
-        // runtime.registerFunction(0x00317560u, override_sub_00317560);
-        // runtime.registerFunction(0x00317598u, override_sub_00317598);
-        // runtime.registerFunction(0x00317160u, override_sub_00317160);
-        // runtime.registerFunction(0x00315178u, override_sub_00315178);
+        runtime.registerFunction(0x00313650u, override_sub_00313650);
+        runtime.registerFunction(0x0017C738u, override_sub_0017C738);
+        runtime.registerFunction(0x00312D78u, override_sub_00312D78);
+        runtime.registerFunction(0x00317560u, override_sub_00317560);
+        runtime.registerFunction(0x00317598u, override_sub_00317598);
+        runtime.registerFunction(0x00317160u, override_sub_00317160);
+        runtime.registerFunction(0x00315178u, override_sub_00315178);
         runtime.registerFunction(0x00153A58u, override_sub_00153A58);
         runtime.registerFunction(0x00153E48u, override_sub_00153E48);
         runtime.registerFunction(0x00153F28u, override_sub_00153F28);
