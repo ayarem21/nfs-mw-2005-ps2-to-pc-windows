@@ -4950,31 +4950,16 @@ namespace nfsmw
     {
         const uint32_t a0 = getRegU32(ctx, 4);
         const uint32_t ra = getRegU32(ctx, 31);
-        std::printf("[nfsmw-scene] sub_00317160 ENTER: ra=0x%08X a0=0x%08X\n", ra, a0);
-        std::fflush(stdout);
 
         if (!isValidGuestPtr(a0)) {
             // Null or invalid bundle/table pointer: cannot search scene in null bundle
-            std::printf("[nfsmw-scene] sub_00317160: a0=0x%08X invalid/null -> returning 0xFFFFFFFF\n", a0);
-            std::fflush(stdout);
+            NFSMW_LOG("[nfsmw-scene] sub_00317160: a0=0x%08X invalid/null -> returning 0xFFFFFFFF\n", a0);
             setReturnU32(ctx, 0xFFFFFFFFu); // -1: not found
             ctx->pc = ra;
             return;
         }
 
         ::sub_00317160_0x317160(rdram, ctx, runtime);
-        std::printf("[nfsmw-scene] sub_00317160 DONE: v0=0x%08X\n", getRegU32(ctx, 2));
-        std::fflush(stdout);
-    }
-
-    // 0x00315178: Scene step sub-dispatcher
-    void override_sub_00315178(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
-    {
-        std::printf("[nfsmw-scene] sub_00315178 ENTER: ra=0x%08X a0=0x%08X\n", getRegU32(ctx, 31), getRegU32(ctx, 4));
-        std::fflush(stdout);
-        ::sub_00315178_0x315178(rdram, ctx, runtime);
-        std::printf("[nfsmw-scene] sub_00315178 DONE: v0=0x%08X\n", getRegU32(ctx, 2));
-        std::fflush(stdout);
     }
 
     // 0x00153A58: Attrib/Object Table Sorter & Initializer
@@ -7663,7 +7648,7 @@ namespace nfsmw
         runtime.registerFunction(0x00317560u, override_sub_00317560);
         runtime.registerFunction(0x00317598u, override_sub_00317598);
         runtime.registerFunction(0x00317160u, override_sub_00317160);
-        runtime.registerFunction(0x00315178u, override_sub_00315178);
+        // 0x00315178 runs natively in C++
         runtime.registerFunction(0x00153A58u, override_sub_00153A58);
         runtime.registerFunction(0x00153E48u, override_sub_00153E48);
         runtime.registerFunction(0x00153F28u, override_sub_00153F28);
