@@ -1,0 +1,111 @@
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index f872edd..bba0ab9 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -1,5 +1,7 @@
+ // Based on Blackline Interactive implementation
+ #include "runtime/ps2_memory.h"
++#include "ps2_log.h"
++#include <iostream>
+ #include <cstring>
+ 
+ enum VIFCmd : uint8_t
+@@ -28,6 +30,13 @@ enum VIFCmd : uint8_t
+ 
+ namespace
+ {
++    inline uint64_t loadLE64(const uint8_t *ptr)
++    {
++        uint64_t v = 0;
++        std::memcpy(&v, ptr, sizeof(v));
++        return v;
++    }
++
+     constexpr uint8_t kGifFmtImage = 2u;
+ 
+     uint32_t pendingGifImageQwc(const uint8_t *data, uint32_t sizeBytes)
+@@ -304,33 +313,6 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+ 
+     while (pos + 4 <= sizeBytes)
+     {
+-        if (m_vif1PendingPath2ImageQwc != 0u)
+-        {
+-            const uint32_t availableQw = (sizeBytes - pos) / 16u;
+-            if (availableQw == 0u)
+-            {
+-                break;
+-            }
+-
+-            const uint32_t chunkQw = std::min<uint32_t>(m_vif1PendingPath2ImageQwc, availableQw);
+-            std::vector<uint8_t> imagePacket(16u + static_cast<size_t>(chunkQw) * 16u, 0u);
+-            const uint64_t imageTag =
+-                static_cast<uint64_t>(chunkQw & 0x7FFFu) |
+-                ((m_vif1PendingPath2ImageQwc == chunkQw) ? (1ull << 15) : 0ull) |
+-                (static_cast<uint64_t>(kGifFmtImage) << 58);
+-            std::memcpy(imagePacket.data(), &imageTag, sizeof(imageTag));
+-            std::memcpy(imagePacket.data() + 16u, data + pos, static_cast<size_t>(chunkQw) * 16u);
+-            submitGifPacket(GifPathId::Path2, imagePacket.data(), static_cast<uint32_t>(imagePacket.size()), true, m_vif1PendingPath2DirectHl);
+-
+-            pos += chunkQw * 16u;
+-            m_vif1PendingPath2ImageQwc -= chunkQw;
+-            if (m_vif1PendingPath2ImageQwc == 0u)
+-            {
+-                m_vif1PendingPath2DirectHl = false;
+-            }
+-            continue;
+-        }
+-
+         uint32_t cmd;
+         memcpy(&cmd, data + pos, 4);
+         pos += 4;
+@@ -340,6 +322,19 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         uint8_t num = (cmd >> 16) & 0xFF;
+         const bool irq = (cmd & 0x80000000u) != 0u;
+ 
++        static uint32_t s_vif1CmdDiag = 0u;
++        if (s_vif1CmdDiag < 250u)
++        {
++            RUNTIME_LOG("[vif1:cmd] idx=" << s_vif1CmdDiag
++                        << " pos=" << (pos - 4u)
++                        << " cmd=0x" << std::hex << cmd
++                        << " op=0x" << (uint32_t)opcode
++                        << " num=0x" << (uint32_t)num
++                        << " imm=0x" << imm
++                        << std::dec << std::endl);
++            ++s_vif1CmdDiag;
++        }
++
+         // Track most-recent command for VIFn_CODE emulation.
+         vif1_regs.code = cmd;
+         vif1_regs.num = num;
+@@ -498,14 +493,24 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             if (qwCount > 0)
+             {
+                 const bool directHl = (opcode == VIF_DIRECTHL);
+-                submitGifPacket(GifPathId::Path2, data + pos, qwCount * 16, true, directHl);
+-
+-                const uint32_t pendingImageQw = pendingGifImageQwc(data + pos, qwCount * 16u);
+-                if (pendingImageQw != 0u)
++                static uint32_t s_vif1DirectDiag = 0u;
++                if (s_vif1DirectDiag < 100u)
+                 {
+-                    m_vif1PendingPath2ImageQwc = pendingImageQw;
+-                    m_vif1PendingPath2DirectHl = directHl;
++                    uint64_t headLo = 0u, headHi = 0u;
++                    if (pos + 8u <= sizeBytes) headLo = loadLE64(data + pos);
++                    if (pos + 16u <= sizeBytes) headHi = loadLE64(data + pos + 8u);
++                    RUNTIME_LOG("[vif1:direct] idx=" << s_vif1DirectDiag
++                                << " pos=" << pos
++                                << " qwCount=" << qwCount
++                                << " imm=" << imm
++                                << " avail=" << availableQw
++                                << " trunc=" << truncated
++                                << " headLo=0x" << std::hex << headLo
++                                << " headHi=0x" << headHi
++                                << std::dec << std::endl);
++                    ++s_vif1DirectDiag;
+                 }
++                submitGifPacket(GifPathId::Path2, data + pos, qwCount * 16, true, directHl);
+             }
+ 
+             pos += qwCount * 16;

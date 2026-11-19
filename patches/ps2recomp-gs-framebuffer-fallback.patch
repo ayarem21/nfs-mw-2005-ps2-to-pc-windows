@@ -1,8 +1,140 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 4c3f641..19f7a16 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -231,6 +231,7 @@ private:
+     bool m_hasHostPresentationFrame = false;
+     uint64_t m_nativeImageUploadCount = 0;
+     uint64_t m_nativePackedGIFPacketCount = 0;
++    uint32_t m_pendingImageBytes = 0;
+ 
+     static constexpr size_t kDebugHistoryCapacity = 512;
+     std::array<GSDebugHistoryEntry, kDebugHistoryCapacity> m_debugHistory{};
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad507..52d1eae 100644
+index f0ad507..5315a5c 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-@@ -1899,20 +1899,48 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -6,6 +6,7 @@
+ #include "runtime/gs/ps2_gs_psmt8.h"
+ #include "runtime/gs/ps2_gs_memory.h"
+ #include "ps2_log.h"
++#include <map>
+ #include <atomic>
+ #include <algorithm>
+ #include <cmath>
+@@ -850,7 +851,15 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+ {
+     const auto &ctx = state.context;
+     if (x < ctx.scissor.x0 || x > ctx.scissor.x1 || y < ctx.scissor.y0 || y > ctx.scissor.y1)
++    {
++        static uint32_t s_scissorDiag = 0u;
++        if (s_scissorDiag < 5u)
++        {
++            RUNTIME_LOG("[gs:write-scissor-rej] x=" << x << " y=" << y << " sc=(" << ctx.scissor.x0 << "," << ctx.scissor.y0 << ")-(" << ctx.scissor.x1 << "," << ctx.scissor.y1 << ")" << std::endl);
++            ++s_scissorDiag;
++        }
+         return;
++    }
+ 
+     if (state.prim.fge)
+     {
+@@ -874,6 +883,12 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+     const PixelWriteMask writeMask = classifyAlphaTest(ctx.test, a, static_cast<uint8_t>(fpsm));
+     if (!writeMask.writesAnything())
+     {
++        static uint32_t s_alphaDiag = 0u;
++        if (s_alphaDiag < 5u)
++        {
++            RUNTIME_LOG("[gs:write-alpha-rej] a=" << (uint32_t)a << " test=0x" << std::hex << ctx.test << std::dec << std::endl);
++            ++s_alphaDiag;
++        }
+         return;
+     }
+ 
+@@ -906,6 +921,12 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+ 
+     if (!passesDestinationAlphaTest(ctx.test, static_cast<uint8_t>(fpsm), rawFramebufferPixel))
+     {
++        static uint32_t s_dateDiag = 0u;
++        if (s_dateDiag < 5u)
++        {
++            RUNTIME_LOG("[gs:write-date-rej] rawFbPx=0x" << std::hex << rawFramebufferPixel << " test=0x" << ctx.test << std::dec << std::endl);
++            ++s_dateDiag;
++        }
+         return;
+     }
+ 
+@@ -931,6 +952,12 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+ 
+     if (!zpass)
+     {
++        static uint32_t s_zDiag = 0u;
++        if (s_zDiag < 5u)
++        {
++            RUNTIME_LOG("[gs:write-z-rej] z=" << z << " storedZ=" << storedZ << " method=" << ztestMethod << std::endl);
++            ++s_zDiag;
++        }
+         return;
+     }
+ 
+@@ -1003,6 +1030,13 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+             pixel = Rgba8888ToRgba5551(pixel);
+         }
+ 
++        static uint32_t s_pixelDrawnDiag = 0u;
++        if (s_pixelDrawnDiag < 15u)
++        {
++            RUNTIME_LOG("[gs:pixel-written] fbp=" << ctx.frame.fbp << " psm=" << fpsm << " x=" << x << " y=" << y << " rgba=0x" << std::hex << pixel << std::dec << std::endl);
++            ++s_pixelDrawnDiag;
++        }
++
+         WriteVramUnlocked(fpsm, fbp, fbw, x, y, pixel);
+     }
+ 
+@@ -1471,6 +1505,21 @@ void GSCpuBackend::BeginTransfer(const GSTransferCommand &command)
+     m_transferState.direction = command.direction;
+     m_transferState.localToHostPendingBytes = 0u;
+ 
++    static uint32_t s_transferBeginDiag = 0u;
++    if (s_transferBeginDiag < 30u)
++    {
++        RUNTIME_LOG("[gs:transfer-begin] idx=" << s_transferBeginDiag
++                    << " dir=" << command.direction
++                    << " dbp=" << command.bitbltbuf.dbp
++                    << " dbw=" << static_cast<uint32_t>(command.bitbltbuf.dbw)
++                    << " dpsm=" << static_cast<uint32_t>(command.bitbltbuf.dpsm)
++                    << " rrw=" << command.trxreg.rrw
++                    << " rrh=" << command.trxreg.rrh
++                    << " totalPx=" << m_transferState.totalPixels
++                    << std::endl);
++        ++s_transferBeginDiag;
++    }
++
+     if (command.direction == 2u)
+         PerformLocalToLocalTransfer();
+     else if (command.direction == 1u)
+@@ -1480,6 +1529,20 @@ void GSCpuBackend::BeginTransfer(const GSTransferCommand &command)
+ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+ {
+     std::lock_guard<std::mutex> lock(m_mutex);
++    static uint32_t s_uploadImageDiag = 0u;
++    if (s_uploadImageDiag < 30u)
++    {
++        RUNTIME_LOG("[gs:upload-image] idx=" << s_uploadImageDiag
++                    << " size=" << sizeBytes
++                    << " dir=" << m_transferState.direction
++                    << " dbp=" << m_transfer.bitbltbuf.dbp
++                    << " rrw=" << m_transfer.trxreg.rrw
++                    << " rrh=" << m_transfer.trxreg.rrh
++                    << " copied=" << m_transferState.copiedPixels
++                    << " totalPx=" << m_transferState.totalPixels
++                    << std::endl);
++        ++s_uploadImageDiag;
++    }
+     if (!data || sizeBytes == 0u || !m_vram || m_transferState.direction != 0u)
+         return;
+     if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
+@@ -1899,20 +1962,80 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
              return false;
  
@@ -29,6 +161,38 @@ index f0ad507..52d1eae 100644
 +            if (logDiag)
 +            {
 +                RUNTIME_LOG("[gs:cand-start] dispFbp=" << displayFrame.fbp << " bestNb=" << bestNonBlack << " candCount=" << candidates.size() << std::endl);
++                if (m_vram && m_vramSize >= 512u * 8192u)
++                {
++                    uint32_t totalNonZeroVram = 0u;
++                    std::map<uint32_t, uint32_t> pageNonZero;
++                    for (uint32_t p = 0; p < 512; ++p)
++                    {
++                        uint32_t cnt = 0;
++                        const uint8_t *pagePtr = m_vram + p * 8192;
++                        for (uint32_t b = 0; b < 8192; ++b)
++                        {
++                            if (pagePtr[b] != 0u) ++cnt;
++                        }
++                        if (cnt > 0)
++                        {
++                            totalNonZeroVram += cnt;
++                            pageNonZero[p] = cnt;
++                        }
++                    }
++                    RUNTIME_LOG("[gs:vram-scan] totalNonZeroBytes=" << totalNonZeroVram << " nonZeroPages=" << pageNonZero.size() << std::endl);
++                    uint32_t printedPages = 0;
++                    for (const auto &[page, bytes] : pageNonZero)
++                    {
++                        if (page == 0 || page == 128 || page == 404 || bytes > 500)
++                        {
++                            if (printedPages < 12)
++                            {
++                                RUNTIME_LOG("  [gs:vram-page] page=" << page << " nonZero=" << bytes << std::endl);
++                                ++printedPages;
++                            }
++                        }
++                    }
++                }
 +                ++s_candSearchDiag;
 +            }
 +
@@ -59,7 +223,7 @@ index f0ad507..52d1eae 100644
              }
          }
          return true;
-@@ -1923,9 +1951,57 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1923,9 +2046,57 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          GSFrameReg selected1{}, selected2{};
          std::vector<uint8_t> crt1, crt2;
          bool preferred1 = false, preferred2 = false;
@@ -119,7 +283,7 @@ index f0ad507..52d1eae 100644
              result.width = std::max(width1, width2);
              result.height = std::max(height1, height2);
              result.pixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
-@@ -1950,16 +2026,27 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1950,16 +2121,27 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
                      const uint8_t *src = crt1.data() + (y * kHostFrameWidth + x) * 4u;
                      uint8_t *dst = result.pixels.data() + (y * kHostFrameWidth + x) * 4u;
                      const uint32_t factor = pmode.mmod ? pmode.alp : std::min<uint32_t>(255u, static_cast<uint32_t>(src[3]) * 2u);
@@ -152,10 +316,99 @@ index f0ad507..52d1eae 100644
          }
      }
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 9281d5f..d62d028 100644
+index 9281d5f..4b4d4b1 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-@@ -1726,7 +1726,7 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+@@ -9,6 +9,7 @@
+ #include <cstring>
+ #include <iostream>
+ #include <sstream>
++#include <iomanip>
+ 
+ namespace
+ {
+@@ -159,6 +160,7 @@ void GS::reset()
+     m_preferredDisplaySourceFrame = {};
+     m_preferredDisplayDestFbp = 0;
+     m_hasPreferredDisplaySource = false;
++    m_pendingImageBytes = 0;
+     if (m_backend)
+     {
+         m_backend->Flush();
+@@ -652,6 +654,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+         if (packetIndex < 48u)
+         {
+             const uint64_t tagLo = loadLE64(data);
++            const uint64_t tagHi = loadLE64(data + 8u);
+             const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
+             const uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3u);
+             uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xFu);
+@@ -662,13 +665,34 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+                                         << " nloop=" << nloop
+                                         << " flg=" << static_cast<uint32_t>(flg)
+                                         << " nreg=" << nreg
++                                        << " tagLo=0x" << std::hex << tagLo
++                                        << " tagHi=0x" << tagHi
+                                         << " ctx0fbp=" << m_ctx[0].frame.fbp
+                                         << " ctx1fbp=" << m_ctx[1].frame.fbp
+-                                        << std::endl);
++                                        << std::dec << std::endl);
++            if (packetIndex >= 22u && packetIndex <= 28u)
++            {
++                std::ostringstream ss;
++                for (uint32_t i = 0; i < std::min<uint32_t>(sizeBytes, 64u); ++i)
++                {
++                    ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<uint32_t>(data[i]) << " ";
++                }
++                RUNTIME_LOG("[gs:gif-dump] idx=" << packetIndex << " bytes: " << ss.str() << std::dec << std::endl);
++            }
+         }
+     });
+ 
+     uint32_t offset = 0;
++    if (m_pendingImageBytes > 0u)
++    {
++        const uint32_t chunk = std::min<uint32_t>(m_pendingImageBytes, sizeBytes);
++        processImageData(data, chunk);
++        m_pendingImageBytes -= chunk;
++        offset += chunk;
++        if (offset >= sizeBytes)
++            return;
++    }
++
+     while (offset + 16 <= sizeBytes)
+     {
+         uint64_t tagLo = loadLE64(data + offset);
+@@ -728,11 +752,15 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+         else if (flg == GIF_FMT_IMAGE || flg == GIF_FMT_DISABLED)
+         {
+             // FLG=3 ("disabled" in the GS manual) behaves exactly like IMAGE: NLOOP qwords of image data.
+-            uint32_t imageBytes = nloop * 16;
+-            if (offset + imageBytes > sizeBytes)
+-                imageBytes = sizeBytes - offset;
+-            processImageData(data + offset, imageBytes);
+-            offset += imageBytes;
++            const uint32_t totalImageBytes = nloop * 16u;
++            const uint32_t available = (offset <= sizeBytes) ? (sizeBytes - offset) : 0u;
++            const uint32_t chunk = std::min<uint32_t>(totalImageBytes, available);
++            if (chunk > 0u)
++            {
++                processImageData(data + offset, chunk);
++                offset += chunk;
++            }
++            m_pendingImageBytes = totalImageBytes - chunk;
+         }
+     }
+ }
+@@ -1708,6 +1736,7 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+     const GSContext &ctx = state.context;
+     if (m_hasPreferredDisplaySource && ctx.frame.fbp == m_preferredDisplayDestFbp)
+         m_hasPreferredDisplaySource = false;
++    m_pendingImageBytes = 0;
+     if (state.prim.type != GS_PRIM_SPRITE || batch.vertexCount < 2u)
+         return;
+ 
+@@ -1726,7 +1755,7 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
      const bool displayCopy = state.prim.tme && state.prim.abe && state.prim.fst && state.prim.ctxt &&
                               ctx.frame.fbp != ctx.tex0.tbp0 && alphaMode == 0x64u &&
                               (alphaFix == 0x60u || alphaFix == 0x80u) &&
