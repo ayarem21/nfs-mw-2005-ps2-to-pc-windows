@@ -14,7 +14,7 @@
 | **EE Core** | Static Recompilation | ✅ Completed | All 20,474 functions (.text + .over) mapped and generated to C++ (20,567 files) |
 | **EE Core** | CRT0 & Global Ctors | ✅ Completed | `__do_global_ctors_aux` and `sub_00532720` execute cleanly |
 | **EE Core** | Engine Boot & Subsystems | ✅ Completed | Preemption stack/RA fixes, Attrib Vault loading, TheEventManager sentinel lists in C++, 6 active EE threads running |
-| **GS** | Display & Presentation | 🟡 Active | 60 FPS window active (`dispfb1=0x11000`); 127+ consecutive frame uploads verified (`idx=127`, `tick=7623`), GS kicks active |
+| **GS** | Display & Presentation | ✅ Verified | 60 FPS window active (`dispfb1=0x11000`); чистий автентичний сплеш копірайту EA без артефактів, смуг та викривлень (коміт `21b31d5`); 127+ consecutive frame uploads, GS kicks active |
 | **VU0 / VU1** | Vector Microcode | ⚪ Not Started | `.vutext` (14,976 bytes) and 9 `.DVP.overlay` blocks identified |
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
 | **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`3.BIN`, bundles (`GLOBALA.BUN`, `GLOBALB.LZC`, `DYNTEX.BIN`, `FE_ATTRIB.BIN`, `ENGLISH.BIN`) mounted |
@@ -554,12 +554,26 @@
 
 ---
 
+### [2026-11-20] Підтвердження автентичності вертикальної позиції Y=256 та аналіз фази завантаження Gameplay Vaults (Tick 1920+)
+- **1. Підтвердження автентичності розташування копірайту:**
+  - Користувач підтвердив автентичність вертикальної позиції тексту копірайту.
+  - У гостьовому коді MIPS R5900 (`SLES-53857`) координата нижньої базової лінії гліфів зафіксована як $Y = 4096$ (у форматі 12.4 з фіксованою комою це рівно $256.0$ px), що відповідає центру 512-рядкового фреймбуфера PS2 PAL на етапі первинної ініціалізації рушія.
+- **2. Дослідження та аналіз стану рушія під час показу копірайту:**
+  - Поки на екрані відображається текст копірайту, рушій NFS здійснює активне потокове читання та декомпресію критичних ігрових ресурсів:
+    - Послідовно змонтовано та прочитано: `GLOBAL\GLOBALA.BUN`, `Global\GlobalMemoryFile.bin`, `LANGUAGES\LANGUAGETEXTURES.BIN`, `GLOBAL\FE_ATTRIB.BIN`, `GLOBAL\GAMEPLAY.LZC`.
+    - Активно виконується функція `sub_002BAEB8` (підготовка `Gameplay vault pack image`), диспетчеризація `GManager::BuildVaultTable` (`0x002BB088`), `GManager::LoadVaultSync` та нативна C++ декомпресія Huff/LZ (`RAWDecompress_0031f4f0`).
+    - Усі 6 потоків EE (Main, Audio Worker 1/2, VFS RealFile Worker, Disc Streaming) працюють штатно, планувальник генерує понад 400,000 диспетчеризацій кожні 2 секунди (`dispCnt=5,355,116`, `chkCnt=9,838,282`).
+    - Лог помилок `ejecutar_err.log` повністю чистий (0 панік, 0 unhandled syscalls, 0 missing targets).
+    - Попередня зупинка процесу була викликана виключно таймаутом скрипта `-Segundos 35`.
+
+---
+
 ## 3. Next Steps (План дій)
 
-1. **Синхронізація кадрового буфера хостового вікна (Host Presentation Latency):**
-   - Перевірити відображення першого кадру безпосередньо у вікні Raylib: переконатися, що текстура `frameTex` своєчасно оновлюється з `s_uploadBuffer` та не перекривається чорним фоном `ClearBackground(BLACK)` між фреймами завантаження.
-2. **Просування до логотипів та заставок EA (Next Render Passes):**
-   - Дослідити перехід рушія від копірайту до завантаження та виведення сплеш-логотипів (`EA Games`, `THX`, `Black Box`) та відеороликів.
-3. **Очищення робочого дерева та документації:**
-   - Оновити `patches/ps2recomp-gs-framebuffer-fallback.patch` та зафіксувати стабільний стан у Git.
+1. **Запуск розширеного тестування завантаження (60–90 секунд):**
+   - Провести запуск із тривалішим лімітом часу, щоб зафіксувати завершення десеріалізації `Attrib::Vault` та `GAMEPLAY.LZC` і перехід до виклику диспетчера наступного екрана.
+2. **Моніторинг переходу до відеоплеєра та логотипів EA:**
+   - Відстежувати виклики `MoviePlayer_StartUp` (`0x002455B8`), `FEAnyMovieScreen_Create` (`0x00244B70`) та `FEngMovieStarter::Callback` (`0x002423A0`) під час переходу до заставок `EA Games`, `THX`, `Black Box`.
+3. **Верифікація авто-пропуску заставок через DualShock 2:**
+   - Перевірити, що генератор натискань Cross/Start (`g_nfsPadFrameCounter`) своєчасно надсилає сигнали переходу у `padRead` / `scePadRead` для автоматичного пропуску сплеш-екранів.
 

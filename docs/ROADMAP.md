@@ -85,8 +85,8 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Global systematic diagnostic gating (`NFSMW_LOG`, cached `isDiagEnabled()`) in `nfs_overrides` for `[nfsmw-vault]`, `[nfsmw-chunks]`, `[nfsmw-hash]`, and `LookupFile`, eliminating I/O throttling during asset/vault deserialization.
 - [x] Continuous 60 FPS video/intro sequence verified: 127 consecutive 512x448 frame uploads (`[frame:upload] idx=30..127`, `tick=7522..7623`), active GS rendering pass and rasterization kicks.
 - [x] Root-cause and eliminate texture aliasing artifact (removed `13440 -> 12896` DMA packet alias).
-- [x] Eliminate "artifact squares" presentation bug (removed bogus 16-bit candidate override for FBP=0), eliminate diagonal white streak, restore wrapped font glyphs, and render clean authentic EA copyright text ("© 2005 Electronic Arts Inc. All Rights Reserved.").
-- [ ] Investigate post-frame 127 stall / transition into main menu loop (FMV completion, DualShock 2 input processing, audio stream sync).
+- [x] Eliminate "artifact squares" presentation bug (removed bogus 16-bit candidate override for FBP=0), eliminate diagonal white streak, restore wrapped font glyphs, and render clean authentic EA copyright text ("© 2005 Electronic Arts Inc. All Rights Reserved.") with verified upright glyph quads.
+- [ ] Advance past initial boot loading / Attrib Vault deserialization to the next video and menu sequences (FMV movie player, EA logos, FEnG UI transition).
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.
