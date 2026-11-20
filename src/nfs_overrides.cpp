@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <unordered_map>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -60,6 +61,8 @@ void sub_003140D8_0x3140d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_00314950_0x314950(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00156470_0x156470(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_001564F0_0x1564f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002B3AA8_0x2b3aa8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_002BB200_0x2bb200(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00385FF0_0x385ff0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00497BC8_0x497bc8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0031A8D8_0x31a8d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -5540,6 +5543,81 @@ namespace nfsmw
         std::fflush(stdout);
     }
 
+    // 0x002B3AA8: GRaceDatabase::StoreRaceList
+    void override_sub_002B3AA8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t ra = getRegU32(ctx, 31);
+        std::printf("[nfsmw-race] StoreRaceList ENTER: a0=0x%08X a1=0x%08X (%s) ra=0x%08X\n",
+                    a0, a1, a1 != 0u ? "POPULATE" : "COUNT", ra);
+        std::fflush(stdout);
+        ::sub_002B3AA8_0x2b3aa8(rdram, ctx, runtime);
+        std::printf("[nfsmw-race] StoreRaceList DONE: count=%u pc=0x%08X (orig_ra=0x%08X)\n",
+                    getRegU32(ctx, 2), ctx->pc, ra);
+        std::fflush(stdout);
+    }
+
+    // 0x002BB200: GManager::FindVaultContaining(GManager* this, uint32_t collectionKey)
+    // Pure lookup function. Indexes all collections across loaded vaults once to eliminate O(N*E) linear scan bottleneck.
+    void override_sub_002BB200(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t ra = getRegU32(ctx, 31);
+
+        static std::unordered_map<uint32_t, uint32_t> s_collectionToVault;
+        static uint32_t s_lastVaultCount = 0;
+        static uint64_t s_hits = 0;
+        static uint64_t s_misses = 0;
+
+        const uint32_t numVaults = isValidGuestPtr(a0) ? readGuest32(rdram, a0 + 0x38u) : 0u;
+        const uint32_t vaultArray = isValidGuestPtr(a0) ? readGuest32(rdram, a0 + 0x3cu) : 0u;
+
+        if (numVaults > 0 && numVaults != s_lastVaultCount && isValidGuestPtr(vaultArray)) {
+            s_collectionToVault.clear();
+            for (uint32_t v = 0; v < numVaults; ++v) {
+                const uint32_t gVault = vaultArray + v * 64u;
+                const uint32_t attribVault = readGuest32(rdram, gVault);
+                if (!isValidGuestPtr(attribVault)) continue;
+
+                const uint32_t totalExports = readGuest32(rdram, attribVault + 0x34u);
+                const uint32_t exportTable = readGuest32(rdram, attribVault + 0x2cu);
+                if (!isValidGuestPtr(exportTable) || totalExports > 100000u) continue;
+
+                for (uint32_t e = 0; e < totalExports; ++e) {
+                    const uint32_t data = readGuest32(rdram, exportTable + e * 16u);
+                    if (!isValidGuestPtr(data)) continue;
+                    const uint32_t key = readGuest32(rdram, data + 0x20u);
+                    if (key != 0u) {
+                        s_collectionToVault[key] = gVault;
+                    }
+                }
+            }
+            s_lastVaultCount = numVaults;
+            std::printf("[nfsmw-vault] FindVaultContaining: indexed %zu collections across %u vaults\n",
+                        s_collectionToVault.size(), numVaults);
+            std::fflush(stdout);
+        }
+
+        auto it = s_collectionToVault.find(a1);
+        if (it != s_collectionToVault.end()) {
+            ++s_hits;
+            setReturnU32(ctx, it->second);
+            ctx->pc = ra;
+            return;
+        }
+
+        ++s_misses;
+        ::sub_002BB200_0x2bb200(rdram, ctx, runtime);
+        if (ctx->pc == ra) {
+            const uint32_t foundVault = getRegU32(ctx, 2);
+            if (foundVault != 0u) {
+                s_collectionToVault[a1] = foundVault;
+            }
+        }
+    }
+
     // 0x0031A570: Wait for async streamer/loader tasks
     void override_sub_0031A570(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
@@ -7675,6 +7753,8 @@ namespace nfsmw
         runtime.registerFunction(0x00156470u, override_sub_00156470);
         runtime.registerFunction(0x001564F0u, override_sub_001564F0);
         runtime.registerFunction(0x00317420u, override_sub_00317420);
+        runtime.registerFunction(0x002B3AA8u, override_sub_002B3AA8);
+        runtime.registerFunction(0x002BB200u, override_sub_002BB200);
         // 0x0031A570 runs natively so guest stack $ra is preserved across WaitMs/DelayThread yields
         // 0x00314978 runs natively so guest stack $ra is preserved across WaitMs/DelayThread yields
         // runtime.registerFunction(0x001F5A70u, override_sub_001F5A70); // NFSMW-Port: Removed obsolete split bridge, runs natively in C++

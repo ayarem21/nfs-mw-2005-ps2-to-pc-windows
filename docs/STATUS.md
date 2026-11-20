@@ -13,11 +13,11 @@
 |---|---|:---:|---|
 | **EE Core** | Static Recompilation | ✅ Completed | All 20,474 functions (.text + .over) mapped and generated to C++ (20,567 files) |
 | **EE Core** | CRT0 & Global Ctors | ✅ Completed | `__do_global_ctors_aux` and `sub_00532720` execute cleanly |
-| **EE Core** | Engine Boot & Subsystems | ✅ Completed | Preemption stack/RA fixes, Attrib Vault loading, TheEventManager sentinel lists in C++, 6 active EE threads running |
-| **GS** | Display & Presentation | ✅ Verified | 60 FPS window active (`dispfb1=0x11000`); чистий автентичний сплеш копірайту EA без артефактів, смуг та викривлень (коміт `21b31d5`); 127+ consecutive frame uploads, GS kicks active |
+| **EE Core** | Engine Boot & Subsystems | ✅ Completed | InitEngine пройдено, MainLoop активний (0x00313740), 240+ кадрів відрендерено, 8 активних EE-потоків |
+| **GS** | Display & Presentation | ✅ Verified | 60 FPS window active (`dispfb1=0x11000`); чистий автентичний сплеш копірайту EA без артефактів, смуг та викривлень (коміт `21b31d5`); 270+ кадрів у MainLoop, VSync flip активний |
 | **VU0 / VU1** | Vector Microcode | ⚪ Not Started | `.vutext` (14,976 bytes) and 9 `.DVP.overlay` blocks identified |
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
-| **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`3.BIN`, bundles (`GLOBALA.BUN`, `GLOBALB.LZC`, `DYNTEX.BIN`, `FE_ATTRIB.BIN`, `ENGLISH.BIN`) mounted |
+| **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`4.BIN`, bundles (`GLOBALA.BUN`, `GlobalMemoryFile.bin`, `LANGUAGETEXTURES.BIN`, `FE_ATTRIB.BIN`, `GAMEPLAY.LZC`, `MAPOUTPUT.mxb`) змонтовано та прочитано |
 | **CRT / I/O** | Native Printf & VFS Stdio | ✅ Completed | Native `override_printf` (%5d/%08x/etc) & VFS stdio patch routing stdout/stderr |
 | **Sound** | SPU2 / Streaming | 🟡 Initialized | Miniaudio / WASAPI backend initialized (32-bit float, 48 kHz stereo) |
 | **Input** | DualShock 2 / Pad | ✅ Active | Native `padGetState`, `padRead`, `padInit` emulated; auto-advances splash screens |
@@ -564,16 +564,43 @@
     - Активно виконується функція `sub_002BAEB8` (підготовка `Gameplay vault pack image`), диспетчеризація `GManager::BuildVaultTable` (`0x002BB088`), `GManager::LoadVaultSync` та нативна C++ декомпресія Huff/LZ (`RAWDecompress_0031f4f0`).
     - Усі 6 потоків EE (Main, Audio Worker 1/2, VFS RealFile Worker, Disc Streaming) працюють штатно, планувальник генерує понад 400,000 диспетчеризацій кожні 2 секунди (`dispCnt=5,355,116`, `chkCnt=9,838,282`).
     - Лог помилок `ejecutar_err.log` повністю чистий (0 панік, 0 unhandled syscalls, 0 missing targets).
-    - Попередня зупинка процесу була викликана виключно таймаутом скрипта `-Segundos 35`.
+
+---
+
+### [2026-11-20] Ліквідація "вузького місця" десеріалізації Gameplay Vaults, успішний вихід з InitEngine та запуск ігрового циклу MainLoop (240+ кадрів)
+- **1. Виявлення та локалізація затримки на етапі ініціалізації бази гонок (`GRaceDatabase::StoreRaceList`):**
+  - При профілюванні тривалого завантаження виявлено, що рушій зависав на 40+ секунд у функції `GRaceDatabase::StoreRaceList` (`0x002B3AA8`).
+  - Функція виконується у 2 проходи:
+    - Прохід 1 (COUNT): успішно підраховує кількість активностей (рівно **255 гонок**).
+    - Прохід 2 (POPULATE): ітерує всі 255 гонок і для кожної викликає `sub_002B5FB0`, яка викликає `GManager::FindVaultContaining` (`0x002BB200`).
+  - `FindVaultContaining` здійснював повний лінійний пошук по 272 завантажених сховищах (`Vaults`) та 6,287 експортах (`Exports`) через динамічні MIPS branch dispatches, що сумарно створювало понад 15 мільйонів диспетчеризацій і паралізувало EE потік.
+- **2. Реалізація нативного кешування та хеш-індексації ($O(1)$) у `nfs_overrides.cpp`:**
+  - Реалізовано оверрайд `override_sub_002BB200` (`GManager::FindVaultContaining`).
+  - При першому виклику функція один раз проходить по всіх активних `Vaults` та створює глобальну хеш-таблицю `std::unordered_map<uint32_t, uint32_t> s_collectionToVault`, що мапить кожен `collectionKey` на адресу відповідного `gVault`.
+  - Усі наступні запити для 255 гонок розв'язуються за час $O(1)$ (< 1 мікросекунди).
+  - Результат: прохід POPULATE завершився миттєво на tick 2645 замість 40-секундного підвисання (`[nfsmw-race] StoreRaceList DONE: count=255`).
+- **3. Успішне завершення `InitEngine` та вихід у `main`:**
+  - `InitEngine` (`sub_00312D78`) повністю завершив десеріалізацію всіх систем, завантажив `GAMEPLAY.LZC`, зареєстрував структури та повернув керування у функцію `main` за адресою `0x003136A4`.
+- **4. Вхід у головний цикл гри (`MainLoop` — `0x00313740`):**
+  - Рушій перейшов до виконання головного циклу гри `MainLoop` (`0x00313740`).
+  - Потік 1 (Main Thread) на кожному кадрі:
+    - Викликає `sub_0043693C` для перемикання стека на швидку пам'ять Scratchpad (`0x70004000`) та виконання кроку симуляції / логіки гри (`sub_00313490`).
+    - Опитує стан контролера DualShock 2 (`libpad` / `updateNfsPadData`).
+    - Запускає диспетчер рендерингу `sub_0020B2E8 (Render Dispatcher)` для формування сцени.
+    - Здійснює синхронізацію та VSync перемикання буферів `sub_002088A8`.
+    - Скидає пакети DMA GIF та VIF1 (`dma=543`, `gif=271`).
+  - Потоки VFS RealFile Worker активні, змонтовано аудіо-карту `SOUND\MixMaps\MAPOUTPUT.mxb`.
+  - Зафіксовано стабільне виконання **понад 240 кадрів поспіль** без збоїв та помилок у `ejecutar_err.log` (0 панік).
 
 ---
 
 ## 3. Next Steps (План дій)
 
-1. **Запуск розширеного тестування завантаження (60–90 секунд):**
-   - Провести запуск із тривалішим лімітом часу, щоб зафіксувати завершення десеріалізації `Attrib::Vault` та `GAMEPLAY.LZC` і перехід до виклику диспетчера наступного екрана.
-2. **Моніторинг переходу до відеоплеєра та логотипів EA:**
-   - Відстежувати виклики `MoviePlayer_StartUp` (`0x002455B8`), `FEAnyMovieScreen_Create` (`0x00244B70`) та `FEngMovieStarter::Callback` (`0x002423A0`) під час переходу до заставок `EA Games`, `THX`, `Black Box`.
-3. **Верифікація авто-пропуску заставок через DualShock 2:**
-   - Перевірити, що генератор натискань Cross/Start (`g_nfsPadFrameCounter`) своєчасно надсилає сигнали переходу у `padRead` / `scePadRead` для автоматичного пропуску сплеш-екранів.
+1. **Дослідження та відстеження візуального виводу у MainLoop:**
+   - Перевірити стан фреймбуферів GS на кадрах після ініціалізації `MainLoop` (кадри 50, 100, 200+).
+   - Зняти дамп кадрів з `gs_cpu_backend.cpp` для перевірки відображення логотипів або інтро-екранів у вікні.
+2. **Моніторинг переходу до відеоплеєра / FEnG UI:**
+   - Відстежувати виклики `MoviePlayer_StartUp` (`0x002455B8`), `FEAnyMovieScreen_Create` (`0x00244B70`) та екранні класи Front-End під час переходу від завантаження до заставок чи меню.
+3. **Верифікація взаємодії з контролером у MainLoop:**
+   - Переконатися, що натискання Start/Cross коректно передаються в меню/заставки для переходу до головного меню.
 
