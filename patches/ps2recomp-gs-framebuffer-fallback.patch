@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad507..fa587c9 100644
+index f0ad507..586595a 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -6,6 +6,7 @@
@@ -197,7 +197,7 @@ index f0ad507..fa587c9 100644
 +    {
 +        float baseY = 256.0f;
 +        float dy = 16.0f;
-+        float dx = dy * (15130.0f / 16384.0f);
++        float dx = 0.0f; // Upright, straight letters (no artificial italic shear)
 +
 +        auto getBottomX = [](const GSVertex &v) -> float {
 +            return (v.y > 500.0f) ? (v.x - 540.0f) : v.x;
