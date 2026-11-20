@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad507..586595a 100644
+index f0ad507..e055785 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -6,6 +6,7 @@
@@ -434,7 +434,32 @@ index f0ad507..586595a 100644
              const uint32_t sx = sourceOriginX + x;
              const uint32_t sy = sourceOriginY + y;
              if (frame.psm == GS_PSM_CT32 || frame.psm == GS_PSM_CT24)
-@@ -1878,8 +2147,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1860,6 +2129,24 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationRequest &request)
+ {
+     PresentationFrame result{};
++    auto finalizeResult = [&](PresentationFrame&& frame) -> PresentationFrame {
++        if (frame.pixels.empty() || frame.width == 0u || frame.height == 0u)
++            return std::move(frame);
++        static uint32_t s_dumpCounter = 0u;
++        static uint32_t s_lastDumpNb = 0u;
++        const uint32_t curNb = countNonBlackPixels(frame.pixels, frame.width, frame.height);
++        ++s_dumpCounter;
++        const bool nbJump = (curNb > 2000u && (curNb > s_lastDumpNb + 1000u || curNb + 1000u < s_lastDumpNb));
++        if (s_dumpCounter <= 3u || (s_dumpCounter % 60u) == 0u || nbJump)
++        {
++            s_lastDumpNb = curNb;
++            std::string p = "e:/recompile/ps2/need for speed most wanted/nfs-mw-pc/logs/frame_" + std::to_string(s_dumpCounter) + ".bmp";
++            saveRgbaToBmp(p.c_str(), frame.pixels.data(), frame.width, frame.height, kHostFrameWidth * 4u);
++            saveRgbaToBmp("e:/recompile/ps2/need for speed most wanted/nfs-mw-pc/logs/frame_latest.bmp", frame.pixels.data(), frame.width, frame.height, kHostFrameWidth * 4u);
++            std::cout << "[gs:dump-present] #" << s_dumpCounter << " saved " << p << " with nb=" << curNb << " size=" << frame.width << "x" << frame.height << " srcFbp=" << frame.sourceFbp << std::endl;
++        }
++        return std::move(frame);
++    };
+     const GSPmodeState pmode = decodePmode(request.pmode);
+     const GSSmode2State smode2 = decodeSMode2(request.smode2);
+     const bool fieldMode = smode2.interlaced && !smode2.frameMode;
+@@ -1878,8 +2165,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
  
      auto copySource = [&](const GSFrameReg &displayFrame,
                            const GSDisplayReadOrigin &origin,
@@ -445,7 +470,7 @@ index f0ad507..586595a 100644
                            bool allowPreferred,
                            bool preserveAlpha,
                            GSFrameReg &selected,
-@@ -1899,21 +2168,165 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1899,21 +2186,165 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
              return false;
  
@@ -619,7 +644,7 @@ index f0ad507..586595a 100644
          }
          return true;
      };
-@@ -1923,9 +2336,72 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1923,9 +2354,72 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          GSFrameReg selected1{}, selected2{};
          std::vector<uint8_t> crt1, crt2;
          bool preferred1 = false, preferred2 = false;
@@ -647,8 +672,8 @@ index f0ad507..586595a 100644
 +                                          << " ctx0fbp=" << request.contextFrames[0].fbp
 +                                          << " ctx1fbp=" << request.contextFrames[1].fbp
 +                                          << std::endl);
-+                ++s_presentDiagCount;
 +            }
++            ++s_presentDiagCount;
 +
 +            // NFSMW-Port: If both circuits resolved to the same buffer or only one has content, present directly!
 +            if (selected1.fbp == selected2.fbp && nonBlack1 > 0u)
@@ -662,7 +687,7 @@ index f0ad507..586595a 100644
 +                normalizePresentationAlpha(result.pixels, result.width, result.height);
 +                if (fieldMode)
 +                    applyFieldPresentation(result.pixels, result.width, result.height, oddField);
-+                return result;
++                return finalizeResult(std::move(result));
 +            }
 +            if (nonBlack1 > 0u && nonBlack2 == 0u)
 +            {
@@ -675,7 +700,7 @@ index f0ad507..586595a 100644
 +                normalizePresentationAlpha(result.pixels, result.width, result.height);
 +                if (fieldMode)
 +                    applyFieldPresentation(result.pixels, result.width, result.height, oddField);
-+                return result;
++                return finalizeResult(std::move(result));
 +            }
 +            if (nonBlack2 > 0u && nonBlack1 == 0u)
 +            {
@@ -688,13 +713,13 @@ index f0ad507..586595a 100644
 +                normalizePresentationAlpha(result.pixels, result.width, result.height);
 +                if (fieldMode)
 +                    applyFieldPresentation(result.pixels, result.width, result.height, oddField);
-+                return result;
++                return finalizeResult(std::move(result));
 +            }
 +
              result.width = std::max(width1, width2);
              result.height = std::max(height1, height2);
              result.pixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
-@@ -1950,16 +2426,27 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1950,17 +2444,28 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
                      const uint8_t *src = crt1.data() + (y * kHostFrameWidth + x) * 4u;
                      uint8_t *dst = result.pixels.data() + (y * kHostFrameWidth + x) * 4u;
                      const uint32_t factor = pmode.mmod ? pmode.alp : std::min<uint32_t>(255u, static_cast<uint32_t>(src[3]) * 2u);
@@ -721,8 +746,17 @@ index f0ad507..586595a 100644
                  applyFieldPresentation(result.pixels, result.width, result.height, oddField);
              result.displayFbp = displayFrame1.fbp;
 -            result.sourceFbp = selected1.fbp;
+-            return result;
 +            result.sourceFbp = (nonBlack1 >= nonBlack2) ? selected1.fbp : selected2.fbp;
 +            result.usedPreferred = preferred1 || preferred2;
-             return result;
++            return finalizeResult(std::move(result));
          }
      }
+ 
+@@ -1976,5 +2481,5 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     normalizePresentationAlpha(result.pixels, result.width, result.height);
+     result.displayFbp = displayFrame.fbp;
+     result.sourceFbp = selected.fbp;
+-    return result;
++    return finalizeResult(std::move(result));
+ }
