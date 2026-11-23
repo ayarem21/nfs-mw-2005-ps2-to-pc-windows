@@ -114,6 +114,8 @@ void sub_0027BC38_0x27bc38(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_0027BAE8_0x27bae8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0027B838_0x27b838(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002961D8_0x2961d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001E973C_0x1e973c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_003217A0_0x3217a0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 
 // Forward declarations of recompiled functions called by global constructors and VFS:
 void sub_0014F320_0x14f320(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -3056,6 +3058,110 @@ namespace nfsmw
         std::printf("[nfsmw-feng] sub_002961D8 DONE: screenObj=0x%08X (listHead=0x%08X)\n",
                     getRegU32(ctx, 2), readGuest32(rdram, 0x0056FACCu));
         std::fflush(stdout);
+    }
+
+    // 0x001E9738: Prelude for sub_001E973C (lui $v0, 0x54) in FrontEnd vtable 0x004D2038
+    void override_sub_001E9738(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        if (isDiagEnabled()) {
+            static bool s_logged = false;
+            if (!s_logged) {
+                s_logged = true;
+                std::printf("[nfsmw-feng] sub_001E9738 invoked (vtable 0x004D2038 method, setting $v0=0x00540000)\n");
+            }
+        }
+        setRegS32(ctx, 2, static_cast<int32_t>(0x00540000u));
+        ctx->pc = 0x001E973Cu;
+        ::sub_001E973C_0x1e973c(rdram, ctx, runtime);
+    }
+
+    // 0x001EAD70: FrontEnd vtable 0x004D2038 scalar deleting destructor
+    void override_sub_001EAD70(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t v0 = 0x004D2058u;
+        setRegU32(ctx, 2, v0);
+        setRegU64(ctx, 5, a1 & 1u);
+        writeGuest32(rdram, a0 + 92u, v0);
+        if ((a1 & 1u) != 0) {
+            ctx->pc = 0x003217A0u;
+            ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
+        } else {
+            ctx->pc = getRegU32(ctx, 31);
+        }
+    }
+
+    // 0x00140B18: FEng vtable 0x004D4264 scalar deleting destructor
+    void override_sub_00140B18(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t v0 = 0x004C7538u;
+        setRegU32(ctx, 2, v0);
+        setRegU64(ctx, 5, a1 & 1u);
+        writeGuest32(rdram, a0 + 12u, v0);
+        if ((a1 & 1u) != 0) {
+            ctx->pc = 0x003217A0u;
+            ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
+        } else {
+            ctx->pc = getRegU32(ctx, 31);
+        }
+    }
+
+    // 0x001D5230: FEng vtable 0x004D3704 constant getter (returns 0x00541C58)
+    void override_sub_001D5230(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)rdram; (void)runtime;
+        setReturnU32(ctx, 0x00541C58u);
+        ctx->pc = getRegU32(ctx, 31);
+    }
+
+    // 0x001ED4D0: FEng vtable 0x004D2414 scalar deleting destructor
+    void override_sub_001ED4D0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t v0 = 0x004D2408u;
+        setRegU32(ctx, 2, v0);
+        setRegU64(ctx, 5, a1 & 1u);
+        writeGuest32(rdram, a0 + 12u, v0);
+        if ((a1 & 1u) != 0) {
+            ctx->pc = 0x003217A0u;
+            ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
+        } else {
+            ctx->pc = getRegU32(ctx, 31);
+        }
+    }
+
+    // 0x001EE8B0: FEng vtable 0x004D429C scalar deleting destructor
+    void override_sub_001EE8B0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t v0 = 0x004D4290u;
+        setRegU32(ctx, 2, v0);
+        setRegU64(ctx, 5, a1 & 1u);
+        writeGuest32(rdram, a0 + 12u, v0);
+        if ((a1 & 1u) != 0) {
+            ctx->pc = 0x003217A0u;
+            ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
+        } else {
+            ctx->pc = getRegU32(ctx, 31);
+        }
+    }
+
+    // 0x001F0CF0: FEng capacity growth calculation
+    void override_sub_001F0CF0(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        (void)runtime;
+        const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
+        const uint32_t cur = readGuest32(rdram, a0 + 4u);
+        const uint32_t next = cur + ((cur + 1u) >> 1);
+        const uint32_t result = (next < a1) ? a1 : next;
+        setReturnU32(ctx, result);
+        ctx->pc = getRegU32(ctx, 31);
     }
 
     // 0x0048EF10: SoundDriverSetup / RegisterDevice
@@ -6368,7 +6474,7 @@ namespace nfsmw
         const uint32_t fileObj = getRegU32(ctx, 4);
         const uint32_t namePtr = getRegU32(ctx, 5);
         const uint32_t ra = getRegU32(ctx, 31);
-        const char* name = isValidGuestPtr(namePtr) ? reinterpret_cast<const char*>(rdram + (namePtr & 0x07FFFFFFu)) : "<null>";
+        const char* name = isValidGuestPtr(namePtr) ? reinterpret_cast<const char*>(getGuestPtr(rdram, namePtr)) : "<null>";
         std::printf("[nfsmw-vfs] sub_0048C898 ENTER: open fileObj=0x%08X name='%s' (ra=0x%08X)\n",
                     fileObj, name, ra);
         std::fflush(stdout);
@@ -8193,6 +8299,37 @@ namespace nfsmw
         runtime.registerFunction(0x0027BAE8u, override_sub_0027BAE8);
         runtime.registerFunction(0x0027B838u, override_sub_0027B838);
         runtime.registerFunction(0x002961D8u, override_sub_002961D8);
+
+        // FrontEnd vtable 0x004D2038 missing targets
+        runtime.registerFunction(0x001E9738u, override_sub_001E9738);
+        runtime.registerFunction(0x001EAD70u, override_sub_001EAD70);
+        runtime.registerFunction(0x001EEAE8u, override_sub_001A9F58);
+        runtime.registerFunction(0x001F0B60u, override_sub_001A9F58);
+
+        // Additional FrontEnd vtable leaf overrides
+        runtime.registerFunction(0x00140B18u, override_sub_00140B18);
+        runtime.registerFunction(0x001D5230u, override_sub_001D5230);
+        runtime.registerFunction(0x001ED4D0u, override_sub_001ED4D0);
+        runtime.registerFunction(0x001EE8B0u, override_sub_001EE8B0);
+        runtime.registerFunction(0x001F0CF0u, override_sub_001F0CF0);
+
+        // FrontEnd no-op virtual methods (jr $ra)
+        runtime.registerFunction(0x001EF3B0u, override_sub_001A9F58);
+        runtime.registerFunction(0x001EF5F8u, override_sub_001A9F58);
+        runtime.registerFunction(0x001EF678u, override_sub_001A9F58);
+        runtime.registerFunction(0x001EF690u, override_sub_001A9F58);
+        runtime.registerFunction(0x001EF7A8u, override_sub_001A9F58);
+        runtime.registerFunction(0x001EF8D0u, override_sub_001A9F58);
+        runtime.registerFunction(0x001F04B0u, override_sub_001A9F58);
+        runtime.registerFunction(0x001F0BF0u, override_sub_001A9F58);
+        runtime.registerFunction(0x001F892Cu, override_sub_001A9F58);
+        runtime.registerFunction(0x001F8934u, override_sub_001A9F58);
+        runtime.registerFunction(0x001FDA1Cu, override_sub_001A9F58);
+        runtime.registerFunction(0x001FDA24u, override_sub_001A9F58);
+        runtime.registerFunction(0x001FDA2Cu, override_sub_001A9F58);
+        runtime.registerFunction(0x001FDA34u, override_sub_001A9F58);
+        runtime.registerFunction(0x001FDA3Cu, override_sub_001A9F58);
+        runtime.registerFunction(0x001FDA44u, override_sub_001A9F58);
     }
 }
 

@@ -88,7 +88,8 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Eliminate "artifact squares" presentation bug (removed bogus 16-bit candidate override for FBP=0), eliminate diagonal white streak, restore wrapped font glyphs, and render clean authentic EA copyright text ("© 2005 Electronic Arts Inc. All Rights Reserved.") with verified upright glyph quads.
 - [x] Advance past initial boot loading / Attrib Vault deserialization into MainLoop (`0x00313740`): eliminated 40s linear scan bottleneck in `StoreRaceList` via $O(1)$ hash indexing (`FindVaultContaining`), successfully exited `InitEngine`, executing 240+ live frames.
 - [x] Integrate Scratchpad RAM routing (`0x70000000..0x70004000`) and successfully open first FEng UI screen (`loading_boot.fng`, `screenObj=0x00C77E70`) with active GIF/VIF1 DMA packet submission.
-- [ ] Transition to front-end presentation and menu sequences (FEnG UI boot flow, `FRONTB.LZC` bundle decompress, `MC_Bootup.fng`, `LS_EAlogo.fng`, FMV / `MoviePlayer`).
+- [x] Resolve FrontEnd vtable dispatch missing targets (`0x001E9738`, `0x001EAD70`, and FEng leaf methods); complete decompress of `FRONTEND\FRONTB.LZC` and instantiate `Loading.fng` (`screenObj=0x022376A0`).
+- [ ] Transition to subsequent front-end presentation and menu sequences (`MC_Bootup.fng`, `LS_EAlogo.fng`, `MainMenu.fng`, FMV / `MoviePlayer`).
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.
