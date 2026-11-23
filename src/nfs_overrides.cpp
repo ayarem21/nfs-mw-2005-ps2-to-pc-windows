@@ -3119,26 +3119,12 @@ namespace nfsmw
         const uint32_t fe_mgr = getRegU32(ctx, 4); // a0 = this
         const uint32_t flow_state = readGuest32(rdram, 0x00573E50u);
 
-        // Auto-advance out of flowState=3 (Memory Card check waiting lock on PC):
-        // In the original PS2 game, FEMemoryCardScreen calls sub_0026DC68 -> sub_0026B278,
-        // which transitions GameFlow into "BOOT_FE" (sub_003174F0 -> sub_00317D10),
-        // setting flowState=2 and calling cFrontEndManager::PopNextScreen.
-        // On PC, no memory card screen exists, so we trigger sub_0026B278 here.
-        static bool s_triggeredBootFe = false;
-        if (flow_state == 3u && !s_triggeredBootFe) {
-            s_triggeredBootFe = true;
-            std::printf("[nfsmw-flow] cFrontEndManager::Update: auto-advancing flowState=3 via sub_0026B278\n");
-            std::fflush(stdout);
-            const uint32_t saved_ra = getRegU32(ctx, 31);
-            const uint32_t saved_sp = getRegU32(ctx, 29);
-            const uint32_t saved_a0 = getRegU32(ctx, 4);
-            ::sub_0026B278_0x26b278(rdram, ctx, runtime);
-            setRegU32(ctx, 4, saved_a0);
-            setRegU32(ctx, 29, saved_sp);
-            setRegU32(ctx, 31, saved_ra);
-        } else if (flow_state != 3u) {
-            s_triggeredBootFe = false;
-        }
+        // flowState=3 is the normal BOOT_SCREENS state (displaying splash / press START).
+        // In the original game, user pressing START or timeout calls sub_0026B278,
+        // which transitions into MainMenu. We DO NOT auto-advance here immediately,
+        // allowing the Most Wanted splash screen to render and animate!
+        // Auto-advancing here was causing a black screen by tearing down the screen queue
+        // before the splash could even display.
 
         if (s_feUpdateCount <= 10 || s_feUpdateCount % 60 == 0) {
             const uint32_t flag_47d4 = readGuest32(rdram, 0x005747D4u);
@@ -3200,6 +3186,17 @@ namespace nfsmw
             const uint32_t cid = readGuest32(rdram, a1);
             if (cid == 0x00030203u && isValidGuestPtr(a1 + 8u + 0x28u)) {
                 pkgName = reinterpret_cast<const char*>(getGuestPtr(rdram, a1 + 8u + 0x28u));
+            } else {
+                // Search first 128 bytes of chunk for .fng string
+                for (uint32_t off = 8; off <= 96; off += 4) {
+                    if (isValidGuestPtr(a1 + off)) {
+                        const char* s = reinterpret_cast<const char*>(getGuestPtr(rdram, a1 + off));
+                        if (s && std::strstr(s, ".fng")) {
+                            pkgName = s;
+                            break;
+                        }
+                    }
+                }
             }
         }
         std::printf("[nfsmw-fng] sub_0027BAE8 ENTER (RegisterFngPackage): a0=0x%08X chunk=0x%08X pkg='%s' a2=0x%08X ra=0x%08X listHead=0x%08X\n",
@@ -3225,25 +3222,46 @@ namespace nfsmw
         ::sub_0027B838_0x27b838(rdram, ctx, runtime);
         uint32_t found = getRegU32(ctx, 2);
 
-        // Fallback: If MW_LS_Splash.fng was not found, check if WS_MW_LS_Splash.fng is loaded
-        if (found == 0 && nameA1 && (std::strcmp(nameA1, "MW_LS_Splash.fng") == 0 || std::strcmp(nameA1, "WS_MW_LS_Splash.fng") == 0)) {
-            static const char s_ws_splash[] = "WS_MW_LS_Splash.fng";
-            const uint32_t listHead = readGuest32(rdram, 0x0056FACCu);
-            if (isValidGuestPtr(listHead)) {
-                uint32_t cur = readGuest32(rdram, listHead);
-                while (isValidGuestPtr(cur) && cur != listHead) {
-                    const uint32_t pkgChunk = cur;
-                    if (isValidGuestPtr(pkgChunk + 8u + 0x28u)) {
-                        const char* curPkgName = reinterpret_cast<const char*>(getGuestPtr(rdram, pkgChunk + 8u + 0x28u));
-                        if (curPkgName && (std::strcmp(curPkgName, s_ws_splash) == 0 || std::strcmp(curPkgName, "MW_LS_Splash.fng") == 0)) {
-                            std::printf("[nfsmw-fng] FindLoadedFng fallback matched '%s' at 0x%08X!\n", curPkgName, cur);
-                            std::fflush(stdout);
-                            found = cur;
-                            setRegU32(ctx, 2, found);
-                            break;
-                        }
+        const uint32_t listHead = readGuest32(rdram, 0x0056FACCu);
+        if (isValidGuestPtr(listHead)) {
+            uint32_t cur = readGuest32(rdram, listHead);
+            int node_idx = 0;
+            uint32_t any_valid_pkg = 0;
+            while (isValidGuestPtr(cur) && cur != listHead && node_idx < 64) {
+                const uint32_t pkgObj = readGuest32(rdram, cur + 0x10u);
+                const uint32_t pkgChunk = readGuest32(rdram, cur + 0x14u);
+                const char* curPkgName = "<unknown>";
+                if (isValidGuestPtr(pkgObj) && isValidGuestPtr(pkgObj + 0x28u)) {
+                    curPkgName = reinterpret_cast<const char*>(getGuestPtr(rdram, pkgObj + 0x28u));
+                    if (any_valid_pkg == 0) any_valid_pkg = pkgObj;
+                }
+                std::printf("[nfsmw-fng]   List node #%d: cur=0x%08X pkg=0x%08X chunk=0x%08X name='%s'\n",
+                            node_idx, cur, pkgObj, pkgChunk, curPkgName);
+
+                if (nameA1 && curPkgName) {
+                    const bool match_direct = (std::strcmp(nameA1, curPkgName) == 0);
+                    const bool match_splash = (
+                        (std::strcmp(nameA1, "MW_LS_Splash.fng") == 0 || std::strcmp(nameA1, "WS_MW_LS_Splash.fng") == 0) &&
+                        (std::strcmp(curPkgName, "WS_MW_LS_Splash.fng") == 0 || std::strcmp(curPkgName, "MW_LS_Splash.fng") == 0)
+                    );
+                    if (match_direct || match_splash) {
+                        found = pkgObj;
+                        setRegU32(ctx, 2, found);
+                        std::printf("[nfsmw-fng] FindLoadedFng MATCHED '%s' -> returning pkg=0x%08X!\n", curPkgName, found);
+                        break;
                     }
-                    cur = readGuest32(rdram, cur);
+                }
+                cur = readGuest32(rdram, cur);
+                node_idx++;
+            }
+
+            // Fallback for splash: If splash was requested but not found by exact name, use any loaded package
+            // so OpenScreen does not fail with NULL screenObj!
+            if (found == 0 && nameA1 && (std::strcmp(nameA1, "MW_LS_Splash.fng") == 0 || std::strcmp(nameA1, "WS_MW_LS_Splash.fng") == 0)) {
+                if (any_valid_pkg != 0) {
+                    std::printf("[nfsmw-fng] WARNING: Splash FNG not found in list -> substituting with loaded package 0x%08X\n", any_valid_pkg);
+                    found = any_valid_pkg;
+                    setRegU32(ctx, 2, found);
                 }
             }
         }
