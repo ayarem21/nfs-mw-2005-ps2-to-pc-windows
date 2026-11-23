@@ -1,5 +1,5 @@
-diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad507..e055785 100644
+﻿diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f0ad507..3fc4900 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -6,6 +6,7 @@
@@ -329,28 +329,15 @@ index f0ad507..e055785 100644
      if (command.direction == 2u)
          PerformLocalToLocalTransfer();
      else if (command.direction == 1u)
-@@ -1480,6 +1686,20 @@ void GSCpuBackend::BeginTransfer(const GSTransferCommand &command)
- void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
- {
-     std::lock_guard<std::mutex> lock(m_mutex);
-+    static uint32_t s_uploadImageDiag = 0u;
-+    if (s_uploadImageDiag < 30u)
-+    {
-+        RUNTIME_LOG("[gs:upload-image] idx=" << s_uploadImageDiag
-+                    << " size=" << sizeBytes
-+                    << " dir=" << m_transferState.direction
-+                    << " dbp=" << m_transfer.bitbltbuf.dbp
-+                    << " rrw=" << m_transfer.trxreg.rrw
-+                    << " rrh=" << m_transfer.trxreg.rrh
-+                    << " copied=" << m_transferState.copiedPixels
-+                    << " totalPx=" << m_transferState.totalPixels
-+                    << std::endl);
-+        ++s_uploadImageDiag;
-+    }
-     if (!data || sizeBytes == 0u || !m_vram || m_transferState.direction != 0u)
-         return;
-     if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
-@@ -1502,6 +1722,7 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+@@ -1491,6 +1697,7 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+     const uint32_t rrw = m_transfer.trxreg.rrw;
+     const uint32_t dsax = m_transfer.trxpos.dsax;
+     uint32_t offset = 0u;
++    const uint32_t startCopied = m_transferState.copiedPixels;
+ 
+     auto advancePixel = [&](uint32_t count)
+     {
+@@ -1502,6 +1709,7 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
          {
              m_transferState.direction = 3u;
              m_transferState.totalPixels = 0u;
@@ -358,15 +345,30 @@ index f0ad507..e055785 100644
              return;
          }
  
-@@ -1582,6 +1803,7 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+@@ -1582,6 +1790,22 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
              return;
          }
      }
 +    m_texturePageCache.Invalidate();
++    static uint32_t s_uploadImageDiag = 0u;
++    if (s_uploadImageDiag < 30u)
++    {
++        RUNTIME_LOG("[gs:upload-image] idx=" << s_uploadImageDiag
++                    << " size=" << sizeBytes
++                    << " dir=" << m_transferState.direction
++                    << " dbp=" << dbp
++                    << " rrw=" << rrw
++                    << " rrh=" << m_transfer.trxreg.rrh
++                    << " copiedPixels=" << (m_transferState.copiedPixels - startCopied)
++                    << " totalCopied=" << m_transferState.copiedPixels
++                    << " totalPx=" << m_transferState.totalPixels
++                    << std::endl);
++        ++s_uploadImageDiag;
++    }
  }
  
  void GSCpuBackend::PerformLocalToLocalTransfer()
-@@ -1765,6 +1987,50 @@ bool GSCpuBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
+@@ -1765,6 +1989,50 @@ bool GSCpuBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
      return false;
  }
  
@@ -417,7 +419,7 @@ index f0ad507..e055785 100644
  bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
                                         uint32_t width,
                                         uint32_t height,
-@@ -1782,6 +2048,7 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
+@@ -1782,6 +2050,7 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
      const uint32_t baseBytes = frameBaseIsPages ? frame.fbp * 8192u : frame.fbp * 256u;
      const uint32_t basePtr = frameBaseIsPages ? GSInternal::framePageBaseToBlock(frame.fbp) : frame.fbp;
      const uint32_t fbw = frame.fbw ? frame.fbw : kHostFrameWidth / 64u;
@@ -425,7 +427,7 @@ index f0ad507..e055785 100644
      const uint32_t bytesPerPixel = (frame.psm == GS_PSM_CT16 || frame.psm == GS_PSM_CT16S) ? 2u : 4u;
      const uint32_t stride = fbw * 64u * bytesPerPixel;
  
-@@ -1790,6 +2057,8 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
+@@ -1790,6 +2059,8 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
          uint8_t *dst = outPixels.data() + y * kHostFrameWidth * 4u;
          for (uint32_t x = 0; x < width; ++x)
          {
@@ -434,7 +436,7 @@ index f0ad507..e055785 100644
              const uint32_t sx = sourceOriginX + x;
              const uint32_t sy = sourceOriginY + y;
              if (frame.psm == GS_PSM_CT32 || frame.psm == GS_PSM_CT24)
-@@ -1860,6 +2129,24 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+@@ -1860,6 +2131,24 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
  PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationRequest &request)
  {
      PresentationFrame result{};
@@ -459,7 +461,7 @@ index f0ad507..e055785 100644
      const GSPmodeState pmode = decodePmode(request.pmode);
      const GSSmode2State smode2 = decodeSMode2(request.smode2);
      const bool fieldMode = smode2.interlaced && !smode2.frameMode;
-@@ -1878,8 +2165,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1878,8 +2167,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
  
      auto copySource = [&](const GSFrameReg &displayFrame,
                            const GSDisplayReadOrigin &origin,
@@ -470,15 +472,25 @@ index f0ad507..e055785 100644
                            bool allowPreferred,
                            bool preserveAlpha,
                            GSFrameReg &selected,
-@@ -1899,21 +2186,165 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1899,21 +2188,180 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
              return false;
  
 -        if (!usedPreferred && displayFrame.fbp == 0u && countNonBlackPixels(pixels, width, height) == 0u)
 +        uint32_t bestNonBlack = countNonBlackPixels(pixels, width, height);
-+        // NFSMW-Port: Only search candidate buffers if displayFrame has no genuine visual content (< 100 non-black pixels).
-+        // If displayFrame (e.g. FBP=0 with PSMCT16) already contains valid content, keep its native format!
-+        const bool needsCandidateSearch = !usedPreferred && (bestNonBlack < 100u);
++        // NFSMW-Port: Determine whether rendering context is in 32-bit mode (PSMCT32 / PSMCT24).
++        const bool is32BitContext = (request.contextFrames[0].psm == GS_PSM_CT32 || request.contextFrames[0].psm == GS_PSM_CT24 ||
++                                     request.contextFrames[1].psm == GS_PSM_CT32 || request.contextFrames[1].psm == GS_PSM_CT24);
++        const bool displayIs16Bit = (displayFrame.psm == GS_PSM_CT16 || displayFrame.psm == GS_PSM_CT16S);
++        const bool contextMismatch = displayIs16Bit && is32BitContext;
++
++        // If context is 32-bit, any non-black count from 16-bit displayFrame is phantom alpha/color noise!
++        if (contextMismatch)
++        {
++            bestNonBlack = 0u;
++        }
++
++        const bool needsCandidateSearch = !usedPreferred && (bestNonBlack < 100u || contextMismatch || displayFrame.fbp == 0u);
 +        if (needsCandidateSearch)
          {
 +            std::vector<GSFrameReg> candidates;
@@ -488,11 +500,14 @@ index f0ad507..e055785 100644
 +                    candidates.push_back(candidate);
 +            }
 +            const uint32_t fbw = displayFrame.fbw ? displayFrame.fbw : 8u;
-+            candidates.push_back(GSFrameReg{displayFrame.fbp, fbw, displayFrame.psm, 0u});
-+            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT16, 0u});
 +            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT32, 0u});
-+            candidates.push_back(GSFrameReg{404u, 4u, GS_PSM_CT16S, 0u});
 +            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT32, 0u});
++            candidates.push_back(GSFrameReg{404u, 4u, GS_PSM_CT16S, 0u});
++            if (!is32BitContext)
++            {
++                candidates.push_back(GSFrameReg{displayFrame.fbp, fbw, displayFrame.psm, 0u});
++                candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT16, 0u});
++            }
 +
 +            uint32_t bestW = width;
 +            uint32_t bestH = height;
@@ -646,7 +661,7 @@ index f0ad507..e055785 100644
          }
          return true;
      };
-@@ -1923,9 +2354,72 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1923,9 +2371,72 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          GSFrameReg selected1{}, selected2{};
          std::vector<uint8_t> crt1, crt2;
          bool preferred1 = false, preferred2 = false;
@@ -721,7 +736,7 @@ index f0ad507..e055785 100644
              result.width = std::max(width1, width2);
              result.height = std::max(height1, height2);
              result.pixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
-@@ -1950,17 +2444,28 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1950,17 +2461,28 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
                      const uint8_t *src = crt1.data() + (y * kHostFrameWidth + x) * 4u;
                      uint8_t *dst = result.pixels.data() + (y * kHostFrameWidth + x) * 4u;
                      const uint32_t factor = pmode.mmod ? pmode.alp : std::min<uint32_t>(255u, static_cast<uint32_t>(src[3]) * 2u);
@@ -755,7 +770,7 @@ index f0ad507..e055785 100644
          }
      }
  
-@@ -1976,5 +2481,5 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1976,5 +2498,5 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
      normalizePresentationAlpha(result.pixels, result.width, result.height);
      result.displayFbp = displayFrame.fbp;
      result.sourceFbp = selected.fbp;
