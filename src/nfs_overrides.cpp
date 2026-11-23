@@ -2802,6 +2802,7 @@ void sub_002932D8_0x2932d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_0029C1A8_0x29c1a8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002A1FF8_0x2a1ff8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002A2008_0x2a2008(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001A4900_0x1a4900(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 
 namespace nfsmw
 {
@@ -2820,6 +2821,30 @@ namespace nfsmw
         }
         ::sub_00313490_0x313490(rdram, ctx, runtime);
         writeGuest32(rdram, 0x00573BE4u, 0u);
+        if ((s_frameCounter <= 20) || (s_frameCounter % 60 == 0)) {
+            std::printf("[nfsmw-frame] *** Frame #%u finished ***\n", s_frameCounter);
+            std::fflush(stdout);
+        }
+    }
+
+    // 0x001A4900: FrontEnd Engine render dispatcher
+    void override_sub_001A4900(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        static uint32_t s_feRenderCount = 0;
+        s_feRenderCount++;
+        const uint32_t callerRa = getRegU32(ctx, 31);
+        const float dt = ctx->f[12];
+        if (s_feRenderCount <= 20 || s_feRenderCount % 60 == 0) {
+            std::printf("[nfsmw-fe-render] #%u sub_001A4900 ENTER: ra=0x%08X dt=%.5f\n",
+                        s_feRenderCount, callerRa, dt);
+            std::fflush(stdout);
+        }
+        ::sub_001A4900_0x1a4900(rdram, ctx, runtime);
+        if (s_feRenderCount <= 20 || s_feRenderCount % 60 == 0) {
+            std::printf("[nfsmw-fe-render] #%u sub_001A4900 DONE: pc=0x%08X ra=0x%08X\n",
+                        s_feRenderCount, ctx->pc, getRegU32(ctx, 31));
+            std::fflush(stdout);
+        }
     }
 
     // FrontEnd Screen Creators & Boot Flow Diagnostics
@@ -3063,16 +3088,78 @@ namespace nfsmw
     // 0x001E9738: Prelude for sub_001E973C (lui $v0, 0x54) in FrontEnd vtable 0x004D2038
     void override_sub_001E9738(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
-        if (isDiagEnabled()) {
-            static bool s_logged = false;
-            if (!s_logged) {
-                s_logged = true;
-                std::printf("[nfsmw-feng] sub_001E9738 invoked (vtable 0x004D2038 method, setting $v0=0x00540000)\n");
+        static uint32_t s_animCount = 0;
+        s_animCount++;
+        const uint32_t thisPtr = getRegU32(ctx, 4);
+        const uint32_t callerRa = getRegU32(ctx, 31);
+        const uint32_t a1Val = getRegU32(ctx, 5);
+        const float f12Val = ctx->f[12];
+        const uint32_t c1 = (thisPtr && isValidGuestPtr(thisPtr)) ? readGuest32(rdram, thisPtr + 0x7Cu) : 0;
+        const uint32_t c2 = (thisPtr && isValidGuestPtr(thisPtr)) ? readGuest32(rdram, thisPtr + 0x17Cu) : 0;
+        const uint32_t arr1 = (thisPtr && isValidGuestPtr(thisPtr)) ? readGuest32(rdram, thisPtr + 0x130u) : 0;
+        const uint32_t arr2 = (thisPtr && isValidGuestPtr(thisPtr)) ? readGuest32(rdram, thisPtr + 0x13Cu) : 0;
+
+        if (s_animCount <= 5 || (arr2 == 0u && c2 != 0u) || c2 > 10000u) {
+            std::printf("[nfsmw-anim] #%u sub_001E9738 ENTER: this=0x%08X ra=0x%08X dt=%.5f a1=%u c1=%u(0x%X) arr1=0x%08X c2=%u(0x%X) arr2=0x%08X\n",
+                        s_animCount, thisPtr, callerRa, f12Val, a1Val, c1, c1, arr1, c2, c2, arr2);
+        }
+
+        if (s_animCount == 1 && thisPtr && isValidGuestPtr(thisPtr)) {
+            std::printf("[nfsmw-anim] Dump of this=0x%08X:\n", thisPtr);
+            for (uint32_t off = 0; off <= 0x1A0; off += 16) {
+                std::printf("  +0x%03X: %08X %08X %08X %08X\n",
+                            off,
+                            readGuest32(rdram, thisPtr + off + 0u),
+                            readGuest32(rdram, thisPtr + off + 4u),
+                            readGuest32(rdram, thisPtr + off + 8u),
+                            readGuest32(rdram, thisPtr + off + 12u));
+            }
+            const uint32_t fpChunk = readGuest32(rdram, thisPtr + 0x54u);
+            if (fpChunk && isValidGuestPtr(fpChunk)) {
+                std::printf("[nfsmw-anim] Dump of fpChunk=0x%08X:\n", fpChunk);
+                for (uint32_t off = 0; off <= 0x80; off += 16) {
+                    std::printf("  +0x%03X: %08X %08X %08X %08X\n",
+                                off,
+                                readGuest32(rdram, fpChunk + off + 0u),
+                                readGuest32(rdram, fpChunk + off + 4u),
+                                readGuest32(rdram, fpChunk + off + 8u),
+                                readGuest32(rdram, fpChunk + off + 12u));
+                }
             }
         }
+
+        // Sanity guards: prevent looping over NULL buffer or executing 16M iterations
+        if (thisPtr && isValidGuestPtr(thisPtr)) {
+            if (arr2 == 0u && c2 != 0u) {
+                std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X arr2=NULL but c2=%u(0x%X) -> resetting c2 to 0!\n",
+                            thisPtr, c2, c2);
+                writeGuest32(rdram, thisPtr + 0x17Cu, 0u);
+            } else if (c2 > 10000u) {
+                std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X excessive c2=%u -> clamping c2 to 0!\n",
+                            thisPtr, c2);
+                writeGuest32(rdram, thisPtr + 0x17Cu, 0u);
+            }
+            if (arr1 == 0u && c1 != 0u) {
+                std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X arr1=NULL but c1=%u(0x%X) -> resetting c1 to 0!\n",
+                            thisPtr, c1, c1);
+                writeGuest32(rdram, thisPtr + 0x7Cu, 0u);
+            } else if (c1 > 10000u) {
+                std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X excessive c1=%u -> clamping c1 to 0!\n",
+                            thisPtr, c1);
+                writeGuest32(rdram, thisPtr + 0x7Cu, 0u);
+            }
+        }
+        std::fflush(stdout);
+
         setRegS32(ctx, 2, static_cast<int32_t>(0x00540000u));
         ctx->pc = 0x001E973Cu;
         ::sub_001E973C_0x1e973c(rdram, ctx, runtime);
+
+        if (s_animCount <= 5) {
+            std::printf("[nfsmw-anim] #%u sub_001E9738 DONE: pc=0x%08X ra=0x%08X\n",
+                        s_animCount, ctx->pc, getRegU32(ctx, 31));
+            std::fflush(stdout);
+        }
     }
 
     // 0x001EAD70: FrontEnd vtable 0x004D2038 scalar deleting destructor
@@ -8301,7 +8388,9 @@ namespace nfsmw
         runtime.registerFunction(0x002961D8u, override_sub_002961D8);
 
         // FrontEnd vtable 0x004D2038 missing targets
+        runtime.registerFunction(0x001A4900u, override_sub_001A4900);
         runtime.registerFunction(0x001E9738u, override_sub_001E9738);
+        runtime.registerFunction(0x001E973Cu, override_sub_001E9738);
         runtime.registerFunction(0x001EAD70u, override_sub_001EAD70);
         runtime.registerFunction(0x001EEAE8u, override_sub_001A9F58);
         runtime.registerFunction(0x001F0B60u, override_sub_001A9F58);

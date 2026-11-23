@@ -89,6 +89,7 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Advance past initial boot loading / Attrib Vault deserialization into MainLoop (`0x00313740`): eliminated 40s linear scan bottleneck in `StoreRaceList` via $O(1)$ hash indexing (`FindVaultContaining`), successfully exited `InitEngine`, executing 240+ live frames.
 - [x] Integrate Scratchpad RAM routing (`0x70000000..0x70004000`) and successfully open first FEng UI screen (`loading_boot.fng`, `screenObj=0x00C77E70`) with active GIF/VIF1 DMA packet submission.
 - [x] Resolve FrontEnd vtable dispatch missing targets (`0x001E9738`, `0x001EAD70`, and FEng leaf methods); complete decompress of `FRONTEND\FRONTB.LZC` and instantiate `Loading.fng` (`screenObj=0x022376A0`).
+- [x] Eliminate FEng animator keyframe OOM loop freeze in `sub_001E9738` / `sub_001E973C`, continuous 360+ frame rendering (`tick=6960+`).
 - [ ] Transition to subsequent front-end presentation and menu sequences (`MC_Bootup.fng`, `LS_EAlogo.fng`, `MainMenu.fng`, FMV / `MoviePlayer`).
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
