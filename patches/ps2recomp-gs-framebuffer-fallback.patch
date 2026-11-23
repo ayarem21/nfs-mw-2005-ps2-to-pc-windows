@@ -476,9 +476,9 @@ index f0ad507..e055785 100644
  
 -        if (!usedPreferred && displayFrame.fbp == 0u && countNonBlackPixels(pixels, width, height) == 0u)
 +        uint32_t bestNonBlack = countNonBlackPixels(pixels, width, height);
-+        // NFSMW-Port: If displayFrame points to empty/unflipped base (FBP=0) or contains very few non-black pixels,
-+        // search candidate buffers and pick the one with genuine visual content!
-+        const bool needsCandidateSearch = !usedPreferred && (displayFrame.fbp == 0u || bestNonBlack < 100u);
++        // NFSMW-Port: Only search candidate buffers if displayFrame has no genuine visual content (< 100 non-black pixels).
++        // If displayFrame (e.g. FBP=0 with PSMCT16) already contains valid content, keep its native format!
++        const bool needsCandidateSearch = !usedPreferred && (bestNonBlack < 100u);
 +        if (needsCandidateSearch)
          {
 +            std::vector<GSFrameReg> candidates;
@@ -488,6 +488,8 @@ index f0ad507..e055785 100644
 +                    candidates.push_back(candidate);
 +            }
 +            const uint32_t fbw = displayFrame.fbw ? displayFrame.fbw : 8u;
++            candidates.push_back(GSFrameReg{displayFrame.fbp, fbw, displayFrame.psm, 0u});
++            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT16, 0u});
 +            candidates.push_back(GSFrameReg{0u, fbw, GS_PSM_CT32, 0u});
 +            candidates.push_back(GSFrameReg{404u, 4u, GS_PSM_CT16S, 0u});
 +            candidates.push_back(GSFrameReg{128u, fbw, GS_PSM_CT32, 0u});

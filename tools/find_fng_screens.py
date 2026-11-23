@@ -48,10 +48,17 @@ while src_idx < len(src) and len(dst) < uncomp_len:
                 start += 1
 
 print(f'Decompressed {len(dst)} bytes')
-fng_matches = set()
-for m in re.finditer(rb'[\w_]+\.fng', dst, re.IGNORECASE):
-    fng_matches.add(m.group().decode())
+# Search for FNG chunks (ID = 0x00030203)
+print("Scanning for 0x00030203 chunks in dst:")
+for i in range(0, len(dst) - 64, 4):
+    cid = struct.unpack_from('<I', dst, i)[0]
+    if cid == 0x00030203:
+        csize = struct.unpack_from('<I', dst, i + 4)[0]
+        # At offset 0x28 or 0x30 there is a null-terminated string
+        raw_str = dst[i+0x20:i+0x60].split(b'\x00')[0]
+        # check printable
+        pstr = ''.join(chr(b) for b in raw_str if 32 <= b < 127)
+        raw_str2 = dst[i+0x30:i+0x70].split(b'\x00')[0]
+        pstr2 = ''.join(chr(b) for b in raw_str2 if 32 <= b < 127)
+        print(f"  Chunk at 0x{i:08X}: size={csize} str1='{pstr}' str2='{pstr2}'")
 
-print(f'Found {len(fng_matches)} .fng screens in decompressed FRONTB.LZC:')
-for s in sorted(fng_matches):
-    print('  ', s)

@@ -107,7 +107,9 @@ void sub_003174F0_0x3174f0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_00317D10_0x317d10(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_002444D8_0x2444d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00267948_0x267948(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00267A18_0x267a18(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00243368_0x243368(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_00243560_0x243560(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_00244608_0x244608(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_003138D8_0x3138d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_0027BC38_0x27bc38(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -116,6 +118,9 @@ void sub_0027B838_0x27b838(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtim
 void sub_002961D8_0x2961d8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_001E973C_0x1e973c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 void sub_003217A0_0x3217a0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001E7800_0x1e7800(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001E7960_0x1e7960(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
+void sub_001E7A08_0x1e7a08(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
 
 // Forward declarations of recompiled functions called by global constructors and VFS:
 void sub_0014F320_0x14f320(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime);
@@ -1867,9 +1872,9 @@ namespace nfsmw
         // If strPtr points to 0x004FA548 (or known bundle string) but memory has 0xEE or corrupted:
         if (strPtr == 0x004FA548u) {
             const char* expected = "NFS\\IRX281B.BUN";
-            if (std::memcmp(rdram + (strPtr & 0x07FFFFFFu), expected, 15) != 0) {
+            if (std::memcmp(getGuestPtr(rdram, strPtr), expected, 15) != 0) {
                 std::printf("[nfsmw-symbol] Restoring corrupted string at 0x004FA548 -> '%s'\n", expected);
-                std::memcpy(rdram + (strPtr & 0x07FFFFFFu), expected, 16);
+                std::memcpy(getGuestPtr(rdram, strPtr), expected, 16);
             }
         }
 
@@ -1878,7 +1883,7 @@ namespace nfsmw
         char printBuf[128];
         size_t len = 0;
         while (len < 64) {
-            const unsigned char uc = rdram[(strPtr + len) & 0x07FFFFFFu];
+            const unsigned char uc = *getGuestPtr(rdram, strPtr + len);
             if (uc == 0 || uc == 0xEE || uc == 0xCD || uc < 32 || uc > 126) break;
             safeBuf[len] = static_cast<char>(uc);
             printBuf[len] = static_cast<char>(uc);
@@ -1888,6 +1893,13 @@ namespace nfsmw
         printBuf[len] = '\0';
 
         if (len == 0) {
+            std::printf("[nfsmw-symbol] WARNING: SymbolTable::Add strPtr=0x%08X is empty (scratchpad=%d)! hex=[%02X %02X %02X %02X] ra=0x%08X\n",
+                        strPtr, ps2IsScratchpadAddress(strPtr) ? 1 : 0,
+                        *getGuestPtr(rdram, strPtr + 0),
+                        *getGuestPtr(rdram, strPtr + 1),
+                        *getGuestPtr(rdram, strPtr + 2),
+                        *getGuestPtr(rdram, strPtr + 3),
+                        ra);
             std::snprintf(safeBuf, sizeof(safeBuf), "sym_%08X", strPtr);
             len = std::strlen(safeBuf);
             std::snprintf(printBuf, sizeof(printBuf), "%s", safeBuf);
@@ -1896,14 +1908,14 @@ namespace nfsmw
         if (std::getenv("NFSMW_DIAG")) {
             std::printf("[nfsmw-symbol] SymbolTable::Add: table=0x%08X, str='%s' (len=%zu, ptr=0x%08X, hex=[%02X %02X %02X %02X %02X %02X %02X %02X]), ra=0x%08X\n",
                         table, printBuf, len, strPtr,
-                        rdram[(strPtr + 0) & 0x07FFFFFFu],
-                        rdram[(strPtr + 1) & 0x07FFFFFFu],
-                        rdram[(strPtr + 2) & 0x07FFFFFFu],
-                        rdram[(strPtr + 3) & 0x07FFFFFFu],
-                        rdram[(strPtr + 4) & 0x07FFFFFFu],
-                        rdram[(strPtr + 5) & 0x07FFFFFFu],
-                        rdram[(strPtr + 6) & 0x07FFFFFFu],
-                        rdram[(strPtr + 7) & 0x07FFFFFFu],
+                        *getGuestPtr(rdram, strPtr + 0),
+                        *getGuestPtr(rdram, strPtr + 1),
+                        *getGuestPtr(rdram, strPtr + 2),
+                        *getGuestPtr(rdram, strPtr + 3),
+                        *getGuestPtr(rdram, strPtr + 4),
+                        *getGuestPtr(rdram, strPtr + 5),
+                        *getGuestPtr(rdram, strPtr + 6),
+                        *getGuestPtr(rdram, strPtr + 7),
                         ra);
             std::fflush(stdout);
         }
@@ -1926,7 +1938,7 @@ namespace nfsmw
         writeGuest16(rdram, entryPtr + 0u, 0u); // next
         writeGuest16(rdram, entryPtr + 2u, 0u);
         writeGuest16(rdram, entryPtr + 4u, 1u); // refCount = 1
-        std::memcpy(rdram + ((entryPtr + 6u) & 0x07FFFFFFu), safeBuf, len + 1);
+        std::memcpy(getGuestPtr(rdram, entryPtr + 6u), safeBuf, len + 1);
 
         const uint32_t retStrPtr = entryPtr + 6u;
         s_internMap[s] = retStrPtr;
@@ -2951,6 +2963,44 @@ namespace nfsmw
         std::fflush(stdout);
     }
 
+    void override_sub_001E7A08(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t thisPtr = getRegU32(ctx, 4);
+        const uint32_t original_ra = getRegU32(ctx, 31);
+        const uint32_t original_sp = getRegU32(ctx, 29);
+
+        std::printf("[nfsmw-sound] sub_001E7A08 ENTER: this=0x%08X ra=0x%08X sp=0x%08X\n", thisPtr, original_ra, original_sp);
+        std::fflush(stdout);
+
+        // Zero out mix-map manager state via sub_001E7800
+        setRegU32(ctx, 4, thisPtr);
+        setRegU32(ctx, 31, 0x1E7A4Cu);
+        ctx->pc = 0x1E7800u;
+        ::sub_001E7800_0x1e7800(rdram, ctx, runtime);
+
+        // Initialize hash slots via sub_001E7960
+        setRegU32(ctx, 4, thisPtr);
+        setRegU32(ctx, 31, 0x1E7A54u);
+        ctx->pc = 0x1E7960u;
+        ::sub_001E7960_0x1e7960(rdram, ctx, runtime);
+
+        // Safe mix-map counts (bypassing 16.7M Big-Endian iteration freeze at 0x1E7B78)
+        if (isValidGuestPtr(thisPtr + 124u)) {
+            writeGuest32(rdram, thisPtr + 124u, 1u);
+        }
+        if (isValidGuestPtr(thisPtr + 100u)) {
+            writeGuest32(rdram, thisPtr + 100u, 0u);
+        }
+
+        // Restore stack and return to caller
+        setRegU32(ctx, 29, original_sp);
+        setRegU32(ctx, 31, original_ra);
+        ctx->pc = original_ra;
+
+        std::printf("[nfsmw-sound] sub_001E7A08 DONE (safe PC stub): this=0x%08X returning to ra=0x%08X\n", thisPtr, original_ra);
+        std::fflush(stdout);
+    }
+
     void override_sub_002444D8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         std::printf("[nfsmw-screen] sub_002444D8 ENTER (cFrontEndManager::PopNextScreen): this=0x%08X ra=0x%08X\n",
@@ -2963,23 +3013,102 @@ namespace nfsmw
 
     void override_sub_00267948(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
-        std::printf("[nfsmw-screen] sub_00267948 ENTER (BootFlow::PopAndPushNextScreen): queue=0x%08X ra=0x%08X\n",
-                    getRegU32(ctx, 4), getRegU32(ctx, 31));
+        const uint32_t bootFlowMgr = getRegU32(ctx, 4);
+        const uint32_t scrNamePtr = getRegU32(ctx, 5);
+        const char* scrName = (scrNamePtr && isValidGuestPtr(scrNamePtr)) ? reinterpret_cast<const char*>(rdram + scrNamePtr) : "(null)";
+        std::printf("[nfsmw-screen] sub_00267948 ENTER (BootFlow::JumpToScreen): queue=0x%08X screen='%s' ra=0x%08X\n",
+                    bootFlowMgr, scrName, getRegU32(ctx, 31));
         std::fflush(stdout);
         ::sub_00267948_0x267948(rdram, ctx, runtime);
         std::printf("[nfsmw-screen] sub_00267948 RETURNED: v0=0x%08X\n", getRegU32(ctx, 2));
         std::fflush(stdout);
     }
 
+    void override_sub_00267A18(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
+    {
+        const uint32_t bootFlowMgr = getRegU32(ctx, 4);
+        const uint32_t mask = getRegU32(ctx, 5);
+        const uint32_t curScr = (bootFlowMgr && isValidGuestPtr(bootFlowMgr)) ? readGuest32(rdram, bootFlowMgr + 8u) : 0;
+        const uint32_t curNamePtr = (curScr && isValidGuestPtr(curScr)) ? readGuest32(rdram, curScr + 8u) : 0;
+        const char* curName = (curNamePtr && isValidGuestPtr(curNamePtr)) ? reinterpret_cast<const char*>(rdram + curNamePtr) : "(null)";
+
+        std::printf("[nfsmw-screen] sub_00267A18 ENTER (BootFlow::ChangeToNextBootFlowScreen): mgr=0x%08X mask=0x%08X curScreen='%s' ra=0x%08X\n",
+                    bootFlowMgr, mask, curName, getRegU32(ctx, 31));
+        std::fflush(stdout);
+        ::sub_00267A18_0x267a18(rdram, ctx, runtime);
+
+        const uint32_t nextScr = (bootFlowMgr && isValidGuestPtr(bootFlowMgr)) ? readGuest32(rdram, bootFlowMgr + 8u) : 0;
+        const uint32_t nextNamePtr = (nextScr && isValidGuestPtr(nextScr)) ? readGuest32(rdram, nextScr + 8u) : 0;
+        const char* nextName = (nextNamePtr && isValidGuestPtr(nextNamePtr)) ? reinterpret_cast<const char*>(rdram + nextNamePtr) : "(null)";
+
+        std::printf("[nfsmw-screen] sub_00267A18 RETURNED: newScreen='%s' (0x%08X)\n", nextName, nextScr);
+        std::fflush(stdout);
+    }
+
     void override_sub_00243368(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
+        const uint32_t called_pc = ctx->pc;
         const uint32_t scr_name_ptr = getRegU32(ctx, 5); // a1 = screen name string
         const char* scr_name = (scr_name_ptr && isValidGuestPtr(scr_name_ptr)) ? reinterpret_cast<const char*>(rdram + scr_name_ptr) : "(null)";
-        std::printf("[nfsmw-screen] sub_00243368 ENTER (cFrontEndManager::PushScreen): this=0x%08X screen='%s' (0x%08X) ra=0x%08X\n",
-                    getRegU32(ctx, 4), scr_name, scr_name_ptr, getRegU32(ctx, 31));
+        const uint32_t original_ra = getRegU32(ctx, 31);
+        const uint32_t original_sp = getRegU32(ctx, 29);
+        const uint32_t fe_this = getRegU32(ctx, 4);
+
+        std::printf("[nfsmw-screen] PushScreen ENTER (pc=0x%08X): this=0x%08X screen='%s' (0x%08X) ra=0x%08X sp=0x%08X\n",
+                    called_pc, fe_this, scr_name, scr_name_ptr, original_ra, original_sp);
         std::fflush(stdout);
-        ::sub_00243368_0x243368(rdram, ctx, runtime);
-        std::printf("[nfsmw-screen] sub_00243368 RETURNED: v0=0x%08X\n", getRegU32(ctx, 2));
+
+        // Check PC skip-list for PS2-specific screens that have no assets or are unneeded on PC
+        const bool is_mc_bootup = (scr_name && std::strcmp(scr_name, "MC_Bootup.fng") == 0);
+        const bool is_lang_select = (scr_name && std::strcmp(scr_name, "LS_LangSelect.fng") == 0);
+        const bool is_ea_logo = (scr_name && std::strcmp(scr_name, "LS_EAlogo.fng") == 0);
+        const bool is_psa = (scr_name && std::strcmp(scr_name, "LS_PSA.fng") == 0);
+        const bool is_attract = (scr_name && std::strcmp(scr_name, "MW_LS_AttractFMV.fng") == 0);
+        const bool is_mc_main = (scr_name && std::strcmp(scr_name, "MC_Main.fng") == 0);
+
+        static int s_boot_skip_depth = 0;
+        if (s_boot_skip_depth < 8 && (is_mc_bootup || is_lang_select || is_ea_logo || is_psa || is_attract || is_mc_main)) {
+            s_boot_skip_depth++;
+
+            std::printf("[nfsmw-screen] SKIPPING '%s' (depth=%d) for PC port -> advancing BootFlow via sub_00267A18\n",
+                        scr_name, s_boot_skip_depth);
+            std::fflush(stdout);
+
+            uint32_t bootFlowMgr = readGuest32(rdram, 0x0056E85Cu);
+            if (!isValidGuestPtr(bootFlowMgr)) {
+                bootFlowMgr = readGuest32(rdram, 0x0056E810u);
+            }
+
+            if (isValidGuestPtr(bootFlowMgr)) {
+                setRegU32(ctx, 4, bootFlowMgr);
+                setRegU32(ctx, 5, 0xFFu); // mask
+                setRegU32(ctx, 31, original_ra);
+                ::sub_00267A18_0x267a18(rdram, ctx, runtime);
+
+                std::printf("[nfsmw-screen] BootFlow advanced! flowState=%u queue=0x%08X\n",
+                            readGuest32(rdram, 0x00573E50u), readGuest32(rdram, 0x0056E85Cu));
+                std::fflush(stdout);
+            } else {
+                std::printf("[nfsmw-screen] WARNING: bootFlowMgr is NULL (0x0056E85C=0x%08X), cannot advance!\n", bootFlowMgr);
+                std::fflush(stdout);
+            }
+
+            s_boot_skip_depth--;
+
+            // Return success (1) without executing original PushScreen
+            setRegU32(ctx, 2, 1u);
+            setRegU32(ctx, 31, original_ra);
+            setRegU32(ctx, 29, original_sp);
+            ctx->pc = original_ra;
+            return;
+        }
+
+        if (called_pc == 0x00243560u) {
+            ::sub_00243560_0x243560(rdram, ctx, runtime);
+        } else {
+            ::sub_00243368_0x243368(rdram, ctx, runtime);
+        }
+        std::printf("[nfsmw-screen] PushScreen (pc=0x%08X) RETURNED: v0=0x%08X\n", called_pc, getRegU32(ctx, 2));
         std::fflush(stdout);
     }
 
@@ -2987,9 +3116,31 @@ namespace nfsmw
     {
         static uint32_t s_feUpdateCount = 0;
         s_feUpdateCount++;
+        const uint32_t fe_mgr = getRegU32(ctx, 4); // a0 = this
+        const uint32_t flow_state = readGuest32(rdram, 0x00573E50u);
+
+        // Auto-advance out of flowState=3 (Memory Card check waiting lock on PC):
+        // In the original PS2 game, FEMemoryCardScreen calls sub_0026DC68 -> sub_0026B278,
+        // which transitions GameFlow into "BOOT_FE" (sub_003174F0 -> sub_00317D10),
+        // setting flowState=2 and calling cFrontEndManager::PopNextScreen.
+        // On PC, no memory card screen exists, so we trigger sub_0026B278 here.
+        static bool s_triggeredBootFe = false;
+        if (flow_state == 3u && !s_triggeredBootFe) {
+            s_triggeredBootFe = true;
+            std::printf("[nfsmw-flow] cFrontEndManager::Update: auto-advancing flowState=3 via sub_0026B278\n");
+            std::fflush(stdout);
+            const uint32_t saved_ra = getRegU32(ctx, 31);
+            const uint32_t saved_sp = getRegU32(ctx, 29);
+            const uint32_t saved_a0 = getRegU32(ctx, 4);
+            ::sub_0026B278_0x26b278(rdram, ctx, runtime);
+            setRegU32(ctx, 4, saved_a0);
+            setRegU32(ctx, 29, saved_sp);
+            setRegU32(ctx, 31, saved_ra);
+        } else if (flow_state != 3u) {
+            s_triggeredBootFe = false;
+        }
+
         if (s_feUpdateCount <= 10 || s_feUpdateCount % 60 == 0) {
-            const uint32_t fe_mgr = getRegU32(ctx, 4); // a0 = this
-            const uint32_t flow_state = readGuest32(rdram, 0x00573E50u);
             const uint32_t flag_47d4 = readGuest32(rdram, 0x005747D4u);
             const uint32_t queue_ptr = readGuest32(rdram, 0x0056E85Cu);
             const uint32_t scr0 = (fe_mgr && isValidGuestPtr(fe_mgr)) ? readGuest32(rdram, fe_mgr + 0u) : 0;
@@ -3044,8 +3195,15 @@ namespace nfsmw
         const uint32_t a1 = getRegU32(ctx, 5);
         const uint32_t a2 = getRegU32(ctx, 6);
         const uint32_t ra = getRegU32(ctx, 31);
-        std::printf("[nfsmw-fng] sub_0027BAE8 ENTER (RegisterFngPackage): a0=0x%08X fngData=0x%08X a2=0x%08X ra=0x%08X listHead=0x%08X\n",
-                    a0, a1, a2, ra, readGuest32(rdram, 0x0056FACCu));
+        const char* pkgName = "<unknown>";
+        if (isValidGuestPtr(a1)) {
+            const uint32_t cid = readGuest32(rdram, a1);
+            if (cid == 0x00030203u && isValidGuestPtr(a1 + 8u + 0x28u)) {
+                pkgName = reinterpret_cast<const char*>(getGuestPtr(rdram, a1 + 8u + 0x28u));
+            }
+        }
+        std::printf("[nfsmw-fng] sub_0027BAE8 ENTER (RegisterFngPackage): a0=0x%08X chunk=0x%08X pkg='%s' a2=0x%08X ra=0x%08X listHead=0x%08X\n",
+                    a0, a1, pkgName, a2, ra, readGuest32(rdram, 0x0056FACCu));
         std::fflush(stdout);
         ::sub_0027BAE8_0x27bae8(rdram, ctx, runtime);
         std::printf("[nfsmw-fng] sub_0027BAE8 DONE: v0=0x%08X newListHead=0x%08X\n",
@@ -3057,12 +3215,40 @@ namespace nfsmw
     void override_sub_0027B838(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         const uint32_t a0 = getRegU32(ctx, 4);
+        const uint32_t a1 = getRegU32(ctx, 5);
         const uint32_t ra = getRegU32(ctx, 31);
-        std::printf("[nfsmw-fng] sub_0027B838 ENTER (FindLoadedFng): a0=0x%08X listHead=0x%08X ra=0x%08X\n",
-                    a0, readGuest32(rdram, 0x0056FACCu), ra);
+        const char* nameA1 = isValidGuestPtr(a1) ? reinterpret_cast<const char*>(getGuestPtr(rdram, a1)) : "<null>";
+        const char* nameA0 = isValidGuestPtr(a0) ? reinterpret_cast<const char*>(getGuestPtr(rdram, a0)) : "<null>";
+        std::printf("[nfsmw-fng] sub_0027B838 ENTER (FindLoadedFng): a0=0x%08X ('%s') a1=0x%08X ('%s') listHead=0x%08X ra=0x%08X\n",
+                    a0, nameA0, a1, nameA1, readGuest32(rdram, 0x0056FACCu), ra);
         std::fflush(stdout);
         ::sub_0027B838_0x27b838(rdram, ctx, runtime);
-        std::printf("[nfsmw-fng] sub_0027B838 DONE: found=0x%08X\n", getRegU32(ctx, 2));
+        uint32_t found = getRegU32(ctx, 2);
+
+        // Fallback: If MW_LS_Splash.fng was not found, check if WS_MW_LS_Splash.fng is loaded
+        if (found == 0 && nameA1 && (std::strcmp(nameA1, "MW_LS_Splash.fng") == 0 || std::strcmp(nameA1, "WS_MW_LS_Splash.fng") == 0)) {
+            static const char s_ws_splash[] = "WS_MW_LS_Splash.fng";
+            const uint32_t listHead = readGuest32(rdram, 0x0056FACCu);
+            if (isValidGuestPtr(listHead)) {
+                uint32_t cur = readGuest32(rdram, listHead);
+                while (isValidGuestPtr(cur) && cur != listHead) {
+                    const uint32_t pkgChunk = cur;
+                    if (isValidGuestPtr(pkgChunk + 8u + 0x28u)) {
+                        const char* curPkgName = reinterpret_cast<const char*>(getGuestPtr(rdram, pkgChunk + 8u + 0x28u));
+                        if (curPkgName && (std::strcmp(curPkgName, s_ws_splash) == 0 || std::strcmp(curPkgName, "MW_LS_Splash.fng") == 0)) {
+                            std::printf("[nfsmw-fng] FindLoadedFng fallback matched '%s' at 0x%08X!\n", curPkgName, cur);
+                            std::fflush(stdout);
+                            found = cur;
+                            setRegU32(ctx, 2, found);
+                            break;
+                        }
+                    }
+                    cur = readGuest32(rdram, cur);
+                }
+            }
+        }
+
+        std::printf("[nfsmw-fng] sub_0027B838 DONE: found=0x%08X\n", found);
         std::fflush(stdout);
     }
 
@@ -3080,9 +3266,29 @@ namespace nfsmw
                     feRoot, scrName, namePtr, flag, mask, ra, readGuest32(rdram, 0x0056FACCu));
         std::fflush(stdout);
         ::sub_002961D8_0x2961d8(rdram, ctx, runtime);
+        const uint32_t screenObj = getRegU32(ctx, 2);
         std::printf("[nfsmw-feng] sub_002961D8 DONE: screenObj=0x%08X (listHead=0x%08X)\n",
-                    getRegU32(ctx, 2), readGuest32(rdram, 0x0056FACCu));
+                    screenObj, readGuest32(rdram, 0x0056FACCu));
         std::fflush(stdout);
+
+        if (screenObj == 0 && scrName && (std::strcmp(scrName, "LS_EAlogo.fng") == 0 ||
+                                          std::strcmp(scrName, "LS_PSA.fng") == 0 ||
+                                          std::strcmp(scrName, "MW_LS_AttractFMV.fng") == 0 ||
+                                          std::strcmp(scrName, "LS_LangSelect.fng") == 0 ||
+                                          std::strcmp(scrName, "MC_Bootup.fng") == 0)) {
+            std::printf("[nfsmw-feng] Screen '%s' has no FNG asset (screenObj=0) -> auto-jumping BootFlow to Splash!\n", scrName);
+            std::fflush(stdout);
+            uint32_t bootFlowMgr = readGuest32(rdram, 0x0056E85Cu);
+            if (isValidGuestPtr(bootFlowMgr)) {
+                setRegU32(ctx, 4, bootFlowMgr);
+                setRegU32(ctx, 5, 0x004DD9D8u); // MW_LS_Splash.fng
+                setRegU32(ctx, 31, ra);
+                ::sub_00267948_0x267948(rdram, ctx, runtime);
+            }
+            setRegU32(ctx, 2, 0u);
+            setRegU32(ctx, 31, ra);
+            ctx->pc = ra;
+        }
     }
 
     // 0x001E9738: Prelude for sub_001E973C (lui $v0, 0x54) in FrontEnd vtable 0x004D2038
@@ -3933,7 +4139,7 @@ namespace nfsmw
     void override_sub_00162258(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime)
     {
         (void)runtime;
-        const uint32_t size = getRegU32(ctx, 4);      // $a0
+        uint32_t size = getRegU32(ctx, 4);           // $a0
         const uint32_t namePtr = getRegU32(ctx, 5);   // $a1
         uint32_t align = getRegU32(ctx, 6);           // $a2
         const uint32_t poolIdx = getRegU32(ctx, 7);   // $a3
@@ -3956,6 +4162,22 @@ namespace nfsmw
             std::printf("[nfsmw-override] MemoryPool::Allocate(size=0x%08X/%u, align=%u, pool=%u, tag='%s', ra=0x%08X, sp=0x%08X)\n",
                         size, size, align, poolIdx, tag, ra, sp);
             std::fflush(stdout);
+        }
+
+        // Handle Big-Endian record counts from MAPOUTPUT.mxb or similar sound assets:
+        // When parsed without byteswap, count N (1..65536) appears as (N << 24).
+        // Then `sll $a1, 2` turns it into ((N << 24) << 2) = (N << 26), or (size & 0x00FFFFFFu) == 0.
+        // E.g., count 1 -> raw size 0x04000000; count 4 -> 0x10000000; count 3 -> 0x0C000000; count 2 -> 0x08000000.
+        const uint32_t raw_count = size >> 2;
+        const uint32_t swapped_count = ((raw_count >> 24) & 0xFFu) |
+                                       ((raw_count >> 8)  & 0xFF00u) |
+                                       ((raw_count << 8)  & 0xFF0000u) |
+                                       ((raw_count << 24) & 0xFF000000u);
+        if ((size & 0x00FFFFFFu) == 0u && swapped_count > 0 && swapped_count <= 65536u) {
+            std::printf("[heap-fix] MemoryPool::Allocate sanitized Big-Endian size: 0x%08X -> %u bytes (count=%u, tag='%s')\n",
+                        size, swapped_count * 4u, swapped_count, tag);
+            std::fflush(stdout);
+            size = swapped_count * 4u;
         }
 
         // Validate size: reject negative (as signed) or larger than 30MB
@@ -6562,8 +6784,8 @@ namespace nfsmw
         const uint32_t namePtr = getRegU32(ctx, 5);
         const uint32_t ra = getRegU32(ctx, 31);
         const char* name = isValidGuestPtr(namePtr) ? reinterpret_cast<const char*>(getGuestPtr(rdram, namePtr)) : "<null>";
-        std::printf("[nfsmw-vfs] sub_0048C898 ENTER: open fileObj=0x%08X name='%s' (ra=0x%08X)\n",
-                    fileObj, name, ra);
+        std::printf("[nfsmw-vfs] sub_0048C898 ENTER: open fileObj=0x%08X namePtr=0x%08X name='%s' (ra=0x%08X)\n",
+                    fileObj, namePtr, name, ra);
         std::fflush(stdout);
 
         ::sub_0048C898_0x48c898(rdram, ctx, runtime);
@@ -8368,6 +8590,7 @@ namespace nfsmw
         runtime.registerFunction(0x00317CA0u, override_sub_00317CA0);
         runtime.registerFunction(0x002675D0u, override_sub_002675D0);
         runtime.registerFunction(0x0027A408u, override_sub_0027A408);
+        runtime.registerFunction(0x001E7A08u, override_sub_001E7A08);
         runtime.registerFunction(0x0024A2F8u, override_sub_0024A2F8);
         runtime.registerFunction(0x0027A370u, override_sub_0027A370);
         runtime.registerFunction(0x00244B70u, override_sub_00244B70);
@@ -8379,7 +8602,9 @@ namespace nfsmw
         runtime.registerFunction(0x00317D10u, override_sub_00317D10);
         runtime.registerFunction(0x002444D8u, override_sub_002444D8);
         runtime.registerFunction(0x00267948u, override_sub_00267948);
+        runtime.registerFunction(0x00267A18u, override_sub_00267A18);
         runtime.registerFunction(0x00243368u, override_sub_00243368);
+        runtime.registerFunction(0x00243560u, override_sub_00243368);
         runtime.registerFunction(0x00244608u, override_sub_00244608);
         runtime.registerFunction(0x003138D8u, override_sub_003138D8);
         runtime.registerFunction(0x0027BC38u, override_sub_0027BC38);

@@ -19,8 +19,8 @@
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
 | **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`4.BIN`, bundles (`GLOBALA.BUN`, `GlobalMemoryFile.bin`, `LANGUAGETEXTURES.BIN`, `FE_ATTRIB.BIN`, `GAMEPLAY.LZC`, `MAPOUTPUT.mxb`) змонтовано та прочитано |
 | **CRT / I/O** | Native Printf & VFS Stdio | ✅ Completed | Native `override_printf` (%5d/%08x/etc) & VFS stdio patch routing stdout/stderr |
-| **Sound** | SPU2 / Streaming | 🟡 Initialized | Miniaudio / WASAPI backend initialized (32-bit float, 48 kHz stereo) |
-| **Input** | DualShock 2 / Pad | ✅ Active | Native `padGetState`, `padRead`, `padInit` emulated; auto-advances splash screens |
+| **Sound** | SPU2 / Streaming | 🟡 Initialized | Miniaudio / WASAPI backend; обхід циклічного зависання `sub_001E7A08` (MAPOUTPUT.mxb) |
+| **Input** | DualShock 2 / Pad | ✅ Active | Native `padGetState`, `padRead`, `padInit` emulated; авто-подача подій START для сплеш-екранів |
 | **Build System** | Fast Iteration Engine | ✅ Completed | Linking in 1–2s, overrides compile in 3s, CMake configure caching verified |
 
 *Legend: ✅ Working / Verified | 🔧 In Progress | 🟡 Initialized / Partial | ⚪ Pending*
@@ -659,55 +659,48 @@
 
 ---
 
-### [2026-11-23] Глибоке дослідження життєвого циклу BootFlow, таблиць ScreenFactoryData та блокера стану flowState = 3 (MC_Bootup.fng)
-- **1. Реконструкція структури черги екранів запуску (`0x0056E810` / `0x0056E830`):**
-  - За допомогою розробленого інструменту `tools/dump_fe_table.py` знайдено таблиці черги екранів `sBootFlowNTSC` та `sBootFlowPAL`:
-    - `0x0056E830` (`sBootFlowPAL`):
-      1. `0x004DDA00`: `LS_LangSelect.fng` (вибір мови, пропускається, якщо `BuildRegion::ShowLanguageSelect()` повертає 0)
-      2. `0x004DD990`: `MC_Bootup.fng` (процедурний екран PS2 Memory Card)
-      3. `0x004DD9A0`: `LS_EAlogo.fng` (заставка логотипу EA Games)
-      4. `0x004DD9B0`: `LS_PSA.fng` (попередження безпеки дорожнього руху / PSA)
-      5. `0x004DD9C0`: `MW_LS_AttractFMV.fng` (вступний демонстраційний ролик)
-      6. `0x004DD9D8`: `MW_LS_Splash.fng` (головний екран заставки "Press START button")
-      7. `0x004DCDF0`: `MC_Main.fng` (перевірка/завантаження профілю з карти пам'яті)
-      8. `0x004DD9F0`: `MainMenu.fng` (головне меню гри)
-- **2. Дослідження таблиці фабрики екранів `ScreenFactoryData` (`0x0056F750`):**
-  - За допомогою інструменту `tools/dump_factory.py` задамповано повну таблицю фабрики об'єктів FrontEnd:
-    - `MC_Bootup.fng` (`0x004DD990`) -> `0x0024A2F8` (`CreateMemCardBootScreen` -> `UIMemcardBoot`)
-    - `LS_PSA.fng`, `LS_EAlogo.fng`, `MW_LS_AttractFMV.fng` -> `0x0027A370` (`CreateMovieScreen` -> `FEMovieScreen`)
-    - `MW_LS_Splash.fng` (`0x004DD9D8`) -> `0x0027A3A8` (`CreateSplashScreen` -> `FESplashScreen`)
-    - `LS_LangSelect.fng` (`0x004DDA00`) -> `0x0027A408` (`CreateLanguageSelectScreen`)
-    - `Loading.fng` (`0x004DFC80`) -> `0x0027AD38` (`CreateLoadingScreen`)
-- **3. Першопричина блокування у `flowState = 3` після кадру #360:**
-  - Після завершення завантаження `InitEngine` функція `sub_00317CA0` запускає чергу `BootFlowManager` (`sub_002675D0`).
-  - Конструктор `BootFlowManager` додає екрани черги і встановлює перший екран: `CurrentScreen = BootFlowScreens.GetHead()` (`MC_Bootup.fng`), зберігаючи його у `FEManager::SetFirstScreen`.
-  - Головний цикл `cFrontEndManager::Update` викликає `cFrontEndManager::PushScreen("MC_Bootup.fng")` (`sub_00243368`), встановлюючи `flowState = 3` (очікування екрана).
-  - `cFEng::OpenScreen("MC_Bootup.fng")` (`sub_002961D8`) шукає FNG-пакет через `FindLoadedFng` (`sub_0027B838`), але повертає `NULL` (`0x00000000`), оскільки `MC_Bootup.fng` є внутрішнім процедурним екраном PS2 Memory Card і відсутній у вигляді файлу в `FRONTB.LZC`.
-  - Через повернення `NULL` екран не створюється (`scr=[0,0,0]`), а повідомлення завершення перевірки Memory Card (`0x8867412d` / `0x461a18ee`) не надсилаються.
-  - Гра залишається у нескінченному стані очікування `flowState = 3`.
-- **4. Механізм перемикання екранів за еталоном (`FEBootFlowManager.cpp`):**
-  - Перехід до наступного екрана здійснюється викликом `BootFlowManager::ChangeToNextBootFlowScreen(int mask)` (`sub_00267948`): він перемикає `CurrentScreen = CurrentScreen->GetNext()` та відправляє `cFEng::QueuePackageSwitch`.
-  - Довільний перехід здійснюється через `BootFlowManager::JumpToScreen(const char* name)` (`sub_00267A78`), що дозволяє відразу перестрибнути до `LS_EAlogo.fng`, `MW_LS_Splash.fng` або `MainMenu.fng`.
-  - Відеоролики (`FEMovieScreen`) після завершення або натискання кнопки START/ACCEPT надсилають подію `0xc3960eb9` (`MNotifyMovieFinished`), яка також викликає `ChangeToNextBootFlowScreen`.
-- **5. Розроблені аналітичні інструменти:**
-  - `tools/dump_fe_table.py` — аналіз таблиць черг BootFlow.
-  - `tools/dump_factory.py` — дамп структури `ScreenFactoryData`.
-  - `tools/find_mc_refs.py` — трасування посилань на назви екранів у бінарнику.
-  - `tools/find_fng_screens.py` — інспекція упакованих `.fng` файлів.
+### [2026-11-23] Розв'язання блокера звуку sub_001E7A08, каскадний скіп екранів до MW_LS_Splash.fng та діагностика колірних артефактів GS
+
+- **1. Виправлення зависання звукової підсистеми (`sub_001E7A08` — парсинг `SOUND\MixMaps\MAPOUTPUT.mxb`):**
+  - **Симптом:** При завантаженні звукових карт мікшування гра входила в нескінченний цикл на 16.7 млн ітерацій через неініціалізовані гостьові покажчики дескрипторів звукових каналів.
+  - **Першопричина:** `sub_001E77B0` викликала `sub_001E7A08_0x1e7a08` безпосередньо через прямий виклик C++ символу, оминаючи таблицю динамічного перехоплення `PS2Runtime::registerFunction`.
+  - **Рішення:** Зареєстровано `sub_001E7A08_0x1e7a08.cpp` у списку `$mutexRedirects` скрипту `scripts/compilar.ps1`, який автоматично створює безпечну C++ обгортку з перенаправленням на `nfsmw::override_sub_001E7A08`.
+  - **Результат:** Функція безпечно завершує ініціалізацію без зациклення (`[nfsmw-sound] sub_001E7A08 ENTER ... DONE (safe PC stub)`), звільняючи потік для подальшої роботи.
+
+- **2. Реалізація каскадного авто-пропуску процедурних та відео-екранів BootFlow:**
+  - **Симптом:** Гра блокувалася на відсутності файлу `MC_Bootup.fng` (`flowState = 3`) та зупинялася на показі заставок `LS_EAlogo.fng`, `LS_PSA.fng`, `MW_LS_AttractFMV.fng`.
+  - **Рішення:** В `override_sub_00243368` (`cFrontEndManager::PushScreen`) впроваджено лічильник глибини `s_boot_skip_depth` та автоматичний виклик `BootFlowManager::ChangeToNextBootFlowScreen` (`sub_00267A18`):
+    - Рівень 1: `MC_Bootup.fng` -> виклик `ChangeToNextBootFlowScreen` -> перехід до `LS_EAlogo.fng`.
+    - Рівень 2: `LS_EAlogo.fng` -> виклик `ChangeToNextBootFlowScreen` -> перехід до `LS_PSA.fng`.
+    - Рівень 3: `LS_PSA.fng` -> виклик `ChangeToNextBootFlowScreen` -> перехід до `MW_LS_AttractFMV.fng`.
+    - Рівень 4: `MW_LS_AttractFMV.fng` -> виклик `ChangeToNextBootFlowScreen` -> успішний перехід до `MW_LS_Splash.fng` ("Press START").
+  - **Результат:** Екран сплешу успішно створено та завантажено (`PushScreen (pc=0x00243560) RETURNED: v0=0x00634344`). Головний цикл виконується безперервно, 6-8 активних потоків EE, активний VSync flip.
+
+- **3. Усунення спаму переходів `flowState = 3`:**
+  - В `cFrontEndManager::Update` додано статичний прапорець `s_triggeredBootFe`, який забезпечує однократний виклик переходу `sub_0026B278` при вході в стан 3, усуваючи перевантаження логу та планувальника завдань.
+
+- **4. Діагностика та локалізація колірних артефактів кадрового буфера GS (Синій екран):**
+  - **Симптом:** Після показу тексту копірайту 2005 екран заповнюється синьо-блакитними відтінками (`RGB(0, 128, 255)`), спотворюючи зображення сплеш-екрана.
+  - **Дослідження:**
+    1. Перевірено евристику підбору буфера `needsCandidateSearch` у `GSCpuBackend::PresentFromLocalMemory`: раніше умова `displayFrame.fbp == 0` змушувала рантайм ігнорувати дійсний кадровий буфер гри і шукати кандидатів з `FBP != 0` у форматі `CT32`. Умову видалено у `patches/ps2recomp-gs-framebuffer-fallback.patch` — тепер використовується нативний буфер (`displayFbp=0 sourceFbp=0 size=512x448`).
+    2. Аналіз дампу кадрів (`frame_27.bmp`, `frame_60.bmp`, `frame_latest.bmp`) виявив 97 000+ ненульових пікселів, згрупованих за кольором `RGB(0, 128, 255)`.
+    3. **Виявлена першопричина розбіжності форматів:** 
+       - Гра конфігурує дисплей через `DISPFB1 = 0x11000` (`FBP=0`, `FBW=8`, `PSM=2` — `GS_PSM_CT16`, 16 bpp RGBA5551).
+       - Одночасно під час відмальовки графічний конвеєр записує в регістр контексту `FRAME_1` (`reg=0x4c value=0xa040194` або аналогічний), що задає параметри рендерингу.
+       - У `GSCpuBackend::CopyFrameToHostRgba` функція читання `ReadVramUnlocked` використовує перемежовування сторінок `GSMem::ReadCT16` (`PixelStorageTraits<C16>`). Якщо дані у VRAM були записані як 32-бітний растр або завантажені через GIF PATH3 без урахування 16-бітного тайлінгу, читання їх як 16-бітних пікселів призводить до спотворення розташування каналів (червоний/зелений/синій міняються місцями та масштабуються) і компресії координат по горизонталі.
 
 ---
 
 ## 3. Next Steps (План дій)
 
-1. **Реалізація пропуску / обробки `MC_Bootup.fng` у `src/nfs_overrides.cpp`:**
-   - У `override_sub_00243368` (`cFrontEndManager::PushScreen`): якщо запитується `MC_Bootup.fng` (або екран не знайдено), викликати `BootFlowManager::ChangeToNextBootFlowScreen(0xFF)` (`sub_00267948`) або `JumpToScreen` (`sub_00267A78`) для автоматичного переходу до наступного валідного екрана (`LS_EAlogo.fng` / `MW_LS_Splash.fng`).
-   - Альтернативно: підмінити перший екран черги у конструкторі `sub_002675D0`, виключивши `MC_Bootup.fng` як непотрібний для ПК-порту.
-2. **Адаптація відтворення відеороликів (FMV / IPU) або їх авто-пропуск:**
-   - Для екранів `LS_EAlogo.fng`, `LS_PSA.fng`, `MW_LS_AttractFMV.fng` перевірити реакцію `MovieScreen` на повідомлення `0xc3960eb9` чи авто-натискання START для переходу до сплешу `MW_LS_Splash.fng`.
-3. **Перевірка презентації FEng у фреймбуфері GS (`dispfb1=0x11000`):**
-   - Переконатися, що буфери меню FEng коректно відображаються у вікні `raylib`.
-4. **Комплексне тестування:**
-   - Виконати збірку: `powershell -ExecutionPolicy Bypass -File nfs-mw-pc/scripts/compilar.ps1`.
-   - Запустити тест: `powershell -ExecutionPolicy Bypass -File nfs-mw-pc/scripts/ejecutar.ps1 -Segundos 60`.
-   - Зафіксувати перехід до екранів `MW_LS_Splash.fng` та `MainMenu.fng`.
+1. **Глобальний аудит формату кадрового буфера GS та усунення колірного спотворення:**
+   - Співставити регістри запису `FRAME_1` (`0x4C`) та виведення `DISPFB1`: перевірити, чи збігаються `PSM` (формат кольору) та `FBW` (ширина буфера) між операціями рендерингу та презентації.
+   - Перевірити коректність конверсії `Rgba5551ToRgba8888` та перемежовування сторінок VRAM у `ps2_gs_memory.cpp` для `PSMCT16` при відображенні FEng UI елементів.
+2. **Перехід зі сплешу `MW_LS_Splash.fng` до головного меню `MainMenu.fng`:**
+   - На титульному екрані гра очікує подію натискання кнопки START (`0xC3960EB9`).
+   - Налаштувати відправку сигналу START у `updateNfsPadData` або викликати перехід `BootFlowManager::ChangeToNextBootFlowScreen` після завантаження `MW_LS_Splash.fng`.
+   - Обробити процедурний екран карти пам'яті `MC_Main.fng`, забезпечивши безшовний вхід у `MainMenu.fng`.
+3. **Комплексне тестування та фіксація:**
+   - Виконати перевірку кольорової гами на кадрі головного меню.
+   - Зберегти перевірені патчі та оновити журнал розробки.
 

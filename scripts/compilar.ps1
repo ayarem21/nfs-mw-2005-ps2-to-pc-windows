@@ -175,7 +175,8 @@ $mutexRedirects = @(
     @{ File = 'sub_00153E48_0x153e48.cpp'; Func = 'sub_00153E48_0x153e48'; Override = 'override_sub_00153E48' },
     @{ File = 'sub_00153F28_0x153f28.cpp'; Func = 'sub_00153F28_0x153f28'; Override = 'override_sub_00153F28' },
     @{ File = 'sub_0015A078_0x15a078.cpp'; Func = 'sub_0015A078_0x15a078'; Override = 'override_sub_0015A078' },
-    @{ File = 'sub_0015AB48_0x15ab48.cpp'; Func = 'sub_0015AB48_0x15ab48'; Override = 'override_sub_0015AB48' }
+    @{ File = 'sub_0015AB48_0x15ab48.cpp'; Func = 'sub_0015AB48_0x15ab48'; Override = 'override_sub_0015AB48' },
+    @{ File = 'sub_001E7A08_0x1e7a08.cpp'; Func = 'sub_001E7A08_0x1e7a08'; Override = 'override_sub_001E7A08' }
 )
 foreach ($mr in $mutexRedirects) {
     $fPath = Join-Path $runner $mr.File

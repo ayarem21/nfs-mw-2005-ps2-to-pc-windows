@@ -69,7 +69,13 @@ This document outlines the milestones toward a fully playable, native PC port of
   - [ ] Replace `sub_00161058` & `sub_00161210` code injection with clean, safe memory pool Sentinel initialization.
   - [x] Replace `sub_00153E48` & `sub_00153F28` event queue regex hacks with clean, robust C++ overrides (`override_sub_00153E48`, `override_sub_00153F28`).
   - [x] Migrate `sub_0015A078` & `sub_0015AB48` refcount deletion and event manager null checks to native C++ overrides (`override_sub_0015A078`, `override_sub_0015AB48`).
-- [ ] Audit and eliminate dummy return stubs (`override_ret1`, `override_sub_00327B40`, `override_sub_00327B48`).
+- [ ] Migrate remaining regex code-injection patches in `scripts/compilar.ps1` to clean C++ overrides:
+  - `sub_00161058` (pool free-list sentinel null-check, lines 194–216) → `override_sub_00161058` in `nfs_overrides.cpp` + `registerFunction(0x00161058u, ...)`.
+  - `sub_00161210` (pool allocator sentinel null-check, lines 219–225) → `override_sub_00161210`.
+  - `sub_0015A760` (poisoned-callback guard, lines 237–245) → `override_sub_0015A760` (note: `mutexRedirects` for related `sub_0015A078`/`sub_0015AB48` already migrated ✅).
+- [ ] Audit and eliminate dummy return stubs registered in `applyNfsOverrides`:
+  - `override_sub_00327B40` / `override_sub_00327B48` — verify whether native recompiled code now handles these addresses correctly.
+  - `override_ret1` (registered at `0x00328450`) — check if address is now reachable via funcmap.
 
 ---
 
@@ -91,8 +97,16 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Resolve FrontEnd vtable dispatch missing targets (`0x001E9738`, `0x001EAD70`, and FEng leaf methods); complete decompress of `FRONTEND\FRONTB.LZC` and instantiate `Loading.fng` (`screenObj=0x022376A0`).
 - [x] Eliminate FEng animator keyframe OOM loop freeze in `sub_001E9738` / `sub_001E973C`, continuous 360+ frame rendering (`tick=6960+`).
 - [x] Reverse-engineer BootFlow lifecycle: mapped `sBootFlowPAL` (`0x0056E830`), `ScreenFactoryData` (`0x0056F750`), and isolated root cause of `flowState=3` wait lock on missing `MC_Bootup.fng`.
-- [ ] Implement bypass / auto-advance for `MC_Bootup.fng` (`sub_00243368` / `BootFlowManager::ChangeToNextBootFlowScreen`) to proceed past Memory Card check on PC.
-- [ ] Transition to FMV/Movie screens (`LS_EAlogo.fng`, `LS_PSA.fng`) and main title splash (`MW_LS_Splash.fng` -> `MainMenu.fng`).
+- [x] Unblock sound initialization freeze in `sub_001E7A08` (`SOUND\MixMaps\MAPOUTPUT.mxb`): redirected direct C++ call `sub_001E7A08_0x1e7a08` via `$mutexRedirects` in `scripts/compilar.ps1` to clean PC stub `override_sub_001E7A08`.
+- [x] Implement cascading auto-advance in `override_sub_00243368` (`cFrontEndManager::PushScreen`): successfully skipped `MC_Bootup.fng`, `LS_EAlogo.fng`, `LS_PSA.fng`, `MW_LS_AttractFMV.fng` via `BootFlowManager::ChangeToNextBootFlowScreen` (`sub_00267A18`) up to `MW_LS_Splash.fng`.
+- [x] Successfully push and instantiate `MW_LS_Splash.fng` (`cFrontEndManager::PushScreen` returned `v0=0x00634344`), continuous 60 FPS loop with active EE threads and pad polling.
+- [ ] **[BLOCKER — NEXT]** GS Framebuffer Presentation & Color Decoding (Fix Blue Artifacts):
+  - Game uses 16-bit color format `PSMCT16` (`sel1Psm=2`, `DISPFB1=0x11000`).
+  - Investigate mismatch between rendering write format (`FRAME_1` / `0x4C`) and display read format in `GSCpuBackend::CopyFrameToHostRgba`.
+  - Fix swizzling and channel mapping (`Rgba5551ToRgba8888`) so Splash screen graphics/text render without blue tint/artifacts.
+- [ ] **[NEXT]** Splash Screen to Main Menu Transition (`MW_LS_Splash.fng` -> `MainMenu.fng`):
+  - Verify Start button input trigger in `updateNfsPadData` or trigger event `0xC3960EB9` to transition past `MW_LS_Splash.fng`.
+  - Handle/bypass `MC_Main.fng` (Memory Card check) to enter `MainMenu.fng`.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.

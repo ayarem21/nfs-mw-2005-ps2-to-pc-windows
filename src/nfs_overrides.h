@@ -39,6 +39,9 @@ namespace nfsmw
     void override_sub_00153F28(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_0015A078(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_0015AB48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+
+    // Audio & MixMap Initialization Overrides
+    void override_sub_001E7A08(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
 }
 
 // Global systematic diagnostic macros
