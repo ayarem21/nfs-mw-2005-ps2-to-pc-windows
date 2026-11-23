@@ -659,12 +659,55 @@
 
 ---
 
+### [2026-11-23] Глибоке дослідження життєвого циклу BootFlow, таблиць ScreenFactoryData та блокера стану flowState = 3 (MC_Bootup.fng)
+- **1. Реконструкція структури черги екранів запуску (`0x0056E810` / `0x0056E830`):**
+  - За допомогою розробленого інструменту `tools/dump_fe_table.py` знайдено таблиці черги екранів `sBootFlowNTSC` та `sBootFlowPAL`:
+    - `0x0056E830` (`sBootFlowPAL`):
+      1. `0x004DDA00`: `LS_LangSelect.fng` (вибір мови, пропускається, якщо `BuildRegion::ShowLanguageSelect()` повертає 0)
+      2. `0x004DD990`: `MC_Bootup.fng` (процедурний екран PS2 Memory Card)
+      3. `0x004DD9A0`: `LS_EAlogo.fng` (заставка логотипу EA Games)
+      4. `0x004DD9B0`: `LS_PSA.fng` (попередження безпеки дорожнього руху / PSA)
+      5. `0x004DD9C0`: `MW_LS_AttractFMV.fng` (вступний демонстраційний ролик)
+      6. `0x004DD9D8`: `MW_LS_Splash.fng` (головний екран заставки "Press START button")
+      7. `0x004DCDF0`: `MC_Main.fng` (перевірка/завантаження профілю з карти пам'яті)
+      8. `0x004DD9F0`: `MainMenu.fng` (головне меню гри)
+- **2. Дослідження таблиці фабрики екранів `ScreenFactoryData` (`0x0056F750`):**
+  - За допомогою інструменту `tools/dump_factory.py` задамповано повну таблицю фабрики об'єктів FrontEnd:
+    - `MC_Bootup.fng` (`0x004DD990`) -> `0x0024A2F8` (`CreateMemCardBootScreen` -> `UIMemcardBoot`)
+    - `LS_PSA.fng`, `LS_EAlogo.fng`, `MW_LS_AttractFMV.fng` -> `0x0027A370` (`CreateMovieScreen` -> `FEMovieScreen`)
+    - `MW_LS_Splash.fng` (`0x004DD9D8`) -> `0x0027A3A8` (`CreateSplashScreen` -> `FESplashScreen`)
+    - `LS_LangSelect.fng` (`0x004DDA00`) -> `0x0027A408` (`CreateLanguageSelectScreen`)
+    - `Loading.fng` (`0x004DFC80`) -> `0x0027AD38` (`CreateLoadingScreen`)
+- **3. Першопричина блокування у `flowState = 3` після кадру #360:**
+  - Після завершення завантаження `InitEngine` функція `sub_00317CA0` запускає чергу `BootFlowManager` (`sub_002675D0`).
+  - Конструктор `BootFlowManager` додає екрани черги і встановлює перший екран: `CurrentScreen = BootFlowScreens.GetHead()` (`MC_Bootup.fng`), зберігаючи його у `FEManager::SetFirstScreen`.
+  - Головний цикл `cFrontEndManager::Update` викликає `cFrontEndManager::PushScreen("MC_Bootup.fng")` (`sub_00243368`), встановлюючи `flowState = 3` (очікування екрана).
+  - `cFEng::OpenScreen("MC_Bootup.fng")` (`sub_002961D8`) шукає FNG-пакет через `FindLoadedFng` (`sub_0027B838`), але повертає `NULL` (`0x00000000`), оскільки `MC_Bootup.fng` є внутрішнім процедурним екраном PS2 Memory Card і відсутній у вигляді файлу в `FRONTB.LZC`.
+  - Через повернення `NULL` екран не створюється (`scr=[0,0,0]`), а повідомлення завершення перевірки Memory Card (`0x8867412d` / `0x461a18ee`) не надсилаються.
+  - Гра залишається у нескінченному стані очікування `flowState = 3`.
+- **4. Механізм перемикання екранів за еталоном (`FEBootFlowManager.cpp`):**
+  - Перехід до наступного екрана здійснюється викликом `BootFlowManager::ChangeToNextBootFlowScreen(int mask)` (`sub_00267948`): він перемикає `CurrentScreen = CurrentScreen->GetNext()` та відправляє `cFEng::QueuePackageSwitch`.
+  - Довільний перехід здійснюється через `BootFlowManager::JumpToScreen(const char* name)` (`sub_00267A78`), що дозволяє відразу перестрибнути до `LS_EAlogo.fng`, `MW_LS_Splash.fng` або `MainMenu.fng`.
+  - Відеоролики (`FEMovieScreen`) після завершення або натискання кнопки START/ACCEPT надсилають подію `0xc3960eb9` (`MNotifyMovieFinished`), яка також викликає `ChangeToNextBootFlowScreen`.
+- **5. Розроблені аналітичні інструменти:**
+  - `tools/dump_fe_table.py` — аналіз таблиць черг BootFlow.
+  - `tools/dump_factory.py` — дамп структури `ScreenFactoryData`.
+  - `tools/find_mc_refs.py` — трасування посилань на назви екранів у бінарнику.
+  - `tools/find_fng_screens.py` — інспекція упакованих `.fng` файлів.
+
+---
+
 ## 3. Next Steps (План дій)
 
-1. **Аналіз VRAM буферів під час показу Loading.fng:**
-   - Перевірити прив'язку буферів відмальовки FEng до регістрів відображення GS (`DISPFB1` / `DISPFB2`), щоб екран завантаження коректно транслювався у презентаційний фреймбуфер.
-2. **Перехід до наступних екранів FrontEnd:**
-   - Забезпечити послідовний перехід від `Loading.fng` до `MC_Bootup.fng` (перевірка Memory Card), `LS_EAlogo.fng` (логотипи EA/Black Box) та головного меню `MainMenu.fng`.
-3. **Обробка введення для перших екранів:**
-   - Перевірити проходження подій DualShock 2 (кнопка X/Start) у чергу повідомлень FEng для пропуску заставок.
+1. **Реалізація пропуску / обробки `MC_Bootup.fng` у `src/nfs_overrides.cpp`:**
+   - У `override_sub_00243368` (`cFrontEndManager::PushScreen`): якщо запитується `MC_Bootup.fng` (або екран не знайдено), викликати `BootFlowManager::ChangeToNextBootFlowScreen(0xFF)` (`sub_00267948`) або `JumpToScreen` (`sub_00267A78`) для автоматичного переходу до наступного валідного екрана (`LS_EAlogo.fng` / `MW_LS_Splash.fng`).
+   - Альтернативно: підмінити перший екран черги у конструкторі `sub_002675D0`, виключивши `MC_Bootup.fng` як непотрібний для ПК-порту.
+2. **Адаптація відтворення відеороликів (FMV / IPU) або їх авто-пропуск:**
+   - Для екранів `LS_EAlogo.fng`, `LS_PSA.fng`, `MW_LS_AttractFMV.fng` перевірити реакцію `MovieScreen` на повідомлення `0xc3960eb9` чи авто-натискання START для переходу до сплешу `MW_LS_Splash.fng`.
+3. **Перевірка презентації FEng у фреймбуфері GS (`dispfb1=0x11000`):**
+   - Переконатися, що буфери меню FEng коректно відображаються у вікні `raylib`.
+4. **Комплексне тестування:**
+   - Виконати збірку: `powershell -ExecutionPolicy Bypass -File nfs-mw-pc/scripts/compilar.ps1`.
+   - Запустити тест: `powershell -ExecutionPolicy Bypass -File nfs-mw-pc/scripts/ejecutar.ps1 -Segundos 60`.
+   - Зафіксувати перехід до екранів `MW_LS_Splash.fng` та `MainMenu.fng`.
 

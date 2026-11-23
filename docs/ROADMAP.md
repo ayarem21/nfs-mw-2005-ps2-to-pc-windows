@@ -90,7 +90,9 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Integrate Scratchpad RAM routing (`0x70000000..0x70004000`) and successfully open first FEng UI screen (`loading_boot.fng`, `screenObj=0x00C77E70`) with active GIF/VIF1 DMA packet submission.
 - [x] Resolve FrontEnd vtable dispatch missing targets (`0x001E9738`, `0x001EAD70`, and FEng leaf methods); complete decompress of `FRONTEND\FRONTB.LZC` and instantiate `Loading.fng` (`screenObj=0x022376A0`).
 - [x] Eliminate FEng animator keyframe OOM loop freeze in `sub_001E9738` / `sub_001E973C`, continuous 360+ frame rendering (`tick=6960+`).
-- [ ] Transition to subsequent front-end presentation and menu sequences (`MC_Bootup.fng`, `LS_EAlogo.fng`, `MainMenu.fng`, FMV / `MoviePlayer`).
+- [x] Reverse-engineer BootFlow lifecycle: mapped `sBootFlowPAL` (`0x0056E830`), `ScreenFactoryData` (`0x0056F750`), and isolated root cause of `flowState=3` wait lock on missing `MC_Bootup.fng`.
+- [ ] Implement bypass / auto-advance for `MC_Bootup.fng` (`sub_00243368` / `BootFlowManager::ChangeToNextBootFlowScreen`) to proceed past Memory Card check on PC.
+- [ ] Transition to FMV/Movie screens (`LS_EAlogo.fng`, `LS_PSA.fng`) and main title splash (`MW_LS_Splash.fng` -> `MainMenu.fng`).
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.
