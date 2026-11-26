@@ -1,0 +1,246 @@
+diff --git a/ps2xRecomp/src/lib/fpu_translator.cpp b/ps2xRecomp/src/lib/fpu_translator.cpp
+index 435db3a..e9e8f56 100644
+--- a/ps2xRecomp/src/lib/fpu_translator.cpp
++++ b/ps2xRecomp/src/lib/fpu_translator.cpp
+@@ -58,7 +58,8 @@ namespace ps2recomp
+                                    "ctx->f[{}] = FPU_DIV_S(ctx->f[{}], ctx->f[{}]); }}",
+                                    ft, fd, fs, ft);
+             case COP1_S_SQRT:
+-                return fmt::format("ctx->f[{}] = FPU_SQRT_S(ctx->f[{}]);", fd, fs);
++                // NFSMW-Port: SQRT.S fd, ft encodes source in ft (inst.rt), not fs (inst.rd).
++                return fmt::format("ctx->f[{}] = FPU_SQRT_S(ctx->f[{}]);", fd, ft);
+             case COP1_S_ABS:
+                 return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
+             case COP1_S_MOV:
+diff --git a/ps2xRecomp/src/lib/mmi_translator.cpp b/ps2xRecomp/src/lib/mmi_translator.cpp
+index d8b3cbc..a692257 100644
+--- a/ps2xRecomp/src/lib/mmi_translator.cpp
++++ b/ps2xRecomp/src/lib/mmi_translator.cpp
+@@ -108,11 +108,12 @@ namespace ps2recomp
+                 "}}",
+                 rs, rd);
+         case MMI_PSLLH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_slli_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
++            // NFSMW-Port: R5900 PSLLH/PSRLH/PSRAH use sa[3:0] (& 0xF) as 16-bit element shift count.
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_slli_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa & 0xFu);
+         case MMI_PSRLH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srli_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srli_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa & 0xFu);
+         case MMI_PSRAH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srai_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srai_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa & 0xFu);
+         case MMI_PSLLW:
+             return fmt::format("SET_GPR_VEC(ctx, {}, _mm_slli_epi32(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
+         case MMI_PSRLW:
+diff --git a/ps2xRecomp/src/lib/r5900_decoder.cpp b/ps2xRecomp/src/lib/r5900_decoder.cpp
+index 9e627a3..b890bb4 100644
+--- a/ps2xRecomp/src/lib/r5900_decoder.cpp
++++ b/ps2xRecomp/src/lib/r5900_decoder.cpp
+@@ -920,8 +920,8 @@ namespace ps2recomp
+                     inst.modificationInfo.modifiesControl = false; /* Reads R, writes VF */
+                     break;
+                 case VU0_S2_VRNEXT:
+-                    inst.modificationInfo.modifiesControl = true; /* Modifies R */
+-                    inst.modificationInfo.modifiesVFR = false;
++                    inst.modificationInfo.modifiesControl = true; /* Modifies R and writes VF[ft] */
++                    inst.modificationInfo.modifiesVFR = true;
+                     break;
+                 case VU0_S2_VABS:
+                 case VU0_S2_VMOVE:
+diff --git a/ps2xRecomp/src/lib/vu_translation_helpers.cpp b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+index 509fd07..0444683 100644
+--- a/ps2xRecomp/src/lib/vu_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+@@ -179,20 +179,23 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VRNEXT(const Instruction &inst)
+     {
++        // NFSMW-Port: VU R is a scalar IEEE [1.0, 2.0) 23-bit LFSR and VRNEXT writes R to VF[ft] using dest mask.
++        const uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format(
+             "{{\n"
+-            "    uint32_t r_vals[4];\n"
+-            "    _mm_storeu_si128((__m128i*)r_vals, _mm_castps_si128(ctx->vu0_r));\n"
+-            "\n"
+-            "    // Simple LFSR-based random number generation (PS2-like behavior)\n"
+-            "    uint32_t feedback = r_vals[0] ^ (r_vals[0] << 13) ^ (r_vals[1] >> 19) ^ (r_vals[2] << 7);\n"
+-            "    r_vals[0] = r_vals[1];\n"
+-            "    r_vals[1] = r_vals[2];\n"
+-            "    r_vals[2] = r_vals[3];\n"
+-            "    r_vals[3] = feedback;\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(_mm_loadu_si128((__m128i*)r_vals));\n"
+-            "}}");
++            "    uint32_t rBits = static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r)));\n"
++            "    const uint32_t x = (rBits >> 4u) & 1u;\n"
++            "    const uint32_t y = (rBits >> 22u) & 1u;\n"
++            "    rBits = 0x3F800000u | (((rBits << 1u) | (x ^ y)) & 0x7FFFFFu);\n"
++            "    ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>(rBits)));\n"
++            "    __m128i mask = _mm_set_epi32({}, {}, {}, {});\n"
++            "    ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], ctx->vu0_r, _mm_castsi128_ps(mask));\n"
++            "}}",
++            (dest_mask & 0x1) ? -1 : 0,
++            (dest_mask & 0x2) ? -1 : 0,
++            (dest_mask & 0x4) ? -1 : 0,
++            (dest_mask & 0x8) ? -1 : 0,
++            inst.rt, inst.rt);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMADD_Field(const Instruction &inst)
+@@ -783,18 +786,19 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VSQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
++        // NFSMW-Port: VSQI fs, (it++) encodes source VF in inst.rd (fs) and pointer VI in inst.rt (it).
++        uint8_t vit = inst.rt;
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+                            "__m128i old_val = READ128(addr); "
+                            "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(old_val), ctx->vu0_vf[{}], _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))); "
+                            "WRITE128(addr, _mm_castps_si128(res)); "
+                            "ctx->vi[{}] = (ctx->vi[{}] + 1) & 0x3FF; }}",
+-                           vis,
+-                           inst.rt,
++                           vit,
++                           inst.rd,
+                            (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+                            (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0,
+-                           vis, vis);
++                           vit, vit);
+     }
+ 
+     std::string CodeGenerator::translateVU_VLQD(const Instruction &inst)
+@@ -815,16 +819,17 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VSQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
++        // NFSMW-Port: VSQD fs, (--it) encodes source VF in inst.rd (fs) and pointer VI in inst.rt (it).
++        uint8_t vit = inst.rt;
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+                            "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+                            "__m128i old_val = READ128(addr); "
+                            "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(old_val), ctx->vu0_vf[{}], _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))); "
+                            "WRITE128(addr, _mm_castps_si128(res)); }}",
+-                           vis, vis,
+-                           vis,
+-                           inst.rt,
++                           vit, vit,
++                           vit,
++                           inst.rd,
+                            (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+                            (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
+     }
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
+index d467c4b..27a5467 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
+@@ -1080,14 +1080,18 @@ namespace ps2_stubs
+         setReturnU32(ctx, 0u);
+     }
+ 
++    // NFSMW-Port: PS2 EE newlib rand() returns 31-bit [0, 0x7FFFFFFF], unlike MSVC 15-bit std::rand().
++    static uint64_t s_ps2RandState = 1ull;
++
+     void rand(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        setReturnS32(ctx, std::rand() & 0x7FFF);
++        s_ps2RandState = s_ps2RandState * 6364136223846793005ull + 1ull;
++        setReturnS32(ctx, static_cast<int32_t>((s_ps2RandState >> 32u) & 0x7FFFFFFFull));
+     }
+ 
+     void srand(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        std::srand(getRegU32(ctx, 4));
++        s_ps2RandState = static_cast<uint64_t>(getRegU32(ctx, 4));
+         setReturnS32(ctx, 0);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+index f19e281..f051a0c 100644
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -919,10 +919,15 @@ void VU1Interpreter::finishXgkick()
+     if (!m_xgkick.active)
+         return;
+ 
++    // NFSMW-Port: Restore standard IEEE round-to-nearest before invoking GS CPU rasterizer via Path1.
++    const int vuRoundMode = std::fegetround();
++    const bool switchedRound = (vuRoundMode != FE_TONEAREST) && (std::fesetround(FE_TONEAREST) == 0);
+     if (m_activeMemory)
+         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
+     else if (m_activeGs)
+         m_activeGs->processGIFPacket(m_xgkick.packet.data(), m_xgkick.totalBytes);
++    if (switchedRound)
++        std::fesetround(vuRoundMode);
+     m_xgkick.active = false;
+ }
+ 
+diff --git a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+index a2bcb77..42f9181 100644
+--- a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+@@ -105,9 +105,10 @@ namespace ps2recomp
+         case MMI1_PEXTUW:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXTUW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PADDUH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_add_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            // NFSMW-Port: PADDUH/PSUBUH perform unsigned saturating 16-bit addition/subtraction.
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_adds_epu16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PSUBUH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_sub_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_subs_epu16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PEXTUH:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXTUH(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PADDUB:
+@@ -135,9 +136,10 @@ namespace ps2recomp
+         case MMI2_PMADDW:
+             return translatePMADDW(inst);
+         case MMI2_PSLLVW:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PSLLVW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            // NFSMW-Port: PSLLVW/PSRLVW/PSRAVW rd, rt, rs shift value rt by counts in rs.
++            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PSLLVW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rt, rs);
+         case MMI2_PSRLVW:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PSRLVW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PSRLVW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rt, rs);
+         case MMI2_PMSUBW:
+             return translatePMSUBW(inst);
+         case MMI2_PMFHI:
+@@ -193,7 +195,7 @@ namespace ps2recomp
+         case MMI3_PMADDUW:
+             return translatePMADDUW(inst);
+         case MMI3_PSRAVW:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PSRAVW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PSRAVW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rt, rs);
+         case MMI3_PMTHI:
+             return translatePMTHI(inst);
+         case MMI3_PMTLO:
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -714,9 +673,20 @@
+ #define PS2_PCEQH(a, b) _mm_cmpeq_epi16((__m128i)(a), (__m128i)(b))
+ #define PS2_PCEQB(a, b) _mm_cmpeq_epi8((__m128i)(a), (__m128i)(b))
+ 
+-// Packed Absolute (PABS)
+-#define PS2_PABSW(a) _mm_abs_epi32((__m128i)(a))
+-#define PS2_PABSH(a) _mm_abs_epi16((__m128i)(a))
++// Packed Absolute (PABS) - NFSMW-Port: Saturate INT32_MIN/INT16_MIN to
++// INT32_MAX/INT16_MAX per EE spec
++inline __m128i ps2_pabsw(__m128i a) {
++  __m128i absVal = _mm_abs_epi32(a);
++  __m128i isMin = _mm_cmpeq_epi32(absVal, _mm_set1_epi32(INT32_MIN));
++  return _mm_xor_si128(absVal, isMin);
++}
++inline __m128i ps2_pabsh(__m128i a) {
++  __m128i absVal = _mm_abs_epi16(a);
++  __m128i isMin = _mm_cmpeq_epi16(absVal, _mm_set1_epi16(INT16_MIN));
++  return _mm_xor_si128(absVal, isMin);
++}
++#define PS2_PABSW(a) ps2_pabsw((__m128i)(a))
++#define PS2_PABSH(a) ps2_pabsh((__m128i)(a))
+ #define PS2_PABSB(a) _mm_abs_epi8((__m128i)(a))
+ 
+ // Packed Pack (PPAC) - Packs larger elements into smaller ones

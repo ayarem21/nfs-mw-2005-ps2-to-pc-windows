@@ -1,9 +1,7 @@
 import struct
-import re
 
 zz2_path = r"Need for Speed - Most Wanted - Black Edition (Europe, Australia) (En,Fr,De) PS2/NFS/ZZDATA2.BIN"
 
-# Entry 107 is FRONTB.LZC: sec=198871 size=3400920
 with open(zz2_path, 'rb') as f:
     f.seek(198871 * 2048)
     frontb_comp = f.read(3400920)
@@ -39,13 +37,21 @@ while src_idx < len(src) and len(dst) < uncomp_len:
                     dst.append(0)
                 start += 1
 
-print(f"Decompressed {len(dst)} bytes of FRONTB.LZC")
+print("First 128 bytes of decompressed FRONTB.LZC:")
+for i in range(0, min(128, len(dst)), 16):
+    chunk = dst[i:i+16]
+    hex_str = " ".join(f"{b:02X}" for b in chunk)
+    asc_str = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+    print(f"  {i:04X}: {hex_str:<48} | {asc_str}")
 
-# Search for all .fng strings in dst
-fng_screens = set()
-for m in re.finditer(rb'[\w_]+\.fng', dst, re.IGNORECASE):
-    fng_screens.add(m.group().decode('latin1'))
-
-print(f"Found {len(fng_screens)} unique .fng filenames in decompressed FRONTB.LZC:")
-for s in sorted(fng_screens):
-    print("  ", s)
+# Search for Splash or splash or MW in dst
+for s in [b"Splash", b"splash", b"MW_LS", b"WS_MW", b"MainMenu"]:
+    idx = 0
+    count = 0
+    while True:
+        idx = dst.find(s, idx)
+        if idx == -1: break
+        count += 1
+        print(f"Found {s} at offset 0x{idx:08X}: {dst[max(0, idx-16):min(len(dst), idx+48)]}")
+        idx += len(s)
+        if count > 5: break

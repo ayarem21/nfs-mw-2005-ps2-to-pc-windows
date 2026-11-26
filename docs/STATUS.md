@@ -30,6 +30,19 @@
 
 ## 2. Research Log & Findings
 
+### [2026-11-25] Виправлення 2D/UI геометрії (`$vf0`, `PEXEW`/`PEXCW`/`PEXEH`), `scePadPortOpen` та аналіз `tbp0=13716`
+- **Корінь проблеми спотвореної 2D/UI геометрії та діагональних смуг (`loading_boot.fng`, `MW_LS_Splash.fng`):**
+  - Вторинні EE-потоки не ініціалізували `$vf0 = (0, 0, 0, 1)` у конструкторі `R5900Context` та `seedVu0IdleSuccess` (`ps2_runtime.h`, `ps2_runtime.cpp`), через що `bVec4xMatrix` (`sub_0015DED0`) ламав трансформовані 2D-координати.
+  - Інструкції MMI `PEXEW`, `PEXEH`, `PEXCW`, `PEXCH` у `ps2_runtime_macros.h` та `mmi_translation_helpers.cpp` мали неправильні маски `_MM_SHUFFLE` (`(2,3,0,1)` замість `(3,0,1,2)` для `PEXE*` та `(3,1,2,0)` для `PEXCW`/`PEXCH`), що псувало матрицю перетворення у `sub_00279108`.
+  - **Результат:** Виправлено, експортовано патчі `patches/ps2recomp-vu0-vf0-init.patch` та `patches/ps2recomp-mmi-shuffle.patch`; прибрано тимчасовий workaround `baseY = 256.0f` у `GSCpuBackend::DrawTriangle`. Логотип `NEED FOR SPEED MOST WANTED` (`MW_LS_Splash.fng`) рендериться кришталево чисто без діагональних смуг (`7145` нечорних пікселів на `frame_180`).
+- **Виправлення `scePadPortOpen` (`0x00494540`) у `src/nfs_overrides.cpp`:**
+  - Виявлено, що `sub_00494540` щокадру відхиляв буфер геймпада `0x00EECF30` / `0x00EED1F0` через перевірку вирівнювання на 64 байти (`andi $v0, $s4, 0x3F`), залишаючи порт контролера закритим.
+  - Додано `override_sub_00494540`, який ініціалізує слот `0x005CD310`, заповнює буфер через `updateNfsPadData` та повертає `1`. Помилка `libpad: buffer addr is not 64 byte align` повністю зникла з логу.
+- **Аналіз текстури фону сплешу `MW_LS_Splash.fng` (`tbp0=13716`, `640x480 PSMT8`):**
+  - Захоплено сирі дампи `upload_13716.bin` (307,200 байт) та `upload_13712_clut.bin` (1024 байти).
+  - Звірка з розпакованим `FRONTEND\FRONTB.LZC` (JDLZ у `ZZDATA2.BIN`, сектор `198871`) підтвердила ідентичність байтів у `FRONTB.LZC` (`0x1d82f8`) та `upload_13716.bin` — дані не спотворюються при декомпресії чи передачі DMA.
+  - Python-аналіз показав, що стандартний `WriteCT32 -> ReadP8` дає шаховий шум 4x2 (дифузна похибка ~18.9M), тоді як перестановка 4x2 слів у блоки 8x4 (рядки `b0..b3`) усуває попіксельний шаховий шум, але залишає зсуви на межах 16-піксельних вертикальних смуг (~17.7M). Потребує подальшого дослідження формату тайлінгу `PSMT8` у `FRONTB.LZC` / `GSCpuBackend` та переходу до `MainMenu.fng` після 240+ кадрів.
+
 ### [2026-10-27] Initial Project Setup & Binary Analysis
 - **ELF Identification:**
   - Filename: `SLES_538.57`
@@ -718,4 +731,124 @@
 3. **Комплексне тестування та фіксація:**
    - Виконати перевірку кольорової гами на кадрі головного меню.
    - Зберегти перевірені патчі та оновити журнал розробки.
+
+---
+
+### [2026-11-24] GS upload-image dir=3 — текстури Splash не потрапляють у VRAM
+
+> Лог: `logs/ejecutar.log` (23.11.2026 19:xx, 360 кадрів, tick=5760)
+
+**Контекст:** Після успішного відкриття `MW_LS_Splash.fng` (підтверджено `PushScreen RETURNED: v0=0x00634344`) та усунення синіх артефактів (сесія 23.11 вдень) — рушій стабільно рендерить 360+ кадрів, але екран залишається майже чорним: лише ~3122 пікселів CT32 (шрифт FEng) видно у кутку.
+
+**Що реалізовано (23.11.2026):**
+1. **BootFlow skip-list** (`override_sub_00243368`, рядок ~3061): каскадний пропуск `MC_Bootup.fng` / `LS_EAlogo.fng` / `LS_PSA.fng` / `MW_LS_AttractFMV.fng` / `MC_Main.fng` → Fast-forward до `MW_LS_Splash.fng`.
+2. **FindLoadedFng маппінг** (`override_sub_0027B838`): виправлено парсинг структури списку завантажених FEng пакетів; підтримку маппінгу `MW_LS_Splash.fng` ↔ `WS_MW_LS_Splash.fng`.
+3. **GS contextMismatch детектор** (`PresentFromLocalMemory`): детекція розбіжності форматів 16-bit display / 32-bit context → `bestNonBlack` фолбек → усунуто сині артефакти.
+4. **Sound stub** (`override_sub_001E7A08`): заблокована зависаюча ініціалізація big-endian MXB-файлу.
+5. **FE render wrapper** (`override_sub_001A4900`): логування FEng render loop.
+
+**Поточні симптоми (BLOCKER):**
+- `[gs:upload-image] dir=3 copiedPixels=2048 totalPx=0` — TRXDIR_DEACTIVATED при завантаженні текстур Splash. Пікселі копіюються у C++ буфер, але **не записуються у VRAM**.
+- `[gs:cand-eval] fbp=0 psm=0 nb=3122` — лише 3122 CT32 пікселів (шрифт/loader), Splash-текстури відсутні.
+- `[frame:upload] sourceFbp=0 preferred=0 size=512x448` — GS бекенд коректно обирає FBP=0, але вміст порожній.
+- `vif=2` (лише 2 VIF трансфери за 360 кадрів) — підозріло мало для повноекранного Splash.
+- `flowState=3` залишається незмінним після відкриття Splash (`FE::Update #360: flowState=3`).
+
+**Аналіз першопричини:**
+- `dir=3 = TRXDIR_DEACTIVATED`: `UploadImage` не бачить запис `GS_TRXDIR=0` (Host→Local). Або GIF PATH3 parser не обробляє `A+D`-запис регістра `0x53 (TRXDIR)` перед блоком `IMAGE DATA`, або гра передає текстури через VIF1 DIRECT без `TRXDIR` запису.
+- Детальний аналіз: `docs/CURRENT_ISSUE.md`.
+
+**Стан потоків (tick=5760):** 8 EE-потоків активні, `dma=689, gif=344`, 0 помилок `missing-target`, 0 крашів.
+
+**BMP кадри:** `frame_latest.bmp` / `frame_120.bmp` / `frame_180.bmp` = однаковий вміст (~3122 CT32 пікс, решта чорна).
+
+---
+
+### [2026-11-24] Регресія чорного екрана сплешу 2005: Аналіз, усунення та верифікація
+
+**Проблема:** Після внесення спроби оптимізації декомпресії JDLZ екран залишався повністю чорним навіть на етапі копірайту 2005 (`loading_boot.fng`).
+
+**Аналіз першопричини (Root Cause Analysis):**
+1. **Зламана зміна:** У `src/nfs_overrides.cpp` було впроваджено ручний нативний декомпресор `override_sub_0031C8C0` та зареєстровано через `registerFunction(0x0031C8C0, ...)`. Також було додано фіктивні записи файлу `frontend/frontb.lzc` у `RealFile::GetInfoFastByName`.
+2. **Механіка зависання:** Помилка в бітовій обробці зміщень/довжин LZ-матчів та логіці перезавантаження бітових прапорців у ручній імплементації декомпресора призводила до генерації невалідних даних чанків бандла `0x0114E4F0`. При їх обробці парсером чанків `sub_003140D8` функція `sub_00313E88` потрапляла в нескінченний цикл на 2-му кадрі (`pc=0x313ef0` / `0x313e80`, `ra=0x314998`).
+3. **Наслідок:** Головний потік 1 блокувався на 2-му кадрі, через що FEng анімація альфа-проявлення напису 2005 (кадри 15..27) взагалі не виконувалася.
+4. **GS логіка збереження кадрів:** Умова дампу в `ps2recomp-gs-framebuffer-fallback.patch` (`curNb > 2000u`) не зберігала кадр з 718 семпльованими пікселями тексту копірайту до 60-го кадру, тому дамп `frame_latest.bmp` залишався від 3-го кадру (чорний).
+
+**Внесені виправлення:**
+1. **Відкат зламаного коду:** Повністю відновлено стан `src/nfs_overrides.cpp` на базі перевіреного коміту `8619136`. Функція декомпресії `sub_0031C8C0` безпечно виконується через перекомпільований C++ код `sub_0031C8C0_0x31c8c0.cpp` у суворій відповідності до правила мінімізації оверрайдів.
+2. **Синхронізація умов збереження кадрів GS:** У `GSCpuBackend::PresentFromLocalMemory` поріг оновлено до `if (s_dumpCounter <= 40u || (s_dumpCounter % 30u) == 0u || nbJump)` з `curNb > 500u`, гарантуючи збереження кожного кадру сплешу (кадри 15..40).
+
+**Результати верифікації:**
+- Скомпільовано нативний бінарник `ps2EntryRunner.exe`.
+- Виконано тестовий прогін на 35 і 60 секунд.
+- `analyze_frame.ps1` підтвердив: `frame_latest.bmp` та `frame_27.bmp` містять **718 ненульових пікселів** (загалом 3132 пікселі) у координатах `X=[160..424], Y=[240..254]` чистого білого кольору `RGB(256, 256, 256)`.
+- Напис `© 2005 Electronic Arts Inc. All Rights Reserved.` **100% відновлено та верифіковано**!
+
+**Причина тривалості сплешу 2005 та перехід до `MW_LS_Splash.fng`:**
+- `loading_boot.fng` є завантажувальним екраном: під час його показу гра у фоні ініціалізує базу атрибутів `Attrib::Vault` та виконує ітератор bTree (`sub_002BAEB8`), що триває до `tick ~2500` (~45 секунд).
+- Вбудований апаратний таймер `sub_00268468` вимагає `elapsed >= 5.0f` секунд та завершення фонового завантаження (`0x0056EB08 != 0`) для виставлення прапорця переходу `0x0056EB04 = 1`.
+- Після цього сплеш 2005 плавно згасає (fade-out до чорного) і черга `BootFlow` відкриває титульну заставку Most Wanted (`MW_LS_Splash.fng`).
+
+---
+
+### [2026-11-24] Аудит ланцюжка презентації GS, завантаження бандлів та наступні кроки
+
+**Деталізований статус виконаної роботи:**
+1. **Верифікація рендеру сплешу копірайту 2005 (`loading_boot.fng`):**
+   - У логах `ejecutar.log` зафіксовано повний цикл ініціалізації:
+     - Кадри 1..19: ініціалізація VRAM (`sel1Psm=2`, `nb1=0`).
+     - Починаючи з кадру 20: FEng починає проявлення альфи (`fade-in`).
+     - Кадр 27..180: стабільний рендер копірайту в буфер `sel1Fbp=0 sel1Psm=0 nb1=3122`.
+     - Дампи `frame_27.bmp` та `frame_latest.bmp` повністю підтверджують автентичний текст без деформацій.
+2. **Дослідження таймінгу переходу до титульної заставки Most Wanted:**
+   - Чому гра тривалий час перебуває на екрані 2005: фоновий потік виконує десеріалізацію атрибутів `Attrib::Vault` (виклики `bTree::Find`, `StoreRaceList`), що на неоптимізованому гостьовому коді триває ~45 секунд.
+   - Після цього викликається `sub_00317B48`, який реєструє читання бандла `FRONTEND\FRONTB.LZC` (ZDIR Entry #107, сектор 198871 у `ZZDATA2.BIN`, стиснутий розмір 3 400 920 байт).
+   - Декомпресований бандл містить чанки `0x00030203` пакетів `WS_MW_LS_Splash.fng`, `MainMenu.fng`, `Options.fng` тощо.
+   - `sub_0027B838` знаходить пакет та ініціалізує титульний екран `MW_LS_Splash.fng` (`screenObj=0x00634344`).
+3. **Головний блокер наступного етапу (Заставка Most Wanted):**
+   - На етапі заставки титульні фонові текстури передаються через GIF PATH3, але утиліта завантаження зображень повідомляє:
+     `[gs:upload-image] dir=3 dbp=... copiedPixels=2048 totalPx=0`.
+   - Режим `dir=3` відповідає `TRXDIR_DEACTIVATED` — текстури зчитуються з потоку даних, але **не записуються у VRAM**.
+   - Через це екран після згасання напису 2005 залишається темним (видно лише дрібні шрифтові гліфи), хоча рушій продовжує крутити цикл 60 FPS і очікує натискання кнопки START.
+
+**Чіткий план для наступного кроку:**
+1. Виправити `dir=3` у `GSCpuBackend::UploadImage`: якщо `copiedPixels > 0` і `dir == GS_TRXDIR_DEACTIVATED (3)`, обробляти передачу як активне завантаження Host->Local (`dir = 0`), записуючи пікселі у VRAM.
+2. Перевірити обробку запису регістра `0x53 (TRXDIR)` у GIF PATH3 парсері перед блоком `IMAGE DATA`.
+3. Забезпечити перехід титульного екрана до головного меню `MainMenu.fng` (через емуляцію натискання кнопки START або виклик переходу).
+
+---
+
+### [26.11.2026] Глобальний аудит PS2Recomp / GS / алокатора та повне відновлення титульного екрана `MW_LS_Splash.fng`
+
+**Системно виявлені та усунені першопричини (без костилів):**
+1. **Вирівнювання пам'яті в `MemoryPool::Allocate` / `AllocateSimple` ([`nfs_overrides.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/src/nfs_overrides.cpp)):**
+   - Справжній `sub_00162258` кодує вирівнювання в `$a3` (`allocFlags`) як `(poolIdx >> 6) & 0x1FFC` (наприклад `0x2007` = 128 байт).
+   - Ігнорування `allocFlags` давало зміщення +16 байтів для `FRONTEND\FRONTB.LZC` (`0x05C88510`), через що обрізання `& ~0x7F` у TPK зсувало CLUT і текстуру `MW_LS_Splash` (шаховий/квітчастий шум).
+   - **Виправлення:** вилучено `(poolIdx >> 6u) & 0x1FFCu` у `override_sub_00162258`; `FRONTB.LZC` тепер алокується за кратною 128 байтам адресою `0x06348400`.
+2. **Виправлення інструкцій рекомпілятора та рантайму (`ps2recomp-isa-and-runtime-fixes.patch`):**
+   - `COP1_S_SQRT` ([`fpu_translator.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRecomp/src/lib/fpu_translator.cpp)): виправлено джерело з `fs` на `ft` (133 місця у `SLES_538.57`).
+   - `MMI_PSLLH`/`PSRLH`/`PSRAH` ([`mmi_translator.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRecomp/src/lib/mmi_translator.cpp)): замасковано зсув `sa & 0xFu`.
+   - `MMI1_PADDUH`/`PSUBUH`, `PSLLVW`/`PSRLVW`/`PSRAVW` ([`mmi_translation_helpers.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRecomp/src/lib/mmi_translation_helpers.cpp)) та `PS2_PABSW`/`PS2_PABSH` ([`ps2_runtime_macros.h`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRuntime/include/ps2_runtime_macros.h)): переведено на беззнакові насичувальні інтринсики `_mm_adds_epu16`/`_mm_subs_epu16`, виправлено порядок операндів `(rt, rs)` і насичення `INT_MIN` -> `INT_MAX`.
+   - VU0 `VRNEXT` / `VSQI` / `VSQD` ([`r5900_decoder.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRecomp/src/lib/r5900_decoder.cpp), [`vu_translation_helpers.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRecomp/src/lib/vu_translation_helpers.cpp)): виправлено прапорець `modifiesVFR`, реалізовано 23-бітний LFSR у `[1.0, 2.0)` із записом у `vu0_vf[inst.rt]`, та виправлено регістри `VSQI`/`VSQD` (`vit = inst.rt`, джерело `inst.rd`).
+   - 31-бітний `rand()` ([`LibC.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp)) та `FE_TONEAREST` у `VU1Interpreter::finishXgkick()` ([`ps2_vu1_core.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp)).
+3. **Усунення застарілих і небезпечних костилів:**
+   - Видалено застарілі заглушки MixMap (`override_sub_001E7A08`, `override_sub_001EB890`, `override_sub_001EBA40`) і редирект `sub_001E7A08` у [`compilar.ps1`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/scripts/compilar.ps1) + [`nfs_overrides.h`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/src/nfs_overrides.h): перевірено, що `SOUND\MixMaps\MAPOUTPUT.mxb` у `ZZDATA2.BIN` повністю у Little-Endian; заглушка залишала неініціалізовані таблиці перед `sub_001E80B8`, що викликало нескінченний цикл у `sub_001E8710`. Тепер MixMap ініціалізується нативно без жодних попереджень `SANITY FIX` (`c1=8 arr1=0x022E0A00 c2=23 arr2=0x022E0F80`).
+   - Видалено небезпечний фейковий Big-Endian byteswap розмірів у `override_sub_00162258` (`(size & 0x00FFFFFFu) == 0u`), який зменшував валідні 16 МБ алокації (`0x01000000`) до 256 байтів.
+   - Видалено хардкод-костиль `minY_v < 1000.0f` / `baseY = 256.0f` із `GSCpuBackend::DrawTriangle` та реалізовано `state.colclamp & 1u` у `WritePixel` ([`gs_cpu_backend.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfsport/PS2Recomp/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp)).
+   - Додано захист повернення `if (ctx->pc != ra) return;` при `eeCheckpointDue()` у `override_sub_0027B838` та `override_sub_002961D8`.
+4. **Усунення синіх смуг у `GS PresentFromLocalMemory` ([`ps2recomp-gs-framebuffer-fallback.patch`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/patches/ps2recomp-gs-framebuffer-fallback.patch)):**
+   - Додано масив `knownFramePsmByFbp[512]` у `GSPresentationRequest` / `GS`, що фіксує фактичний формат PSM, яким виконувався рендеринг у кожну сторінку VRAM (`fbp`).
+   - Тимчасове перемикання контексту на офскрін-таргет `fbp=404 (PSMCT16S)` більше не змушує `PresentFromLocalMemory` декодувати 32-бітну сторінку `fbp=0` як 16-бітні сині смуги (`nb=114688`).
+
+**Результати верифікації (`ejecutar.ps1 -Segundos 150`):**
+- Збірка `ps2EntryRunner.exe` пройшла успішно з 0 помилок; обидва оновлені патчі (`ps2recomp-isa-and-runtime-fixes.patch`, `ps2recomp-gs-framebuffer-fallback.patch`) проходять `git apply --check --reverse --ignore-whitespace` з кодом `0`.
+- `frame_2.bmp..frame_180.bmp` (`srcFbp=128`, `nb=33010/32996`): чіткий рендер логотипа *Need for Speed Most Wanted* без шрифтового костиля.
+- `frame_210.bmp` (`nb=0`, `srcFbp=0`): чистий чорний перехід без жодних синіх смуг `nb=114688`.
+- `frame_238.bmp`, `frame_270.bmp`, `frame_latest.bmp` (`srcFbp=128`, `nb=185370`): чистий, автентичний рендер титульної заставки `MW_LS_Splash.fng` (BMW M3 GTR, поліція, дерева, графіті) без жодного 16-байтного шуму.
+- Гра стабільно працює на `tick=8760` (`dma=643, gif=321, frame #288`, 6 активних EE-потоків, без зависань у `sub_001E8710`).
+
+**Наступний крок:**
+- Дослідити перехід із `MW_LS_Splash.fng` (`sub_00267EA0` / `0xC98356BA` / перевірка `*(s0 + 0x2C)` та таймера `*(0x5745B8)`) до `MainMenu.fng` після завершення вступного таймера/події START.
+- Глобальний аудит розрізання вбудованих vtable-методів та прологів у [`config/funcmap.csv`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/config/funcmap.csv) (`0x001E9738`, `0x001EAD70`, `0x00140B18`, `0x001D5230` тощо), щоб замінити C++ дублікати нативно перекомпільованими функціями.
+
 

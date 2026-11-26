@@ -97,17 +97,21 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Resolve FrontEnd vtable dispatch missing targets (`0x001E9738`, `0x001EAD70`, and FEng leaf methods); complete decompress of `FRONTEND\FRONTB.LZC` and instantiate `Loading.fng` (`screenObj=0x022376A0`).
 - [x] Eliminate FEng animator keyframe OOM loop freeze in `sub_001E9738` / `sub_001E973C`, continuous 360+ frame rendering (`tick=6960+`).
 - [x] Reverse-engineer BootFlow lifecycle: mapped `sBootFlowPAL` (`0x0056E830`), `ScreenFactoryData` (`0x0056F750`), and isolated root cause of `flowState=3` wait lock on missing `MC_Bootup.fng`.
-- [x] Unblock sound initialization freeze in `sub_001E7A08` (`SOUND\MixMaps\MAPOUTPUT.mxb`): redirected direct C++ call `sub_001E7A08_0x1e7a08` via `$mutexRedirects` in `scripts/compilar.ps1` to clean PC stub `override_sub_001E7A08`.
+- [x] Unblock sound initialization freeze in `sub_001E7A08` (`SOUND\MixMaps\MAPOUTPUT.mxb`): verified `MAPOUTPUT.mxb` is Little-Endian on disc, removed obsolete `override_sub_001E7A08` / `1EB890` / `1EBA40` stubs and `$mutexRedirects` entry, restoring native MixMap execution without `sub_001E8710` stall.
 - [x] Implement cascading auto-advance in `override_sub_00243368` (`cFrontEndManager::PushScreen`): successfully skipped `MC_Bootup.fng`, `LS_EAlogo.fng`, `LS_PSA.fng`, `MW_LS_AttractFMV.fng` via `BootFlowManager::ChangeToNextBootFlowScreen` (`sub_00267A18`) up to `MW_LS_Splash.fng`.
 - [x] Successfully push and instantiate `MW_LS_Splash.fng` (`cFrontEndManager::PushScreen` returned `v0=0x00634344`), continuous 60 FPS loop with active EE threads and pad polling.
-- [ ] **[BLOCKER — NEXT]** GS Framebuffer Presentation & Color Decoding (Fix Blue Artifacts):
-  - Game uses 16-bit color format `PSMCT16` (`sel1Psm=2`, `DISPFB1=0x11000`).
-  - Investigate mismatch between rendering write format (`FRAME_1` / `0x4C`) and display read format in `GSCpuBackend::CopyFrameToHostRgba`.
-  - Fix swizzling and channel mapping (`Rgba5551ToRgba8888`) so Splash screen graphics/text render without blue tint/artifacts.
+- [x] GS Framebuffer Presentation & Color Decoding (`patches/ps2recomp-gs-framebuffer-fallback.patch`):
+  - Додано масив `knownFramePsmByFbp[512]` у `GS`/`GSPresentationRequest` — сторінки `fbp=0`/`128` більше не декодуються як 16-бітні сині смуги при тимчасовому офскрін-рендерингу в `fbp=404 (PSMCT16S)`.
+  - Реалізовано `COLCLAMP` (`state.colclamp & 1u`) та прибрано хардкод `minY_v < 1000.0f` у `GSCpuBackend`.
+- [x] GS Texture Upload & 128-Byte Bundle Alignment:
+  - Виправлено `MemoryPool::Allocate` (`override_sub_00162258`/`230`) для декодування вирівнювання `(allocFlags >> 6) & 0x1FFC` (`FRONTB.LZC` вирівняно до 128 байт за `0x06348400`, усунено 16-байтний зсув CLUT і текстур).
+  - Виправлено системні помилки транслятора й рантайму (`patches/ps2recomp-isa-and-runtime-fixes.patch`: `COP1_S_SQRT`, `MMI_PSLLH/PSRLH/PSRAH`, `PADDUH/PSUBUH`, `PSLLVW/PSRLVW/PSRAVW`, `PABSW/PABSH`, `VU0 VRNEXT/VSQI/VSQD`, 31-bit `rand()`, `FE_TONEAREST` у VU1 XGKICK).
+  - Верифіковано чистий рендер копірайту/логотипа (`frame_2..180.bmp`, `nb=33010`) та повної заставки `MW_LS_Splash.fng` (BMW M3 GTR, `frame_238..latest.bmp`, `nb=185370`).
 - [ ] **[NEXT]** Splash Screen to Main Menu Transition (`MW_LS_Splash.fng` -> `MainMenu.fng`):
-  - Verify Start button input trigger in `updateNfsPadData` or trigger event `0xC3960EB9` to transition past `MW_LS_Splash.fng`.
-  - Handle/bypass `MC_Main.fng` (Memory Card check) to enter `MainMenu.fng`.
-- [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers).
+  - Verify `sub_00267EA0` / `*(s0 + 0x2C)` timer & Start button readiness condition to transition cleanly into `MainMenu.fng`.
+- [ ] **[NEXT]** Global `funcmap.csv` vtable/prologue split audit & cleanup:
+  - Split embedded virtual methods (`0x001E9738`, `0x001EAD70`, `0x00140B18`, `0x001D5230`, etc.) in `config/funcmap.csv` and eliminate redundant C++ duplicates from `src/nfs_overrides.cpp`.
+- [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers — частково пов'язано з BLOCKER вище).
 - [ ] VU1 microcode pipeline: adapt `tools/vu1/vu1n_gen.py` (from `god-of-war-recomp`) for ahead-of-time microcode compilation of `.vutext` and 9 `.DVP.overlay` blocks.
 - [ ] Render Target architecture & Texture Cache: replace 4MB PS2 VRAM model with OpenGL textures/FBOs.
 - [ ] Resolution upscaling: support native 1080p / 1440p / 4K rendering without PS2 blur or interlacing.
