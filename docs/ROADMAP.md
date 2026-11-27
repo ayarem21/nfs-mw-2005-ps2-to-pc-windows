@@ -57,7 +57,7 @@ This document outlines the milestones toward a fully playable, native PC port of
 
 ---
 
-## Phase 3.5: Codebase Cleanup & De-crutching (Системне очищення від "костилів") 🔧 (Active)
+## Phase 3.5: Codebase Cleanup & De-crutching (Системне очищення від "костилів") ✅ (Completed)
 - [x] Run global prologue audit & merge with strict target pointer preservation (`tools/merge_funcmap_prologs.py`): 515 preambles merged, 29 genuine preambles adjusted, 0 callable targets lost across all 19,959 functions.
 - [x] Eliminate 24 obsolete split-bridge overrides from `src/nfs_overrides.cpp` (allowing `eInitEngine`, `JoyLog`, `IRXLoader`, and timers to run 100% natively).
 - [x] Add auto-cleanup of obsolete `sub_*` files in `scripts/compilar.ps1` to prevent linking zombie functions.
@@ -66,16 +66,17 @@ This document outlines the milestones toward a fully playable, native PC port of
   - [x] `override_sub_00146CD0` / `override_sub_00146CD8` (unregistered; runs natively in C++).
   - [x] `override_sub_0019E110` (unregistered; runs natively in C++).
 - [x] Refactor post-processing regex replacements in `scripts/compilar.ps1`:
-  - [ ] Replace `sub_00161058` & `sub_00161210` code injection with clean, safe memory pool Sentinel initialization.
+  - [x] Replace `sub_00161058` & `sub_00161210` code injection with clean, safe memory pool sentinel initialization (`sanitizePoolFreeList`, `override_sub_00161058`, `override_sub_00161210`).
   - [x] Replace `sub_00153E48` & `sub_00153F28` event queue regex hacks with clean, robust C++ overrides (`override_sub_00153E48`, `override_sub_00153F28`).
   - [x] Migrate `sub_0015A078` & `sub_0015AB48` refcount deletion and event manager null checks to native C++ overrides (`override_sub_0015A078`, `override_sub_0015AB48`).
-- [ ] Migrate remaining regex code-injection patches in `scripts/compilar.ps1` to clean C++ overrides:
-  - `sub_00161058` (pool free-list sentinel null-check, lines 194–216) → `override_sub_00161058` in `nfs_overrides.cpp` + `registerFunction(0x00161058u, ...)`.
-  - `sub_00161210` (pool allocator sentinel null-check, lines 219–225) → `override_sub_00161210`.
-  - `sub_0015A760` (poisoned-callback guard, lines 237–245) → `override_sub_0015A760` (note: `mutexRedirects` for related `sub_0015A078`/`sub_0015AB48` already migrated ✅).
-- [ ] Audit and eliminate dummy return stubs registered in `applyNfsOverrides`:
-  - `override_sub_00327B40` / `override_sub_00327B48` — verify whether native recompiled code now handles these addresses correctly.
-  - `override_ret1` (registered at `0x00328450`) — check if address is now reachable via funcmap.
+- [x] Migrate all remaining regex code-injection patches in `scripts/compilar.ps1` to clean C++ overrides in `src/nfs_overrides.cpp` + `$mutexRedirects`:
+  - [x] `sub_00161058` → `override_sub_00161058` (`src/nfs_overrides.h` + `$mutexRedirects`, removes regex loop & bounds patches).
+  - [x] `sub_00161210` → `override_sub_00161210` (pre-entry & post-lock `sanitizePoolFreeList`, clean unpatched `$gen` file in `$runner`).
+  - [x] `sub_002BAEB8` → `override_sub_002BAEB8` (`src/nfs_overrides.h` + `$mutexRedirects`, hardware delay loop bypass in C++).
+  - [x] `sub_0015A760` → `override_sub_0015A760` (host-safe observer notification loop guarding poisoned vtables/targets, clean `$gen` file in `$runner`).
+- [x] Audit and eliminate dummy return stubs registered in `applyNfsOverrides`:
+  - [x] `override_sub_00327B40` / `override_sub_00327B48` (unregistered `0x00327A08`, `0x00327B40`, `0x00327B48` — cleanly split in `funcmap.csv` and running natively).
+  - [x] `override_ret1` (removed unused dead code; `0x00328450` already split in `funcmap.csv` and running natively).
 
 ---
 
@@ -107,8 +108,11 @@ This document outlines the milestones toward a fully playable, native PC port of
   - Виправлено `MemoryPool::Allocate` (`override_sub_00162258`/`230`) для декодування вирівнювання `(allocFlags >> 6) & 0x1FFC` (`FRONTB.LZC` вирівняно до 128 байт за `0x06348400`, усунено 16-байтний зсув CLUT і текстур).
   - Виправлено системні помилки транслятора й рантайму (`patches/ps2recomp-isa-and-runtime-fixes.patch`: `COP1_S_SQRT`, `MMI_PSLLH/PSRLH/PSRAH`, `PADDUH/PSUBUH`, `PSLLVW/PSRLVW/PSRAVW`, `PABSW/PABSH`, `VU0 VRNEXT/VSQI/VSQD`, 31-bit `rand()`, `FE_TONEAREST` у VU1 XGKICK).
   - Верифіковано чистий рендер копірайту/логотипа (`frame_2..180.bmp`, `nb=33010`) та повної заставки `MW_LS_Splash.fng` (BMW M3 GTR, `frame_238..latest.bmp`, `nb=185370`).
-- [ ] **[NEXT]** Splash Screen to Main Menu Transition (`MW_LS_Splash.fng` -> `MainMenu.fng`):
-  - Verify `sub_00267EA0` / `*(s0 + 0x2C)` timer & Start button readiness condition to transition cleanly into `MainMenu.fng`.
+- [x] Splash Screen to Main Menu Transition (`MW_LS_Splash.fng` -> `MainMenu.fng`):
+  - Root-caused broken input pipeline: `0x004A6AD8` (`strcmp`) was mistakenly overridden with `override_strncpy` (corrupting the 138 action strings at `0x004EA1D8+` into `"ACTION_F"` during `qsort` at `0x002A3F90`) and Sony newlib `0x004A73C8` (`fflush`) was falsely overridden with `override_strlen`.
+  - Fixed `0x004A6AD8u -> override_strcmp` and unregistered `0x004A73C8u`: `InputMapping::ctor` (`0x003004B8`) builds 56 action nodes, `HandleJoy` dispatches START (`0x0800`), `sub_00267A18` skips `MC_Main.fng` and opens `MainMenu.fng` (`pkg=0x060E06B0`, 3D BMW M3 GTR backdrop `nb=185445`).
+- [ ] **[NEXT]** Main Menu 2D UI & Interactive Navigation (`MainMenu.fng`):
+  - Verify 2D FEng overlay rendering on top of the 3D `MainMenu` backdrop and add DualShock 2 analog pressure byte (`0xFF`) synthesis in `updateNfsPadData` for face buttons (`Cross`/`Circle`/`Triangle`/`Square`).
 - [ ] **[NEXT]** Global `funcmap.csv` vtable/prologue split audit & cleanup:
   - Split embedded virtual methods (`0x001E9738`, `0x001EAD70`, `0x00140B18`, `0x001D5230`, etc.) in `config/funcmap.csv` and eliminate redundant C++ duplicates from `src/nfs_overrides.cpp`.
 - [ ] Implement GS transfer queues (GIF packet parsing, PATH3 image transfers — частково пов'язано з BLOCKER вище).

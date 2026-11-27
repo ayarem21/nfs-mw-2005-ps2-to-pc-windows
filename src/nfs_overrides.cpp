@@ -111,7 +111,7 @@ void sub_00385FF0_0x385ff0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_00497BC8_0x497bc8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
-void sub_0031A8D8_0x31a8d8(uint8_t *rdram, R5900Context *ctx,
+void sub_0031A908_0x31a908(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_0031BC20_0x31bc20(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
@@ -223,9 +223,7 @@ void sub_0027B838_0x27b838(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_002961D8_0x2961d8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
-void sub_001E973C_0x1e973c(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime);
-void sub_003217A0_0x3217a0(uint8_t *rdram, R5900Context *ctx,
+void sub_00267EA0_0x267ea0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_001E7800_0x1e7800(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
@@ -342,7 +340,7 @@ void sub_0048C898_0x48c898(uint8_t *rdram, R5900Context *ctx,
 void sub_0015FE88_0x15fe88(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 
-void sub_00161058_0x161058(uint8_t *rdram, R5900Context *ctx,
+void sub_00161210_0x161210(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_004902D0_0x4902d0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
@@ -355,8 +353,6 @@ void sub_00490D38_0x490d38(uint8_t *rdram, R5900Context *ctx,
 void sub_00316298_0x316298(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_00316770_0x316770(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime);
-void sub_00319C40_0x319c40(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_0031ACD0_0x31acd0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
@@ -395,8 +391,6 @@ void sub_0048C570_0x48c570(uint8_t *rdram, R5900Context *ctx,
 void sub_0048CFB0_0x48cfb0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_004904A8_0x4904a8(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime);
-void sub_00328420_0x328420(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_0048C490_0x48c490(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
@@ -1600,27 +1594,27 @@ void override_strcat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
   ctx->pc = ra;
 }
 
-// 0x004A6AD8: Fast native strncpy(char *dst, const char *src, size_t n)
-void override_strncpy(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+// 0x004A6AD8: Fast native strcmp(const char *s1, const char *s2)
+void override_strcmp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
   (void)runtime;
-  const uint32_t dst = getRegU32(ctx, 4);
-  const uint32_t src = getRegU32(ctx, 5);
-  const uint32_t n = getRegU32(ctx, 6);
+  const uint32_t s1Addr = getRegU32(ctx, 4);
+  const uint32_t s2Addr = getRegU32(ctx, 5);
   const uint32_t ra = getRegU32(ctx, 31);
-  if (isValidGuestPtr(dst) && isValidGuestPtr(src) && n > 0u &&
-      n <= 0x08000000u) {
-    const char *s = reinterpret_cast<const char *>(rdram + (src & 0x07FFFFFFu));
-    char *d = reinterpret_cast<char *>(rdram + (dst & 0x07FFFFFFu));
+  int32_t res = 0;
+  if (isValidGuestPtr(s1Addr) && isValidGuestPtr(s2Addr)) {
+    const unsigned char *s1 =
+        reinterpret_cast<const unsigned char *>(rdram + (s1Addr & 0x07FFFFFFu));
+    const unsigned char *s2 =
+        reinterpret_cast<const unsigned char *>(rdram + (s2Addr & 0x07FFFFFFu));
     size_t i = 0;
-    while (i < n && s[i] != '\0') {
-      d[i] = s[i];
+    while (i < 65536u && s1[i] == s2[i]) {
+      if (s1[i] == '\0')
+        break;
       i++;
     }
-    while (i < n) {
-      d[i++] = '\0';
-    }
+    res = static_cast<int32_t>(s1[i]) - static_cast<int32_t>(s2[i]);
   }
-  setReturnU32(ctx, dst);
+  setReturnS32(ctx, res);
   ctx->pc = ra;
 }
 
@@ -2803,9 +2797,11 @@ void updateNfsPadData(uint8_t *rdram) {
       if (!(btn & (1u << 9)))
         pressure[11] = 0xFF; // R2 (+19)
 
-      // Buffer 0: offset 0x00
+      // Buffer 0: offset 0x00 (Sony libpad padarea DMA layout)
       writeGuest8(rdram, base + 0x00u, 0x00); // status OK
-      writeGuest8(rdram, base + 0x01u, 0x73); // DualShock 2 analog
+      writeGuest8(
+          rdram, base + 0x01u,
+          0x79); // DualShock 2 (ID=7, 9 halfwords = 18 bytes + 2 header)
       writeGuest8(rdram, base + 0x02u, static_cast<uint8_t>(btn & 0xFFu));
       writeGuest8(rdram, base + 0x03u,
                   static_cast<uint8_t>((btn >> 8) & 0xFFu));
@@ -2816,14 +2812,28 @@ void updateNfsPadData(uint8_t *rdram) {
       for (uint32_t k = 0u; k < 12u; ++k) {
         writeGuest8(rdram, base + 8u + k, pressure[k]);
       }
+      writeGuest16(rdram, base + 0x50u, 0x0007u); // modeConfig[0] = DualShock 2
+      writeGuest16(rdram, base + 0x52u, 0x0004u); // modeConfig[1] = Digital
       writeGuest32(rdram, base + 0x58u, g_nfsPadFrameCounter);
-      writeGuest8(rdram, base + 0x70u, 6); // PAD_STATE_STABLE
-      writeGuest8(rdram, base + 0x71u, 0); // PAD_RSTAT_COMPLETE
-      writeGuest8(rdram, base + 0x72u, 1); // Mode
+      writeGuest32(rdram, base + 0x60u,
+                   32u); // pad DMA payload length (ret by scePadRead)
+      writeGuest8(rdram, base + 0x64u, 2u);    // padman info phase >= 2
+      writeGuest8(rdram, base + 0x65u, 0x79u); // modeCurId (0x79 >> 4 == 7)
+      writeGuest8(rdram, base + 0x66u, 2u);    // buttonInfo ready (>= 2)
+      writeGuest8(rdram, base + 0x68u, 2u);    // nr_modes
+      writeGuest8(rdram, base + 0x69u, 0u);    // modeCurOffs (0 -> 0x0007)
+      writeGuest8(rdram, base + 0x6Au, 2u);    // nr_actuators (scePadInfoAct)
+      writeGuest8(rdram, base + 0x70u, 6u);    // PAD_STATE_STABLE
+      writeGuest8(rdram, base + 0x71u, 0u);    // PAD_RSTAT_COMPLETE
+      writeGuest8(rdram, base + 0x72u, 1u);    // mode active
+      writeGuest8(rdram, base + 0x79u, 0xFFu); // buttonInfo = 0x0003FFFF
+      writeGuest8(rdram, base + 0x7Au, 0xFFu);
+      writeGuest8(rdram, base + 0x7Bu, 0x03u);
+      writeGuest8(rdram, base + 0x7Cu, 0x00u);
 
       // Buffer 1: offset 0x80 (ping-pong, always set newer counter)
       writeGuest8(rdram, base + 0x80u, 0x00); // status OK
-      writeGuest8(rdram, base + 0x81u, 0x73); // DualShock 2 analog
+      writeGuest8(rdram, base + 0x81u, 0x79); // DualShock 2
       writeGuest8(rdram, base + 0x82u, static_cast<uint8_t>(btn & 0xFFu));
       writeGuest8(rdram, base + 0x83u,
                   static_cast<uint8_t>((btn >> 8) & 0xFFu));
@@ -2834,10 +2844,30 @@ void updateNfsPadData(uint8_t *rdram) {
       for (uint32_t k = 0u; k < 12u; ++k) {
         writeGuest8(rdram, base + 0x80u + 8u + k, pressure[k]);
       }
+      writeGuest16(rdram, base + 0xD0u, 0x0007u); // modeConfig[0]
+      writeGuest16(rdram, base + 0xD2u, 0x0004u); // modeConfig[1]
       writeGuest32(rdram, base + 0xD8u, g_nfsPadFrameCounter + 1u);
-      writeGuest8(rdram, base + 0xF0u, 6); // PAD_STATE_STABLE
-      writeGuest8(rdram, base + 0xF1u, 0); // PAD_RSTAT_COMPLETE
-      writeGuest8(rdram, base + 0xF2u, 1); // Mode
+      writeGuest32(rdram, base + 0xE0u,
+                   32u); // pad DMA payload length (ret by scePadRead)
+      writeGuest8(rdram, base + 0xE4u, 2u);    // padman info phase >= 2
+      writeGuest8(rdram, base + 0xE5u, 0x79u); // modeCurId
+      writeGuest8(rdram, base + 0xE6u, 2u);    // buttonInfo ready
+      writeGuest8(rdram, base + 0xE8u, 2u);    // nr_modes
+      writeGuest8(rdram, base + 0xE9u, 0u);    // modeCurOffs
+      writeGuest8(rdram, base + 0xEAu, 2u);    // nr_actuators
+      writeGuest8(rdram, base + 0xF0u, 6u);    // PAD_STATE_STABLE
+      writeGuest8(rdram, base + 0xF1u, 0u);    // PAD_RSTAT_COMPLETE
+      writeGuest8(rdram, base + 0xF2u, 1u);    // mode active
+      writeGuest8(rdram, base + 0xF9u, 0xFFu); // buttonInfo = 0x0003FFFF
+      writeGuest8(rdram, base + 0xFAu, 0xFFu);
+      writeGuest8(rdram, base + 0xFBu, 0x03u);
+      writeGuest8(rdram, base + 0xFCu, 0x00u);
+    } else {
+      // Port 1 disconnected cleanly (PAD_STATE_DISCONN = 0)
+      writeGuest32(rdram, base + 0x60u, 0u);
+      writeGuest8(rdram, base + 0x70u, 0u);
+      writeGuest32(rdram, base + 0xE0u, 0u);
+      writeGuest8(rdram, base + 0xF0u, 0u);
     }
   }
 }
@@ -2860,10 +2890,16 @@ void override_sub_00494540(uint8_t *rdram, R5900Context *ctx,
     writeGuest32(rdram, 0x005A748Cu, 1u);
     writeGuest8(rdram, buf + 0x67u, 0u);
     writeGuest8(rdram, buf + 0x70u, 6u); // PAD_STATE_STABLE
-    writeGuest8(rdram, buf + 0x71u, 2u);
+    writeGuest8(rdram, buf + 0x71u, 0u); // PAD_RSTAT_COMPLETE
     writeGuest8(rdram, buf + 0xE7u, 0u);
     writeGuest8(rdram, buf + 0xF0u, 6u);
-    writeGuest8(rdram, buf + 0xF1u, 2u);
+    writeGuest8(rdram, buf + 0xF1u, 0u);
+    if (slot == 0u) {
+      g_nfsPadDataAddr[port] = buf;
+    }
+    NFSMW_LOG(
+        "[nfsmw-pad] scePadPortOpen(port=%u, slot=%u, buf=0x%08X) -> ok\n",
+        port, slot, buf);
     updateNfsPadData(rdram);
     setReturnS32(ctx, 1);
   } else {
@@ -2879,7 +2915,7 @@ void override_sub_00494840(uint8_t *rdram, R5900Context *ctx,
   ::sub_00494840_0x494840(rdram, ctx, runtime);
 }
 
-// 0x004947E0: scePadGetState
+// 0x004947E0: padGetDmaStr (internal libpad DMA buffer selector)
 void override_sub_004947E0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   updateNfsPadData(rdram);
@@ -3293,15 +3329,15 @@ void override_sub_002099D8(uint8_t *rdram, R5900Context *ctx,
       };
       const uint32_t a0 = getRegU32(ctx, 4);
       const uint32_t ra = getRegU32(ctx, 31);
-      std::printf("[nfsmw-quad] #%u a0=0x%08X ra=0x%08X scale=(%.4f,%.4f) off=(%.4f,%.4f) "
-                  "v0=(%.3f,%.3f) v1=(%.3f,%.3f) v2=(%.3f,%.3f) v3=(%.3f,%.3f)\n",
-                  s_cnt, a0, ra,
-                  readF32(0x005AD084u), readF32(0x005AD088u),
-                  readF32(0x005AD08Cu), readF32(0x005AD090u),
-                  readF32(a0 + 0x00u), readF32(a0 + 0x04u),
-                  readF32(a0 + 0x10u), readF32(a0 + 0x14u),
-                  readF32(a0 + 0x20u), readF32(a0 + 0x24u),
-                  readF32(a0 + 0x30u), readF32(a0 + 0x34u));
+      std::printf(
+          "[nfsmw-quad] #%u a0=0x%08X ra=0x%08X scale=(%.4f,%.4f) "
+          "off=(%.4f,%.4f) "
+          "v0=(%.3f,%.3f) v1=(%.3f,%.3f) v2=(%.3f,%.3f) v3=(%.3f,%.3f)\n",
+          s_cnt, a0, ra, readF32(0x005AD084u), readF32(0x005AD088u),
+          readF32(0x005AD08Cu), readF32(0x005AD090u), readF32(a0 + 0x00u),
+          readF32(a0 + 0x04u), readF32(a0 + 0x10u), readF32(a0 + 0x14u),
+          readF32(a0 + 0x20u), readF32(a0 + 0x24u), readF32(a0 + 0x30u),
+          readF32(a0 + 0x34u));
       std::fflush(stdout);
     }
   }
@@ -3325,15 +3361,15 @@ void override_sub_0020A9C8(uint8_t *rdram, R5900Context *ctx,
       };
       const uint32_t a1 = getRegU32(ctx, 5);
       const uint32_t ra = getRegU32(ctx, 31);
-      std::printf("[nfsmw-quadB] #%u a1=0x%08X ra=0x%08X scale=(%.4f,%.4f) off=(%.4f,%.4f) "
-                  "v0=(%.3f,%.3f) v1=(%.3f,%.3f) v2=(%.3f,%.3f) v3=(%.3f,%.3f)\n",
-                  s_cnt, a1, ra,
-                  readF32(0x005AD094u), readF32(0x005AD098u),
-                  readF32(0x005AD09Cu), readF32(0x005AD0A0u),
-                  readF32(a1 + 0x00u), readF32(a1 + 0x04u),
-                  readF32(a1 + 0x10u), readF32(a1 + 0x14u),
-                  readF32(a1 + 0x20u), readF32(a1 + 0x24u),
-                  readF32(a1 + 0x30u), readF32(a1 + 0x34u));
+      std::printf(
+          "[nfsmw-quadB] #%u a1=0x%08X ra=0x%08X scale=(%.4f,%.4f) "
+          "off=(%.4f,%.4f) "
+          "v0=(%.3f,%.3f) v1=(%.3f,%.3f) v2=(%.3f,%.3f) v3=(%.3f,%.3f)\n",
+          s_cnt, a1, ra, readF32(0x005AD094u), readF32(0x005AD098u),
+          readF32(0x005AD09Cu), readF32(0x005AD0A0u), readF32(a1 + 0x00u),
+          readF32(a1 + 0x04u), readF32(a1 + 0x10u), readF32(a1 + 0x14u),
+          readF32(a1 + 0x20u), readF32(a1 + 0x24u), readF32(a1 + 0x30u),
+          readF32(a1 + 0x34u));
       std::fflush(stdout);
     }
   }
@@ -3358,10 +3394,18 @@ void override_sub_0015DED0(uint8_t *rdram, R5900Context *ctx,
   float m00 = 0, m01 = 0, m10 = 0, m11 = 0, m30 = 0, m31 = 0, m32 = 0, m33 = 0;
   if (log) {
     s_cnt++;
-    vx = readF32(a2 + 0); vy = readF32(a2 + 4); vz = readF32(a2 + 8); vw = readF32(a2 + 12);
-    m00 = readF32(a1 + 0x00); m01 = readF32(a1 + 0x04);
-    m10 = readF32(a1 + 0x10); m11 = readF32(a1 + 0x14);
-    m30 = readF32(a1 + 0x30); m31 = readF32(a1 + 0x34); m32 = readF32(a1 + 0x38); m33 = readF32(a1 + 0x3C);
+    vx = readF32(a2 + 0);
+    vy = readF32(a2 + 4);
+    vz = readF32(a2 + 8);
+    vw = readF32(a2 + 12);
+    m00 = readF32(a1 + 0x00);
+    m01 = readF32(a1 + 0x04);
+    m10 = readF32(a1 + 0x10);
+    m11 = readF32(a1 + 0x14);
+    m30 = readF32(a1 + 0x30);
+    m31 = readF32(a1 + 0x34);
+    m32 = readF32(a1 + 0x38);
+    m33 = readF32(a1 + 0x3C);
   }
   ::sub_0015DED0_0x15ded0(rdram, ctx, runtime);
   if (log) {
@@ -3370,10 +3414,9 @@ void override_sub_0015DED0(uint8_t *rdram, R5900Context *ctx,
     std::printf("[nfsmw-vecmat] #%u ra=0x%08X in=(%.3f,%.3f,%.3f,%.3f) "
                 "M0=(%.3f,%.3f) M1=(%.3f,%.3f) M3=(%.3f,%.3f,%.3f,%.3f) "
                 "vf0=(%.1f,%.1f,%.1f,%.1f) -> out=(%.3f,%.3f,%.3f,%.3f)\n",
-                s_cnt, ra, vx, vy, vz, vw,
-                m00, m01, m10, m11, m30, m31, m32, m33,
-                vf0[0], vf0[1], vf0[2], vf0[3],
-                readF32(a0 + 0), readF32(a0 + 4), readF32(a0 + 8), readF32(a0 + 12));
+                s_cnt, ra, vx, vy, vz, vw, m00, m01, m10, m11, m30, m31, m32,
+                m33, vf0[0], vf0[1], vf0[2], vf0[3], readF32(a0 + 0),
+                readF32(a0 + 4), readF32(a0 + 8), readF32(a0 + 12));
     std::fflush(stdout);
   }
 }
@@ -3392,13 +3435,15 @@ void override_sub_002762C0(uint8_t *rdram, R5900Context *ctx,
       };
       const uint32_t a0 = getRegU32(ctx, 4);
       const uint32_t ra = getRegU32(ctx, 31);
-      std::printf("[nfsmw-2762c0] #%u ra=0x%08X a0=0x%08X a2=0x%08X f12..15=(%.3f,%.3f,%.3f,%.3f) "
-                  "M0=(%.3f,%.3f,%.3f) M1=(%.3f,%.3f,%.3f) M3=(%.3f,%.3f,%.3f)\n",
-                  s_cnt, ra, a0, getRegU32(ctx, 6),
-                  ctx->f[12], ctx->f[13], ctx->f[14], ctx->f[15],
-                  readF32(a0 + 0x30), readF32(a0 + 0x34), readF32(a0 + 0x38),
-                  readF32(a0 + 0x40), readF32(a0 + 0x44), readF32(a0 + 0x48),
-                  readF32(a0 + 0x60), readF32(a0 + 0x64), readF32(a0 + 0x68));
+      std::printf(
+          "[nfsmw-2762c0] #%u ra=0x%08X a0=0x%08X a2=0x%08X "
+          "f12..15=(%.3f,%.3f,%.3f,%.3f) "
+          "M0=(%.3f,%.3f,%.3f) M1=(%.3f,%.3f,%.3f) M3=(%.3f,%.3f,%.3f)\n",
+          s_cnt, ra, a0, getRegU32(ctx, 6), ctx->f[12], ctx->f[13], ctx->f[14],
+          ctx->f[15], readF32(a0 + 0x30), readF32(a0 + 0x34),
+          readF32(a0 + 0x38), readF32(a0 + 0x40), readF32(a0 + 0x44),
+          readF32(a0 + 0x48), readF32(a0 + 0x60), readF32(a0 + 0x64),
+          readF32(a0 + 0x68));
       std::fflush(stdout);
     }
   }
@@ -3413,9 +3458,9 @@ void override_sub_001A4900(uint8_t *rdram, R5900Context *ctx,
   const uint32_t callerRa = getRegU32(ctx, 31);
   const float dt = ctx->f[12];
   if (s_feRenderCount <= 20 || s_feRenderCount % 60 == 0) {
-    std::printf(
-        "[nfsmw-fe-render] #%u sub_001A4900 ENTER: ra=0x%08X dt=%.5f 574890=%u\n",
-        s_feRenderCount, callerRa, dt, readGuest32(rdram, 0x00574890u));
+    std::printf("[nfsmw-fe-render] #%u sub_001A4900 ENTER: ra=0x%08X dt=%.5f "
+                "574890=%u\n",
+                s_feRenderCount, callerRa, dt, readGuest32(rdram, 0x00574890u));
     std::fflush(stdout);
   }
   ::sub_001A4900_0x1a4900(rdram, ctx, runtime);
@@ -4208,185 +4253,37 @@ void override_sub_002961D8(uint8_t *rdram, R5900Context *ctx,
   }
 }
 
-// 0x001E9738: Prelude for sub_001E973C (lui $v0, 0x54) in FrontEnd vtable
-// 0x004D2038
-void override_sub_001E9738(uint8_t *rdram, R5900Context *ctx,
+// 0x00267EA0: MW_LS_Splash::NotificationMessage observer (tracks screen state &
+// START transitions)
+void override_sub_00267EA0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
-  static uint32_t s_animCount = 0;
-  s_animCount++;
-  const uint32_t thisPtr = getRegU32(ctx, 4);
-  const uint32_t callerRa = getRegU32(ctx, 31);
-  const uint32_t a1Val = getRegU32(ctx, 5);
-  const float f12Val = ctx->f[12];
-  const uint32_t c1 = (thisPtr && isValidGuestPtr(thisPtr))
-                          ? readGuest32(rdram, thisPtr + 0x7Cu)
-                          : 0;
-  const uint32_t c2 = (thisPtr && isValidGuestPtr(thisPtr))
-                          ? readGuest32(rdram, thisPtr + 0x17Cu)
-                          : 0;
-  const uint32_t arr1 = (thisPtr && isValidGuestPtr(thisPtr))
-                            ? readGuest32(rdram, thisPtr + 0x130u)
-                            : 0;
-  const uint32_t arr2 = (thisPtr && isValidGuestPtr(thisPtr))
-                            ? readGuest32(rdram, thisPtr + 0x13Cu)
-                            : 0;
-
-  if (s_animCount <= 5 || (arr2 == 0u && c2 != 0u) || c2 > 10000u) {
-    std::printf(
-        "[nfsmw-anim] #%u sub_001E9738 ENTER: this=0x%08X ra=0x%08X dt=%.5f "
-        "a1=%u c1=%u(0x%X) arr1=0x%08X c2=%u(0x%X) arr2=0x%08X\n",
-        s_animCount, thisPtr, callerRa, f12Val, a1Val, c1, c1, arr1, c2, c2,
-        arr2);
-  }
-
-  if (s_animCount == 1 && thisPtr && isValidGuestPtr(thisPtr)) {
-    std::printf("[nfsmw-anim] Dump of this=0x%08X:\n", thisPtr);
-    for (uint32_t off = 0; off <= 0x1A0; off += 16) {
-      std::printf("  +0x%03X: %08X %08X %08X %08X\n", off,
-                  readGuest32(rdram, thisPtr + off + 0u),
-                  readGuest32(rdram, thisPtr + off + 4u),
-                  readGuest32(rdram, thisPtr + off + 8u),
-                  readGuest32(rdram, thisPtr + off + 12u));
-    }
-    const uint32_t fpChunk = readGuest32(rdram, thisPtr + 0x54u);
-    if (fpChunk && isValidGuestPtr(fpChunk)) {
-      std::printf("[nfsmw-anim] Dump of fpChunk=0x%08X:\n", fpChunk);
-      for (uint32_t off = 0; off <= 0x80; off += 16) {
-        std::printf("  +0x%03X: %08X %08X %08X %08X\n", off,
-                    readGuest32(rdram, fpChunk + off + 0u),
-                    readGuest32(rdram, fpChunk + off + 4u),
-                    readGuest32(rdram, fpChunk + off + 8u),
-                    readGuest32(rdram, fpChunk + off + 12u));
-      }
-    }
-  }
-
-  // Sanity guards: prevent looping over NULL buffer or executing 16M iterations
-  if (thisPtr && isValidGuestPtr(thisPtr)) {
-    if (arr2 == 0u && c2 != 0u) {
-      std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X arr2=NULL but "
-                  "c2=%u(0x%X) -> resetting c2 to 0!\n",
-                  thisPtr, c2, c2);
-      writeGuest32(rdram, thisPtr + 0x17Cu, 0u);
-    } else if (c2 > 10000u) {
-      std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X excessive c2=%u -> "
-                  "clamping c2 to 0!\n",
-                  thisPtr, c2);
-      writeGuest32(rdram, thisPtr + 0x17Cu, 0u);
-    }
-    if (arr1 == 0u && c1 != 0u) {
-      std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X arr1=NULL but "
-                  "c1=%u(0x%X) -> resetting c1 to 0!\n",
-                  thisPtr, c1, c1);
-      writeGuest32(rdram, thisPtr + 0x7Cu, 0u);
-    } else if (c1 > 10000u) {
-      std::printf("[nfsmw-anim] SANITY FIX: this=0x%08X excessive c1=%u -> "
-                  "clamping c1 to 0!\n",
-                  thisPtr, c1);
-      writeGuest32(rdram, thisPtr + 0x7Cu, 0u);
-    }
-  }
-  std::fflush(stdout);
-
-  setRegS32(ctx, 2, static_cast<int32_t>(0x00540000u));
-  ctx->pc = 0x001E973Cu;
-  ::sub_001E973C_0x1e973c(rdram, ctx, runtime);
-
-  if (s_animCount <= 5) {
-    std::printf("[nfsmw-anim] #%u sub_001E9738 DONE: pc=0x%08X ra=0x%08X\n",
-                s_animCount, ctx->pc, getRegU32(ctx, 31));
+  const uint32_t obj = getRegU32(ctx, 4);
+  const uint32_t msg = getRegU32(ctx, 5);
+  const uint32_t ra = getRegU32(ctx, 31);
+  const uint32_t prev2C =
+      isValidGuestPtr(obj) ? readGuest32(rdram, obj + 0x2Cu) : 0u;
+  static uint32_t s_tickLogs = 0;
+  static uint32_t s_lastLogged2C = 0xFFFFFFFFu;
+  if (msg != 0xC98356BAu || s_tickLogs < 3u || prev2C != s_lastLogged2C) {
+    if (msg == 0xC98356BAu)
+      s_tickLogs++;
+    s_lastLogged2C = prev2C;
+    std::printf("[nfsmw-splash] NotificationMessage ENTER: obj=0x%08X "
+                "msg=0x%08X flag2C=%u timer34=0x%08X clk=0x%08X ra=0x%08X\n",
+                obj, msg, prev2C,
+                isValidGuestPtr(obj) ? readGuest32(rdram, obj + 0x34u) : 0u,
+                readGuest32(rdram, 0x005745B8u), ra);
     std::fflush(stdout);
   }
-}
-
-// 0x001EAD70: FrontEnd vtable 0x004D2038 scalar deleting destructor
-void override_sub_001EAD70(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  const uint32_t a0 = getRegU32(ctx, 4);
-  const uint32_t a1 = getRegU32(ctx, 5);
-  const uint32_t v0 = 0x004D2058u;
-  setRegU32(ctx, 2, v0);
-  setRegU64(ctx, 5, a1 & 1u);
-  writeGuest32(rdram, a0 + 92u, v0);
-  if ((a1 & 1u) != 0) {
-    ctx->pc = 0x003217A0u;
-    ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
-  } else {
-    ctx->pc = getRegU32(ctx, 31);
+  ::sub_00267EA0_0x267ea0(rdram, ctx, runtime);
+  if (ctx->pc == ra && isValidGuestPtr(obj)) {
+    const uint32_t new2C = readGuest32(rdram, obj + 0x2Cu);
+    if (new2C != prev2C) {
+      std::printf("[nfsmw-splash] flag2C changed %u -> %u after msg=0x%08X!\n",
+                  prev2C, new2C, msg);
+      std::fflush(stdout);
+    }
   }
-}
-
-// 0x00140B18: FEng vtable 0x004D4264 scalar deleting destructor
-void override_sub_00140B18(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  const uint32_t a0 = getRegU32(ctx, 4);
-  const uint32_t a1 = getRegU32(ctx, 5);
-  const uint32_t v0 = 0x004C7538u;
-  setRegU32(ctx, 2, v0);
-  setRegU64(ctx, 5, a1 & 1u);
-  writeGuest32(rdram, a0 + 12u, v0);
-  if ((a1 & 1u) != 0) {
-    ctx->pc = 0x003217A0u;
-    ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
-  } else {
-    ctx->pc = getRegU32(ctx, 31);
-  }
-}
-
-// 0x001D5230: FEng vtable 0x004D3704 constant getter (returns 0x00541C58)
-void override_sub_001D5230(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  (void)rdram;
-  (void)runtime;
-  setReturnU32(ctx, 0x00541C58u);
-  ctx->pc = getRegU32(ctx, 31);
-}
-
-// 0x001ED4D0: FEng vtable 0x004D2414 scalar deleting destructor
-void override_sub_001ED4D0(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  const uint32_t a0 = getRegU32(ctx, 4);
-  const uint32_t a1 = getRegU32(ctx, 5);
-  const uint32_t v0 = 0x004D2408u;
-  setRegU32(ctx, 2, v0);
-  setRegU64(ctx, 5, a1 & 1u);
-  writeGuest32(rdram, a0 + 12u, v0);
-  if ((a1 & 1u) != 0) {
-    ctx->pc = 0x003217A0u;
-    ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
-  } else {
-    ctx->pc = getRegU32(ctx, 31);
-  }
-}
-
-// 0x001EE8B0: FEng vtable 0x004D429C scalar deleting destructor
-void override_sub_001EE8B0(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  const uint32_t a0 = getRegU32(ctx, 4);
-  const uint32_t a1 = getRegU32(ctx, 5);
-  const uint32_t v0 = 0x004D4290u;
-  setRegU32(ctx, 2, v0);
-  setRegU64(ctx, 5, a1 & 1u);
-  writeGuest32(rdram, a0 + 12u, v0);
-  if ((a1 & 1u) != 0) {
-    ctx->pc = 0x003217A0u;
-    ::sub_003217A0_0x3217a0(rdram, ctx, runtime);
-  } else {
-    ctx->pc = getRegU32(ctx, 31);
-  }
-}
-
-// 0x001F0CF0: FEng capacity growth calculation
-void override_sub_001F0CF0(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  (void)runtime;
-  const uint32_t a0 = getRegU32(ctx, 4);
-  const uint32_t a1 = getRegU32(ctx, 5);
-  const uint32_t cur = readGuest32(rdram, a0 + 4u);
-  const uint32_t next = cur + ((cur + 1u) >> 1);
-  const uint32_t result = (next < a1) ? a1 : next;
-  setReturnU32(ctx, result);
-  ctx->pc = getRegU32(ctx, 31);
 }
 
 // 0x0048EF10: SoundDriverSetup / RegisterDevice
@@ -4975,14 +4872,16 @@ void override_sub_00497BC8(uint8_t *rdram, R5900Context *ctx,
         writeGuest32(rdram, t1 + 0x0Cu, 1u); // return success
         writeGuest32(rdram, t1 + 0x14u, 0x005CD600u + port * 0x100u);
       } else {
-        // Other commands: INIT(16), END(15), SET_MAIN_MODE(2), etc.
+        // Other commands: INIT(16), END(15), SET_MAIN_MODE(6), SET_ACT(8),
+        // ENTER_PRESS_MODE(10), etc. Read offsets vary (+0x0C/+0x10/+0x14).
         writeGuest32(rdram, t1 + 0x0Cu, 1u);
+        writeGuest32(rdram, t1 + 0x10u, 1u);
+        writeGuest32(rdram, t1 + 0x14u, 1u);
       }
     }
     if (s_bc8Count <= 20 || (s_bc8Count % 60) == 0) {
-      std::printf("[nfsmw-pad] SIF RPC port=%u cmd=%u -> success (ra=0x%08X)\n",
-                  port, cmd, ra);
-      std::fflush(stdout);
+      NFSMW_LOG("[nfsmw-pad] SIF RPC port=%u cmd=%u -> success (ra=0x%08X)\n",
+                port, cmd, ra);
     }
     setReturnS32(ctx, 0);
     ctx->pc = ra;
@@ -5236,8 +5135,9 @@ void override_sub_00162258(uint8_t *rdram, R5900Context *ctx,
   }
 
   // NFSMW-Port: Real sub_00162258 (0x162394..0x1623B4) also encodes alignment
-  // inside poolIdx/allocFlags ($a3) as ((poolIdx >> 6) & 0x1FFC), defaulting to 16.
-  // Respect both explicit $a2 alignment and allocFlags alignment (needed for 128B-aligned .LZC/.TPK bundles).
+  // inside poolIdx/allocFlags ($a3) as ((poolIdx >> 6) & 0x1FFC), defaulting
+  // to 16. Respect both explicit $a2 alignment and allocFlags alignment (needed
+  // for 128B-aligned .LZC/.TPK bundles).
   const uint32_t flagAlign = (poolIdx >> 6u) & 0x1FFCu;
   if (flagAlign > align) {
     align = flagAlign;
@@ -6164,32 +6064,6 @@ void override_sub_0031A2B0(uint8_t *rdram, R5900Context *ctx,
   }
 }
 
-// Embedded leaf stubs inside sub_00327AF0 (0x00327AF0..0x00327B50):
-// 0x00327B40: jr $ra; daddu $v0, $zero, $zero
-void override_sub_00327B40(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  (void)rdram;
-  (void)runtime;
-  setReturnU32(ctx, 0u);
-  ctx->pc = getRegU32(ctx, 31);
-}
-
-// 0x00327B48: jr $ra; daddu $v0, $a0, $zero
-void override_sub_00327B48(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  (void)rdram;
-  (void)runtime;
-  setReturnU32(ctx, getRegU32(ctx, 4));
-  ctx->pc = getRegU32(ctx, 31);
-}
-
-// 0x00327CA0: j func_319D40 (unsplit thunk inside sub_00327C98)
-void override_sub_00327CA0(uint8_t *rdram, R5900Context *ctx,
-                           PS2Runtime *runtime) {
-  ctx->pc = 0x00319D40u;
-  ::sub_00319C40_0x319c40(rdram, ctx, runtime);
-}
-
 // 0x003146C0: Decrement refcount/field at +0x2C (unsplit leaf inside
 // sub_003145D8)
 void override_sub_003146C0(uint8_t *rdram, R5900Context *ctx,
@@ -6532,7 +6406,7 @@ void override_sub_00296480(uint8_t *rdram, R5900Context *ctx,
 
   ::sub_00296480_0x296480(rdram, ctx, runtime);
 
-  if (ctx->pc < 0x00100000u || ctx->pc >= 0x00500000u) {
+  if (ctx->pc < 0x00100000u || ctx->pc >= 0x00540000u) {
     ctx->pc = saved_ra;
     setRegU32(ctx, 29, saved_sp);
   }
@@ -6559,7 +6433,7 @@ void override_sub_002436D8(uint8_t *rdram, R5900Context *ctx,
 
   ::sub_002436D8_0x2436d8(rdram, ctx, runtime);
 
-  if (ctx->pc < 0x00100000u || ctx->pc >= 0x00500000u) {
+  if (ctx->pc < 0x00100000u || ctx->pc >= 0x00540000u) {
     ctx->pc = saved_ra;
     setRegU32(ctx, 29, saved_sp);
   }
@@ -6587,7 +6461,7 @@ void override_sub_00243730(uint8_t *rdram, R5900Context *ctx,
 
   ::sub_00243730_0x243730(rdram, ctx, runtime);
 
-  if (ctx->pc < 0x00100000u || ctx->pc >= 0x00500000u) {
+  if (ctx->pc < 0x00100000u || ctx->pc >= 0x00540000u) {
     ctx->pc = saved_ra;
     setRegU32(ctx, 29, saved_sp);
   }
@@ -7104,14 +6978,6 @@ void override_sub_004907C4(uint8_t *rdram, R5900Context *ctx,
   }
   setRegU32(ctx, 3, 1000u);
   ::sub_004907B8_0x4907b8(rdram, ctx, runtime);
-}
-
-// Leaf stub returning 1 (e.g. 0x00328450 inside RealFile host0 vtable block)
-void override_ret1(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
-  (void)rdram;
-  (void)runtime;
-  setReturnU32(ctx, 1u);
-  ctx->pc = getRegU32(ctx, 31);
 }
 
 // 0x001F1AF0: Container search (guards against uninitialized circular sentinel
@@ -8233,6 +8099,568 @@ void override_sub_001AA318(uint8_t *rdram, R5900Context *ctx,
   ctx->pc = getRegU32(ctx, 31);
 }
 
+// Sanitize circular doubly-linked free-list at pool + 4 before allocator/free walks
+static void sanitizePoolFreeList(uint8_t *rdram, uint32_t pool) {
+  if (!isValidGuestPtr(pool)) {
+    return;
+  }
+  const uint32_t sentinel = pool + 4u;
+  const uint32_t head = readGuest32(rdram, sentinel);
+  if (head == 0u || !isValidGuestPtr(head)) {
+    writeGuest32(rdram, sentinel, sentinel);
+    writeGuest32(rdram, sentinel + 4u, sentinel);
+    return;
+  }
+  uint32_t prev = sentinel;
+  uint32_t curr = head;
+  constexpr uint32_t kMaxWalk = 65536u;
+  for (uint32_t step = 0u; curr != sentinel && step < kMaxWalk; ++step) {
+    if (!isValidGuestPtr(curr)) {
+      writeGuest32(rdram, prev, sentinel);
+      writeGuest32(rdram, sentinel + 4u, prev);
+      return;
+    }
+    const uint32_t currPrev = readGuest32(rdram, curr + 4u);
+    if (currPrev == 0u || !isValidGuestPtr(currPrev)) {
+      writeGuest32(rdram, curr + 4u, prev);
+    }
+    const uint32_t next = readGuest32(rdram, curr);
+    if (next == 0u || next == curr || !isValidGuestPtr(next) ||
+        step + 1u == kMaxWalk) {
+      writeGuest32(rdram, curr, sentinel);
+      writeGuest32(rdram, sentinel + 4u, curr);
+      return;
+    }
+    prev = curr;
+    curr = next;
+  }
+}
+
+// 0x00161058: Pool free with free-list integrity guard and debug fill bounds check
+void override_sub_00161058(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  switch (ctx->pc) {
+  case 0x0016108Cu:
+    goto label_16108c;
+  case 0x001610B4u:
+    goto label_1610b4;
+  case 0x001611BCu:
+    goto label_1611bc;
+  case 0x001611D0u:
+    goto label_1611d0;
+  default:
+    break;
+  }
+
+  {
+    const uint32_t sp = getRegU32(ctx, 29) - 0x50u;
+    setRegU32(ctx, 29, sp);
+    writeGuest64(rdram, sp + 0x20u, GPR_U64(ctx, 18)); // $s2
+    writeGuest64(rdram, sp + 0x10u, GPR_U64(ctx, 17)); // $s1
+    const uint32_t a1 = getRegU32(ctx, 5);
+    const uint32_t a2 = getRegU32(ctx, 6);
+    setRegU64(ctx, 18, a1);                            // $s2 = block
+    writeGuest64(rdram, sp + 0x00u, GPR_U64(ctx, 16)); // $s0
+    setRegU64(ctx, 17, a2);                            // $s1 = size
+    writeGuest64(rdram, sp + 0x40u, GPR_U64(ctx, 31)); // $ra
+    const uint32_t a0 = getRegU32(ctx, 4);
+    setRegU64(ctx, 16, a0);                            // $s0 = pool
+    writeGuest64(rdram, sp + 0x30u, GPR_U64(ctx, 19)); // $s3
+
+    if (a2 == 0u) {
+      const uint64_t ret_ra = readGuest64(rdram, sp + 0x40u);
+      setRegU64(ctx, 31, ret_ra);
+      setRegU64(ctx, 19, readGuest64(rdram, sp + 0x30u));
+      setRegU64(ctx, 18, readGuest64(rdram, sp + 0x20u));
+      setRegU64(ctx, 17, readGuest64(rdram, sp + 0x10u));
+      setRegU64(ctx, 16, readGuest64(rdram, sp + 0x00u));
+      setRegU32(ctx, 29, sp + 0x50u);
+      ctx->pc = static_cast<uint32_t>(ret_ra);
+      return;
+    }
+
+    const uint32_t s3 = a0 + 0x40u;
+    setRegU64(ctx, 19, s3);
+    setRegU64(ctx, 4, s3);
+    setRegU32(ctx, 31, 0x0016108Cu);
+    ctx->pc = 0x0015B758u;
+    if (!runtime->dispatchGuestBranch(rdram, ctx, 0x0015B758u, 0x00161084u,
+                                      0x0016108Cu,
+                                      PS2Runtime::GuestBranchKind::DirectCall,
+                                      "JAL")) {
+      return;
+    }
+  }
+
+label_16108c:
+  {
+    const uint32_t s0 = getRegU32(ctx, 16);
+    sanitizePoolFreeList(rdram, s0);
+    if (readGuest32(rdram, 0x005396B0u) != 0u &&
+        readGuest32(rdram, s0 + 0x3Cu) != 0u) {
+      setRegU64(ctx, 4, GPR_U64(ctx, 16));
+      setRegU64(ctx, 5, GPR_U64(ctx, 18));
+      setRegU64(ctx, 6, GPR_U64(ctx, 17));
+      setRegU32(ctx, 31, 0x001610B4u);
+      ctx->pc = 0x00161C18u;
+      if (!runtime->dispatchGuestBranch(rdram, ctx, 0x00161C18u, 0x001610ACu,
+                                        0x001610B4u,
+                                        PS2Runtime::GuestBranchKind::DirectCall,
+                                        "JAL")) {
+        return;
+      }
+    }
+  }
+
+label_1610b4:
+  {
+    const uint32_t s0 = getRegU32(ctx, 16);
+    const uint32_t s1 = getRegU32(ctx, 17);
+    const uint32_t s2 = getRegU32(ctx, 18);
+    const uint32_t s3 = getRegU32(ctx, 19);
+    const uint32_t sentinel = s0 + 4u;
+
+    uint32_t v1 = s2;
+    uint32_t a1 = readGuest32(rdram, sentinel);
+    writeGuest32(rdram, v1 + 12u, 0x44443333u);
+    writeGuest32(rdram, v1 + 8u, s1);
+
+    uint32_t t1 = readGuest32(rdram, s0 + 0x38u);
+    const uint32_t a2 = s1;
+    v1 += 0x10u;
+
+    if (a1 != sentinel && !(v1 < a1)) {
+      a1 = readGuest32(rdram, a1);
+      for (uint32_t step = 0u;
+           a1 != sentinel && !(s2 < a1) && step < 65536u; ++step) {
+        const uint32_t next = readGuest32(rdram, a1);
+        if (next == 0u || next == a1 || !isValidGuestPtr(next)) {
+          a1 = sentinel;
+          break;
+        }
+        a1 = next;
+      }
+    }
+
+    uint32_t v0 = readGuest32(rdram, a1 + 4u);
+    uint32_t t0 = s2 + a2;
+    uint32_t a0 = t0;
+    const uint32_t a3 = v1;
+
+    writeGuest32(rdram, v0, s2);
+    writeGuest32(rdram, a1 + 4u, s2);
+    writeGuest32(rdram, s2 + 4u, v0);
+    writeGuest32(rdram, s2, a1);
+
+    if (t0 == a1) {
+      const uint32_t nextPrev = readGuest32(rdram, a0 + 4u);
+      t0 += 0x10u;
+      const uint32_t nextSize = readGuest32(rdram, a0 + 8u);
+      const uint32_t nextNext = readGuest32(rdram, a0);
+      writeGuest32(rdram, nextPrev, nextNext);
+      writeGuest32(rdram, nextNext + 4u, nextPrev);
+      writeGuest32(rdram, s2 + 8u, a2 + nextSize);
+    }
+
+    a0 = readGuest32(rdram, s2 + 4u);
+    const uint32_t prevSize = readGuest32(rdram, a0 + 8u);
+    if (a0 + prevSize == s2) {
+      const uint32_t curSize = readGuest32(rdram, s2 + 8u);
+      const uint32_t curNext = readGuest32(rdram, s2);
+      writeGuest32(rdram, a0, curNext);
+      writeGuest32(rdram, curNext + 4u, a0);
+      writeGuest32(rdram, a0 + 8u, prevSize + curSize);
+    }
+
+    if (t1 != 0u) {
+      const uint32_t fillSize = t0 - a3;
+      if (fillSize > 0u && fillSize <= 0x01000000u && isValidGuestPtr(a3)) {
+        const bool useCountFill = (readGuest32(rdram, 0x005396A8u) != 0u);
+        setRegU64(ctx, 4, a3);
+        setRegU64(ctx, 5, useCountFill ? (ctx->cop0_count & 0xFFu) : 0xEEu);
+        setRegU64(ctx, 6, fillSize);
+        const uint32_t retPc = useCountFill ? 0x001611BCu : 0x001611D0u;
+        const uint32_t callPc = useCountFill ? 0x001611B4u : 0x001611C8u;
+        setRegU32(ctx, 31, retPc);
+        ctx->pc = 0x0015E070u;
+        if (!runtime->dispatchGuestBranch(rdram, ctx, 0x0015E070u, callPc, retPc,
+                                          PS2Runtime::GuestBranchKind::DirectCall,
+                                          "JAL")) {
+          return;
+        }
+      }
+    }
+    setRegU64(ctx, 4, s3);
+  }
+  goto label_1611d4;
+
+label_1611bc:
+label_1611d0:
+  setRegU64(ctx, 4, GPR_U64(ctx, 19));
+
+label_1611d4:
+  {
+    const uint32_t sp = getRegU32(ctx, 29);
+    const uint64_t ret_ra = readGuest64(rdram, sp + 0x40u);
+    setRegU64(ctx, 31, ret_ra);
+    setRegU64(ctx, 19, readGuest64(rdram, sp + 0x30u));
+    setRegU64(ctx, 18, readGuest64(rdram, sp + 0x20u));
+    setRegU64(ctx, 17, readGuest64(rdram, sp + 0x10u));
+    setRegU64(ctx, 16, readGuest64(rdram, sp + 0x00u));
+    setRegU32(ctx, 29, sp + 0x50u);
+    ctx->pc = 0x0015B760u;
+    override_sub_00490D38(rdram, ctx, runtime);
+    return;
+  }
+}
+
+// 0x00161210: Pool allocator with free-list integrity guard
+void override_sub_00161210(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  if (ctx->pc == 0u || ctx->pc == 0x00161210u) {
+    sanitizePoolFreeList(rdram, getRegU32(ctx, 4));
+  } else if (ctx->pc == 0x00161274u) {
+    sanitizePoolFreeList(rdram, getRegU32(ctx, 19)); // $s3 = pool
+  }
+  ::sub_00161210_0x161210(rdram, ctx, runtime);
+}
+
+// 0x002BAEB8: Attrib::Vault init with fast-boot hardware delay loop bypass
+void override_sub_002BAEB8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  auto callDirect = [&](uint32_t target, uint32_t callPc, uint32_t retPc) -> bool {
+    setRegU32(ctx, 31, retPc);
+    ctx->pc = target;
+    return runtime->dispatchGuestBranch(rdram, ctx, target, callPc, retPc,
+                                        PS2Runtime::GuestBranchKind::DirectCall,
+                                        "JAL");
+  };
+
+  switch (ctx->pc) {
+  case 0x002BAEDCu:
+    goto label_2baedc;
+  case 0x002BAEECu:
+    goto label_2baeec;
+  case 0x002BAEFCu:
+    goto label_2baefc;
+  case 0x002BAF0Cu:
+    goto label_2baf0c;
+  case 0x002BAF18u:
+    goto label_2baf18;
+  case 0x002BAF24u:
+    goto label_2baf24;
+  case 0x002BAF34u:
+    goto label_2baf34;
+  case 0x002BAF3Cu:
+    goto label_2baf3c;
+  case 0x002BAF6Cu:
+    goto label_2baf6c;
+  case 0x002BAF7Cu:
+    goto label_2baf7c;
+  case 0x002BAF90u:
+    goto label_2baf90;
+  case 0x002BAF9Cu:
+    goto label_2baf9c;
+  case 0x002BAFA8u:
+    goto label_2bafa8;
+  case 0x002BAFB4u:
+    goto label_2bafb4;
+  case 0x002BAFBCu:
+    goto label_2bafbc;
+  case 0x002BAFC4u:
+    goto label_2bafc4;
+  case 0x002BAFCCu:
+    goto label_2bafcc;
+  case 0x002BAFD4u:
+    goto label_2bafd4;
+  case 0x002BAFDCu:
+    goto label_2bafdc;
+  case 0x002BAFE4u:
+    goto label_2bafe4;
+  case 0x002BAFECu:
+    goto label_2bafec;
+  default:
+    break;
+  }
+
+  {
+    const uint32_t sp = getRegU32(ctx, 29) - 0xC0u;
+    setRegU32(ctx, 29, sp);
+    writeGuest64(rdram, sp + 0xA0u, GPR_U64(ctx, 18)); // $s2
+    writeGuest64(rdram, sp + 0x90u, GPR_U64(ctx, 17)); // $s1
+    const uint32_t s2 = getRegU32(ctx, 4);
+    setRegU64(ctx, 18, s2);                            // $s2 = a0
+    writeGuest64(rdram, sp + 0x80u, GPR_U64(ctx, 16)); // $s0
+    writeGuest64(rdram, sp + 0xB0u, GPR_U64(ctx, 31)); // $ra
+    setRegU64(ctx, 4, sp);
+    setRegU64(ctx, 5, readGuest32(rdram, s2 + 0x30u));
+    if (!callDirect(0x00162C20u, 0x002BAED4u, 0x002BAEDCu)) {
+      return;
+    }
+  }
+label_2baedc:
+  setRegU64(ctx, 4, getRegU32(ctx, 29));
+  setRegU64(ctx, 5, 0x004E4F20u);
+  if (!callDirect(0x00163528u, 0x002BAEE4u, 0x002BAEECu)) {
+    return;
+  }
+label_2baeec:
+  setRegU64(ctx, 4, getRegU32(ctx, 2));
+  setRegU64(ctx, 5, 0x004E4F28u);
+  if (!callDirect(0x00162C20u, 0x002BAEF4u, 0x002BAEFCu)) {
+    return;
+  }
+label_2baefc:
+  setRegU64(ctx, 4, getRegU32(ctx, 29));
+  setRegU64(ctx, 5, 0u);
+  setRegU64(ctx, 6, 0u);
+  if (!callDirect(0x0031C048u, 0x002BAF04u, 0x002BAF0Cu)) {
+    return;
+  }
+label_2baf0c:
+  setRegU64(ctx, 17, getRegU32(ctx, 2)); // $s1 = $v0
+  setRegU64(ctx, 4, getRegU32(ctx, 17));
+  if (!callDirect(0x0031F8A8u, 0x002BAF10u, 0x002BAF18u)) {
+    return;
+  }
+label_2baf18:
+  setRegU64(ctx, 4, readGuest32(rdram, getRegU32(ctx, 17) + 8u));
+  setRegU64(ctx, 5, 0x1040u);
+  if (!callDirect(0x00162230u, 0x002BAF1Cu, 0x002BAF24u)) {
+    return;
+  }
+label_2baf24:
+  setRegU64(ctx, 16, getRegU32(ctx, 2)); // $s0 = $v0
+  setRegU64(ctx, 4, getRegU32(ctx, 17));
+  setRegU64(ctx, 5, getRegU32(ctx, 16));
+  if (!callDirect(0x0031F9C0u, 0x002BAF2Cu, 0x002BAF34u)) {
+    return;
+  }
+label_2baf34:
+  setRegU64(ctx, 4, getRegU32(ctx, 17));
+  if (!callDirect(0x00162500u, 0x002BAF34u, 0x002BAF3Cu)) {
+    return;
+  }
+label_2baf3c:
+  // NFSMW-Port: Store vault header pointer ($s0 -> 0x44($s2)) and skip nop delay loop
+  writeGuest32(rdram, getRegU32(ctx, 18) + 0x44u, getRegU32(ctx, 16));
+  setRegU64(ctx, 4, readGuest32(rdram, getRegU32(ctx, 18) + 0x6Cu));
+  if (!callDirect(0x001507E8u, 0x002BAF64u, 0x002BAF6Cu)) {
+    return;
+  }
+label_2baf6c:
+  setRegU64(ctx, 16, SLL32(getRegU32(ctx, 2), 14)); // $s0 = $v0 << 14
+  setRegU64(ctx, 4, getRegU32(ctx, 16));
+  setRegU64(ctx, 5, 0x40u);
+  if (!callDirect(0x00162230u, 0x002BAF74u, 0x002BAF7Cu)) {
+    return;
+  }
+label_2baf7c:
+  {
+    const uint32_t s2 = getRegU32(ctx, 18);
+    const uint32_t v0 = getRegU32(ctx, 2);
+    writeGuest32(rdram, s2 + 0x80u, v0);
+    setRegU64(ctx, 4, readGuest32(rdram, s2 + 0x6Cu));
+    setRegU64(ctx, 5, v0);
+    setRegU64(ctx, 6, getRegU32(ctx, 16));
+    if (!callDirect(0x001504F8u, 0x002BAF88u, 0x002BAF90u)) {
+      return;
+    }
+  }
+label_2baf90:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  setRegU64(ctx, 5, readGuest32(rdram, getRegU32(ctx, 18) + 0x44u));
+  if (!callDirect(0x002BB088u, 0x002BAF94u, 0x002BAF9Cu)) {
+    return;
+  }
+label_2baf9c:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  setRegU64(ctx, 5, readGuest32(rdram, getRegU32(ctx, 18) + 0x44u));
+  if (!callDirect(0x002BB4E8u, 0x002BAFA0u, 0x002BAFA8u)) {
+    return;
+  }
+label_2bafa8:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  setRegU64(ctx, 5, readGuest32(rdram, getRegU32(ctx, 18) + 0x44u));
+  if (!callDirect(0x002BB520u, 0x002BAFACu, 0x002BAFB4u)) {
+    return;
+  }
+label_2bafb4:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002BB5F0u, 0x002BAFB4u, 0x002BAFBCu)) {
+    return;
+  }
+label_2bafbc:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002BB950u, 0x002BAFBCu, 0x002BAFC4u)) {
+    return;
+  }
+label_2bafc4:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002C19A8u, 0x002BAFC4u, 0x002BAFCCu)) {
+    return;
+  }
+label_2bafcc:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002C1DC0u, 0x002BAFCCu, 0x002BAFD4u)) {
+    return;
+  }
+label_2bafd4:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002C0AF0u, 0x002BAFD4u, 0x002BAFDCu)) {
+    return;
+  }
+label_2bafdc:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002C0D20u, 0x002BAFDCu, 0x002BAFE4u)) {
+    return;
+  }
+label_2bafe4:
+  setRegU64(ctx, 4, getRegU32(ctx, 18));
+  if (!callDirect(0x002C0EC0u, 0x002BAFE4u, 0x002BAFECu)) {
+    return;
+  }
+label_2bafec:
+  {
+    const uint32_t sp = getRegU32(ctx, 29);
+    const uint64_t ret_ra = readGuest64(rdram, sp + 0xB0u);
+    setRegU64(ctx, 31, ret_ra);
+    setRegU64(ctx, 18, readGuest64(rdram, sp + 0xA0u));
+    setRegU64(ctx, 17, readGuest64(rdram, sp + 0x90u));
+    setRegU64(ctx, 16, readGuest64(rdram, sp + 0x80u));
+    setRegU32(ctx, 29, sp + 0xC0u);
+    ctx->pc = static_cast<uint32_t>(ret_ra);
+  }
+}
+
+// 0x0015A760: Event notification with poisoned/dead observer callback guard
+void override_sub_0015A760(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  switch (ctx->pc) {
+  case 0x0015A7A0u:
+    goto label_15a7a0;
+  case 0x0015A7ACu:
+    goto label_15a7ac;
+  case 0x0015A7E4u:
+    goto label_15a7e4;
+  default:
+    break;
+  }
+
+  {
+    const uint32_t sp = getRegU32(ctx, 29) - 0x50u;
+    setRegU32(ctx, 29, sp);
+    writeGuest64(rdram, sp + 0x10u, GPR_U64(ctx, 17)); // $s1
+    writeGuest64(rdram, sp + 0x40u, GPR_U64(ctx, 31)); // $ra
+    const uint32_t s1 = getRegU32(ctx, 4);
+    setRegU64(ctx, 17, s1);                            // $s1 = a0
+    writeGuest64(rdram, sp + 0x30u, GPR_U64(ctx, 19)); // $s3
+    writeGuest64(rdram, sp + 0x20u, GPR_U64(ctx, 18)); // $s2
+    writeGuest64(rdram, sp + 0x00u, GPR_U64(ctx, 16)); // $s0
+
+    if (readGuest16(rdram, s1 + 4u) != 0u) {
+      const uint64_t ret_ra = readGuest64(rdram, sp + 0x40u);
+      setRegU64(ctx, 31, ret_ra);
+      setRegU64(ctx, 19, readGuest64(rdram, sp + 0x30u));
+      setRegU64(ctx, 18, readGuest64(rdram, sp + 0x20u));
+      setRegU64(ctx, 17, readGuest64(rdram, sp + 0x10u));
+      setRegU64(ctx, 16, readGuest64(rdram, sp + 0x00u));
+      setRegU32(ctx, 29, sp + 0x50u);
+      ctx->pc = static_cast<uint32_t>(ret_ra);
+      return;
+    }
+
+    const uint16_t flags6 = readGuest16(rdram, s1 + 6u);
+    setRegU64(ctx, 4, readGuest32(rdram, 0x00538694u));
+    setRegU64(ctx, 5, flags6 & 0x7FFFu);
+    setRegU64(ctx, 18, 0u); // $s2 = 0
+    setRegU32(ctx, 31, 0x0015A7A0u);
+    ctx->pc = 0x00153DB8u;
+    if (!runtime->dispatchGuestBranch(rdram, ctx, 0x00153DB8u, 0x0015A798u,
+                                      0x0015A7A0u,
+                                      PS2Runtime::GuestBranchKind::DirectCall,
+                                      "JAL")) {
+      return;
+    }
+  }
+
+label_15a7a0:
+  setRegU64(ctx, 19, readGuest32(rdram, getRegU32(ctx, 2) + 0x10u)); // $s3
+  setRegU64(ctx, 4, GPR_U64(ctx, 17));
+  setRegU32(ctx, 31, 0x0015A7ACu);
+  ctx->pc = 0x0015AB30u;
+  if (!runtime->dispatchGuestBranch(rdram, ctx, 0x0015AB30u, 0x0015A7A4u,
+                                    0x0015A7ACu,
+                                    PS2Runtime::GuestBranchKind::DirectCall,
+                                    "JAL")) {
+    return;
+  }
+
+label_15a7ac:
+  {
+    const uint32_t s1 = getRegU32(ctx, 17);
+    const uint32_t v0 = getRegU32(ctx, 2) + 8u;
+    setRegU64(ctx, 2, v0);
+    setRegU64(ctx, 16, s1 + v0); // $s0 = s1 + v0 + 8
+    const uint16_t count = readGuest16(rdram, s1 + 2u);
+    if (count == 0u) {
+      goto label_15a7f4;
+    }
+  }
+
+  for (;;) {
+    {
+      const uint32_t s3 = getRegU32(ctx, 19);
+      const uint32_t s2 = getRegU32(ctx, 18) + 1u;
+      const uint32_t s0 = getRegU32(ctx, 16);
+      setRegU64(ctx, 18, s2);
+      setRegU64(ctx, 16, s0 + 4u);
+
+      if (isValidGuestPtr(s3)) {
+        const uint32_t vtable = readGuest32(rdram, s3);
+        if (isValidGuestPtr(vtable)) {
+          const uint32_t jumpTarget = readGuest32(rdram, vtable + 0x24u);
+          if (jumpTarget >= 0x00100000u && jumpTarget < 0x02000000u &&
+              jumpTarget != 0x22222222u && runtime->hasFunction(jumpTarget)) {
+            const int32_t thisAdj =
+                static_cast<int16_t>(readGuest16(rdram, vtable + 0x20u));
+            setRegU64(ctx, 5, readGuest32(rdram, s0));
+            setRegU64(ctx, 4, s3 + static_cast<uint32_t>(thisAdj));
+            setRegU32(ctx, 31, 0x0015A7E4u);
+            ctx->pc = jumpTarget;
+            if (!runtime->dispatchGuestBranch(
+                    rdram, ctx, jumpTarget, 0x0015A7DCu, 0x0015A7E4u,
+                    PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+              return;
+            }
+          }
+        }
+      }
+    }
+
+  label_15a7e4:
+    const uint32_t s1 = getRegU32(ctx, 17);
+    const uint32_t s2 = getRegU32(ctx, 18);
+    const uint16_t count = readGuest16(rdram, s1 + 2u);
+    if (s2 >= count) {
+      break;
+    }
+  }
+
+label_15a7f4:
+  {
+    const uint32_t sp = getRegU32(ctx, 29);
+    const uint64_t ret_ra = readGuest64(rdram, sp + 0x40u);
+    setRegU64(ctx, 31, ret_ra);
+    setRegU64(ctx, 19, readGuest64(rdram, sp + 0x30u));
+    setRegU64(ctx, 18, readGuest64(rdram, sp + 0x20u));
+    setRegU64(ctx, 17, readGuest64(rdram, sp + 0x10u));
+    setRegU64(ctx, 16, readGuest64(rdram, sp + 0x00u));
+    setRegU32(ctx, 29, sp + 0x50u);
+    ctx->pc = static_cast<uint32_t>(ret_ra);
+  }
+}
+
 // 0x00160FA0: Inline pool helper from sub_00160E98 tail -> sub_00161058
 void override_sub_00160FA0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
@@ -8247,7 +8675,7 @@ void override_sub_00160FA0(uint8_t *rdram, R5900Context *ctx,
   setRegU32(ctx, 3, v1); // v1 = v1 + t0
   writeGuest32(rdram, a0 + 0x24u, v1);
   ctx->pc = 0x00161058u;
-  ::sub_00161058_0x161058(rdram, ctx, runtime);
+  override_sub_00161058(rdram, ctx, runtime);
 }
 
 // 0x00162AA8: Memory pool manager init bridge (sub_00162AA8 -> sub_00161F70 ->
@@ -8744,7 +9172,7 @@ void override_sub_00164E38(uint8_t *rdram, R5900Context *ctx,
   ctx->pc = getRegU32(ctx, 31);
 }
 
-// 0x00315EA8: Jump bridge -> sub_0031A8D8 at 0x31A908
+// 0x00315EA8: Null-guard wrapper -> native sub_0031A908
 void override_sub_00315EA8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   if (getRegU32(ctx, 4) == 0u) {
@@ -8759,7 +9187,7 @@ void override_sub_00315EA8(uint8_t *rdram, R5900Context *ctx,
     return;
   }
   ctx->pc = 0x0031A908u;
-  ::sub_0031A8D8_0x31a8d8(rdram, ctx, runtime);
+  ::sub_0031A908_0x31a908(rdram, ctx, runtime);
 }
 
 // 0x00327CB0: Sort comparator (objA->field_0x1C >= objB->field_0x1C)
@@ -9776,8 +10204,8 @@ void applyNfsOverrides(PS2Runtime &runtime) {
                            override_memcpy); // Sony SDK bcopy/memcpy variant
   runtime.registerFunction(0x004A6808u, override_strcat);
   runtime.registerFunction(0x004A6C24u, override_strcpy);
-  runtime.registerFunction(0x004A6AD8u, override_strncpy);
-  runtime.registerFunction(0x004A73C8u, override_strlen);
+  runtime.registerFunction(0x004A6AD8u, override_strcmp); // strcmp (was mistakenly override_strncpy!)
+  // 0x004A73C8 runs natively (Sony newlib fflush(FILE*), NOT strlen!)
   runtime.registerFunction(0x004A6D3Cu, override_strlen);
   runtime.registerFunction(0x004A6938u, override_strchr);
 
@@ -9943,12 +10371,13 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x002088A8u, override_sub_002088A8);
   runtime.registerFunction(0x002082E0u, override_sub_002082E0);
   runtime.registerFunction(0x00208350u, override_sub_00208350);
-  runtime.registerFunction(0x00494540u,
-                           override_sub_00494540); // scePadPortOpen (DualShock 2)
+  runtime.registerFunction(
+      0x00494540u,
+      override_sub_00494540); // scePadPortOpen (DualShock 2)
   runtime.registerFunction(0x00494840u,
                            override_sub_00494840); // scePadRead (DualShock 2)
   runtime.registerFunction(
-      0x004947E0u, override_sub_004947E0); // scePadGetState (DualShock 2)
+      0x004947E0u, override_sub_004947E0); // padGetDmaStr (DualShock 2 DMA)
   // 0x002085A0 runs natively
   runtime.registerFunction(0x005488F0u, override_stub_005488F0);
   runtime.registerFunction(0x00313490u, override_sub_00313490);
@@ -10047,8 +10476,12 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x001A9CC8u, override_sub_001A9F58);
   runtime.registerFunction(0x001A9CE0u, override_sub_001AA318);
 
-  // Memory pool & thread synchronization bridges
+  // Memory pool, vault init, event notify & thread synchronization bridges
   runtime.registerFunction(0x00160FA0u, override_sub_00160FA0);
+  runtime.registerFunction(0x00161058u, override_sub_00161058);
+  runtime.registerFunction(0x00161210u, override_sub_00161210);
+  runtime.registerFunction(0x002BAEB8u, override_sub_002BAEB8);
+  runtime.registerFunction(0x0015A760u, override_sub_0015A760);
   runtime.registerFunction(0x00161F70u, override_sub_00161F70);
   runtime.registerFunction(0x00162AA8u, override_sub_00162AA8);
   // runtime.registerFunction(0x0027B520u, override_sub_0027B520);
@@ -10110,10 +10543,7 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x003146C0u, override_sub_003146C0);
   runtime.registerFunction(0x00316760u, override_sub_00316760);
   runtime.registerFunction(0x0031A9F0u, override_sub_0048D7F8);
-  runtime.registerFunction(0x00327A08u, override_sub_00327B40);
-  runtime.registerFunction(0x00327B40u, override_sub_00327B40);
-  runtime.registerFunction(0x00327B48u, override_sub_00327B48);
-  runtime.registerFunction(0x00327CA0u, override_sub_00327CA0);
+  // 0x00327A08 / 0x00327B40 / 0x00327B48: cleanly split in funcmap.csv, run natively in C++
   runtime.registerFunction(0x00327DB0u, override_sub_00327DB0);
   runtime.registerFunction(0x0048C818u, override_sub_0048C818);
   runtime.registerFunction(0x0048D638u, override_sub_0048D638);
@@ -10125,15 +10555,7 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x0048C490u, override_sub_0048C490);
   runtime.registerFunction(0x0048E8C8u, override_sub_0048E8C8);
 
-  // Packed leaf/branch targets inside sub_00328420 (RealFile host0 driver
-  // vtable)
-  runtime.registerFunction(0x00328428u, override_sub_00327B40);
-  runtime.registerFunction(0x00328430u, override_sub_00327B40);
-  runtime.registerFunction(0x00328438u, override_sub_00327B40);
-  runtime.registerFunction(0x00328440u, override_sub_00327B40);
-  runtime.registerFunction(0x00328448u, override_sub_00327B40);
-  runtime.registerFunction(0x00328450u, override_ret1);
-  runtime.registerFunction(0x00328458u, ::sub_00328420_0x328420);
+  // 0x00328428..0x00328458 are cleanly split in funcmap.csv and run natively
 
   // FrontEnd Screen Creators & Boot Flow Diagnostics
   runtime.registerFunction(0x00317CA0u, override_sub_00317CA0);
@@ -10167,38 +10589,11 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x0027B838u, override_sub_0027B838);
   runtime.registerFunction(0x002961D8u, override_sub_002961D8);
 
-  // FrontEnd vtable 0x004D2038 missing targets
+  // FrontEnd render & Splash state observer
   runtime.registerFunction(0x001A4900u, override_sub_001A4900);
-  runtime.registerFunction(0x001E9738u, override_sub_001E9738);
-  runtime.registerFunction(0x001E973Cu, override_sub_001E9738);
-  runtime.registerFunction(0x001EAD70u, override_sub_001EAD70);
-  runtime.registerFunction(0x001EEAE8u, override_sub_001A9F58);
-  runtime.registerFunction(0x001F0B60u, override_sub_001A9F58);
-
-  // Additional FrontEnd vtable leaf overrides
-  runtime.registerFunction(0x00140B18u, override_sub_00140B18);
-  runtime.registerFunction(0x001D5230u, override_sub_001D5230);
-  runtime.registerFunction(0x001ED4D0u, override_sub_001ED4D0);
-  runtime.registerFunction(0x001EE8B0u, override_sub_001EE8B0);
-  runtime.registerFunction(0x001F0CF0u, override_sub_001F0CF0);
-
-  // FrontEnd no-op virtual methods (jr $ra)
-  runtime.registerFunction(0x001EF3B0u, override_sub_001A9F58);
-  runtime.registerFunction(0x001EF5F8u, override_sub_001A9F58);
-  runtime.registerFunction(0x001EF678u, override_sub_001A9F58);
-  runtime.registerFunction(0x001EF690u, override_sub_001A9F58);
-  runtime.registerFunction(0x001EF7A8u, override_sub_001A9F58);
-  runtime.registerFunction(0x001EF8D0u, override_sub_001A9F58);
-  runtime.registerFunction(0x001F04B0u, override_sub_001A9F58);
-  runtime.registerFunction(0x001F0BF0u, override_sub_001A9F58);
+  runtime.registerFunction(0x00267EA0u, override_sub_00267EA0);
   runtime.registerFunction(0x001F892Cu, override_sub_001A9F58);
   runtime.registerFunction(0x001F8934u, override_sub_001A9F58);
-  runtime.registerFunction(0x001FDA1Cu, override_sub_001A9F58);
-  runtime.registerFunction(0x001FDA24u, override_sub_001A9F58);
-  runtime.registerFunction(0x001FDA2Cu, override_sub_001A9F58);
-  runtime.registerFunction(0x001FDA34u, override_sub_001A9F58);
-  runtime.registerFunction(0x001FDA3Cu, override_sub_001A9F58);
-  runtime.registerFunction(0x001FDA44u, override_sub_001A9F58);
   runtime.registerFunction(0x00510C98u, override_sub_00510C98);
   runtime.registerFunction(0x001F42D8u, override_sub_001F42D8);
 }

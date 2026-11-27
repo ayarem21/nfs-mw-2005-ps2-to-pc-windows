@@ -39,6 +39,10 @@ namespace nfsmw
     void override_sub_00153F28(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_0015A078(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_0015AB48(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+
+    // Pool Allocator & Vault Init Overrides (for direct C++ tail-call redirection)
+    void override_sub_00161058(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_002BAEB8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
 }
 
 // Global systematic diagnostic macros

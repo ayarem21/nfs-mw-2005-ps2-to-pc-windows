@@ -851,4 +851,33 @@
 - Дослідити перехід із `MW_LS_Splash.fng` (`sub_00267EA0` / `0xC98356BA` / перевірка `*(s0 + 0x2C)` та таймера `*(0x5745B8)`) до `MainMenu.fng` після завершення вступного таймера/події START.
 - Глобальний аудит розрізання вбудованих vtable-методів та прологів у [`config/funcmap.csv`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/config/funcmap.csv) (`0x001E9738`, `0x001EAD70`, `0x00140B18`, `0x001D5230` тощо), щоб замінити C++ дублікати нативно перекомпільованими функціями.
 
+---
+
+### [27.11.2026] Вирішення блокера вводу (`MW_LS_Splash.fng` → `MainMenu.fng`) та завершення очищення Phase 3.5
+
+**1. Розслідування та виправлення конвеєра вводу (`0x004A6AD8` `strcmp` / `0x004A73C8` `fflush`):**
+- **Симптом:** `scePadRead` успішно передавав натискання `START` (`0x0800`), проте `InputMapping::ctor` (`0x003004B8`) будував `nodes=0`, а `HandleJoy` (`0x0023FD50`) залишав чергу дій порожньою (`qBefore=0`, `mask=0x0000`).
+- **Першопричина:** Аудит libc-оверрайдів у [`nfs_overrides.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/src/nfs_overrides.cpp) виявив, що `0x004A6AD8` (реально `strcmp(s1, s2)`) було помилково зареєстровано як `override_strncpy`, а Sony newlib `fflush(FILE*)` (`0x004A73C8`) — як `override_strlen`. Під час сортування таблиці 138 рядків дій (`0x004EA1D8+`) через `qsort` у `sub_002A3F90` із компаратором `sub_002A3F60 -> jal 0x4A6AD8` кожне порівняння копіювало 8 байтів (`"ACTION_F"`) у сусідні рядки, спотворюючи таблицю `0x00572500`, через що `InputMapping` не знаходив жодного атрибуту в `0x0061C2E0`.
+- **Виправлення:** Замінено `override_strncpy` на коректний `override_strcmp` (`0x004A6AD8u`), видалено хибну реєстрацію `0x004A73C8u`. `InputMapping::ctor` будує **56 вузлів**, `HandleJoy` приймає дії й виставляє `mask=0x0085`, `MW_LS_Splash.fng` переводить `flag2C: 0 -> 1`, а `BootFlow` пропускає `MC_Main.fng` і відкриває **`MainMenu.fng`**.
+
+**2. Завершення Phase 3.5 Cleanup ([`compilar.ps1`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/scripts/compilar.ps1), [`nfs_overrides.cpp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/src/nfs_overrides.cpp), [`nfs_overrides.h`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/src/nfs_overrides.h)):**
+- Повністю вилучено всі 4 regex-ін'єкції коду зі скрипту збірки [`compilar.ps1`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/scripts/compilar.ps1) та замінено їх чистими pre-emption safe реалізаціями в C++:
+  - `sanitizePoolFreeList` + `override_sub_00161058` (з перенаправленням прямого tail-call у `$mutexRedirects` та оновленим викликом у `override_sub_00160FA0`).
+  - `override_sub_00161210` (санітизація free-list на вході та після `0x15B758` у `0x161274`; чиста копія у `$runner`).
+  - `override_sub_002BAEB8` (обхід циклу апаратної затримки `0x2BAF48..0x2BAF5C` у C++ з перенаправленням через `$mutexRedirects`).
+  - `override_sub_0015A760` (перевірка валідності `$s3` / vtable / `jumpTarget` у циклі `JALR`; чиста копія у `$runner`).
+- Вилучено зайві заглушки `override_sub_00327B40`, `override_sub_00327B48`, мертвий `override_ret1` та їх реєстрації (`0x00327A08u`, `0x00327B40u`, `0x00327B48u`) — усі три адреси чисто розрізані в `funcmap.csv` і виконуються нативно.
+- Вилучено тимчасові трасери (`override_sub_00492A38`, `00303C58`, `0023FD50`, `00242F98`, `003004B8`, `002967D8`), переведено логи `scePadPortOpen` / `SIF RPC` під макрос `NFSMW_LOG`.
+
+**Результати контрольної верифікації (`compilar.ps1` + `ejecutar.ps1 -Segundos 125`):**
+- Збірка `ps2EntryRunner.exe` завершилась з кодом `0` без помилок.
+- Прогін завершився з кодом `0`; [`ejecutar_err.log`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/logs/ejecutar_err.log) містить лише штатний рядок `[SetupHeap]`.
+- У [`ejecutar.log`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/logs/ejecutar.log) зафіксовано чистий перехід `MW_LS_Splash.fng` → `SKIPPING 'MC_Main.fng'` → `PushScreen 'MainMenu.fng'` → `FindLoadedFng MATCHED 'MainMenu.fng' -> returning pkg=0x060E06B0`, активний цикл рендеру (`frame #1380`, `nb1=185445`) без жодного `[nfsmw-pad]`/`[nfsmw-fe-in]` спаму чи `missing-target`.
+- [`frame_latest.bmp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/logs/frame_latest.bmp) відображає автентичний 3D фон головного меню BMW M3 GTR.
+
+**Наступний крок:**
+- Перевірити рендер 2D UI пунктів `MainMenu.fng` поверх 3D фону та додати генерацію аналогових байтів тиску (`0xFF`) для лицьових кнопок DualShock 2 (`Cross` тощо) у `updateNfsPadData` для навігації по меню.
+- Продовжити аудит вбудованих vtable/прологів у [`funcmap.csv`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/nfs-mw-pc/config/funcmap.csv).
+
+
 

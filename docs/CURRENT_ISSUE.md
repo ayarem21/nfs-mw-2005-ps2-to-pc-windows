@@ -1,25 +1,26 @@
-# Поточний стан і задача: Перехід з `MW_LS_Splash.fng` до `MainMenu.fng` + очищення `funcmap.csv`
+# Поточний стан і задача: Інтерактивне головне меню (`MainMenu.fng`) + очищення `funcmap.csv`
 
-> Оновлено: 2026-11-26 | Останній прогін: `logs/ejecutar.log` (150с, `tick=8760`, `frame #288`)
+> Оновлено: 2026-11-27 | Останній прогін: `logs/ejecutar.log` (125с, `frame #1380`, `pkg=0x060E06B0`)
 
 ---
 
-## Попередній блокер ВИРІШЕНО ✅ (`MW_LS_Splash.fng` повністю рендериться)
+## Попередній блокер та Phase 3.5 ВИРІШЕНО ✅ (`MW_LS_Splash.fng` → `MainMenu.fng`)
 
-Усі системні причини темного екрана, синіх смуг (`nb=114688`), 16-байтного текстурного шуму на заставці BMW M3 GTR та зависання `sub_001E8710` усунуто:
-- ✅ **128-байтне вирівнювання в `MemoryPool::Allocate`** (`(allocFlags >> 6) & 0x1FFC` у `nfs_overrides.cpp`): `FRONTB.LZC` вирівняно за `0x06348400`, завдяки чому CLUT та текстура BMW M3 GTR декодуються без зсуву.
-- ✅ **Нативний MixMap (`sub_001E7A08`)**: прибрано застарілі заглушки та небезпечний Big-Endian byteswap у `MemoryPool::Allocate`; `MAPOUTPUT.mxb` ініціалізується нативно без зависання в `sub_001E8710`.
-- ✅ **GS PSM tracking (`knownFramePsmByFbp[512]`) + ISA/Runtime виправлення**: оформлено чисті патчі [`patches/ps2recomp-gs-framebuffer-fallback.patch`](../patches/ps2recomp-gs-framebuffer-fallback.patch) та [`patches/ps2recomp-isa-and-runtime-fixes.patch`](../patches/ps2recomp-isa-and-runtime-fixes.patch).
-- ✅ Верифіковані кадри: `frame_2..180.bmp` (логотип *Need for Speed Most Wanted*, `nb=33010`), `frame_210.bmp` (`nb=0`, без синіх смуг), `frame_238..latest.bmp` (чіткий BMW M3 GTR `MW_LS_Splash.fng`, `nb=185370`).
+- ✅ **Виправлено конвеєр вводу (`0x004A6AD8` / `0x004A73C8`):** Замінено хибний `override_strncpy` на `override_strcmp` за адресою `0x004A6AD8` та прибрано хибний оверрайд `override_strlen` із Sony newlib `fflush` (`0x004A73C8`). Таблиця дій `0x00572500` більше не пошкоджується під час `qsort`, `InputMapping::ctor` будує 56 вузлів, `START` (`0x0800`) розблоковує `MW_LS_Splash.fng` і відкриває **`MainMenu.fng`** (`pkg=0x060E06B0`).
+- ✅ **Завершено Phase 3.5 (`compilar.ps1` + `nfs_overrides.cpp`):**
+  - Усі 4 regex-ін'єкції зі скрипту збірки перенесено у чисті C++ оверрайди (`override_sub_00161058`, `override_sub_00161210`, `override_sub_002BAEB8`, `override_sub_0015A760`).
+  - Видалено мертві/надлишкові заглушки (`override_sub_00327B40`, `override_sub_00327B48`, `override_ret1`; `0x00327A08`/`B40`/`B48` працюють нативно) та тимчасові `[nfsmw-pad]`/`[nfsmw-fe-in]` трасери.
+- ✅ Верифіковано 125-секундним прогоном: чистий [`ejecutar_err.log`](../logs/ejecutar_err.log), `frame #1380` (`nb1=185445`), у [`frame_latest.bmp`](../logs/frame_latest.bmp) рендериться 3D BMW M3 GTR фон головного меню.
 
 ---
 
 ## Активна задача
 
-1. **Глобальне розрізання вбудованих vtable/прологів у `config/funcmap.csv`:**
-   - Прибрати обхідні C++ дублікати (`0x001E9738`, `0x001EAD70`, `0x00140B18`, `0x001D5230`, `0x001ED4D0`, `0x001EE8B0`, `0x001F0CF0` тощо) шляхом коректного розрізання границь функцій у `funcmap.csv`.
-2. **Перехід `MW_LS_Splash.fng` → `MainMenu.fng`:**
-   - Дослідити умову готовності в [`sub_00267EA0`](../../nfsport/generado/sub_00267EA0_0x267ea0.cpp) (`*(s0 + 0x2C)`, таймер `*(0x5745B8)`, події START/CROSS) та перевірити перехід до головного меню.
+1. **Навігація та 2D FEng інтерфейс `MainMenu.fng`:**
+   - Перевірити рендер 2D UI пунктів головного меню поверх 3D фону в `MainMenu.fng`.
+   - Додати синтез байтів аналогового натиску (`0xFF`) у буфері DualShock 2 (`updateNfsPadData`) для лицьових кнопок (`Cross` / `Circle` / `Triangle` / `Square`), оскільки у таблиці `0x4ECED0` вони мають `type=1`.
+2. **Глобальне розрізання вбудованих vtable/прологів у `config/funcmap.csv`:**
+   - Продовжити аудит функцій на кшталт `0x001E9738`, `0x001EAD70`, `0x00140B18`, `0x001D5230`, `0x001ED4D0`, `0x001EE8B0`, `0x001F0CF0` для заміни C++ дублікатів нативно перекомпільованим кодом.
 
 ---
 
