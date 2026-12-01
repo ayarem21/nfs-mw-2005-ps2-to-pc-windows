@@ -1,0 +1,155 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 4c3f641..ad5e63e 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -229,8 +241,11 @@ private:
+     uint32_t m_hostPresentationSourceFbp = 0;
+     bool m_hostPresentationUsedPreferred = false;
+     bool m_hasHostPresentationFrame = false;
++    PresentationFrame m_committedFlipFrame{};
++    bool m_hasCommittedFlipFrame = false;
+     uint64_t m_nativeImageUploadCount = 0;
+     uint64_t m_nativePackedGIFPacketCount = 0;
++    uint32_t m_pendingImageBytes = 0;
+ 
+     static constexpr size_t kDebugHistoryCapacity = 512;
+     std::array<GSDebugHistoryEntry, kDebugHistoryCapacity> m_debugHistory{};
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9281d5f..3634527 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -173,7 +176,10 @@ void GS::reset()
+         m_hostPresentationDisplayFbp = 0u;
+         m_hostPresentationSourceFbp = 0u;
+         m_hostPresentationUsedPreferred = false;
++        m_latchedPresentation = {};
+         m_hasHostPresentationFrame = false;
++        m_committedFlipFrame = {};
++        m_hasCommittedFlipFrame = false;
+     }
+ 
+     m_debugHistoryWrite = 0;
+@@ -518,15 +524,72 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+     request.vsyncTick = m_privRegs->vsyncTick.load(std::memory_order_acquire);
+     request.contextFrames[0] = m_ctx[0].frame;
+     request.contextFrames[1] = m_ctx[1].frame;
++    request.knownFramePsmByFbp = m_knownFramePsmByFbp;
+     request.preferredSource = m_preferredDisplaySourceFrame;
+     request.preferredDestFbp = m_preferredDisplayDestFbp;
+     request.hasPreferredSource = m_hasPreferredDisplaySource;
+     return request;
+ }
+ 
++// NFSMW-Port: A queued flip can present a second frame on the same GS page.
++// Without a queued flip, require a change of an enabled display buffer's FBP.
++void GS::submitDisplayFlip(bool queued, const std::function<void()> &apply)
++{
++    uint64_t newFlipId = 0u;
++    GSPresentationRequest request{};
++    {
++        std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++        const uint64_t oldDispfb1 = m_privRegs ? m_privRegs->dispfb1 : 0u;
++        const uint64_t oldDispfb2 = m_privRegs ? m_privRegs->dispfb2 : 0u;
++        apply();
++        if (!m_privRegs)
++            return;
++
++        const uint64_t enabled = m_privRegs->pmode & 3u;
++        const bool pageChanged =
++            ((enabled & 1u) && ((oldDispfb1 ^ m_privRegs->dispfb1) & 0x1ffu)) ||
++            ((enabled & 2u) && ((oldDispfb2 ^ m_privRegs->dispfb2) & 0x1ffu));
++        if (enabled && (queued || pageChanged))
++        {
++            m_flipDisplayRegisters = {enabled, m_privRegs->dispfb1, m_privRegs->dispfb2};
++            newFlipId = m_displayFlipId.fetch_add(1u, std::memory_order_relaxed) + 1u;
++            if (m_backend)
++                request = buildPresentationRequestUnlocked();
++        }
++    }
++
++    if (newFlipId == 0u)
++        return;
++
++    PresentationFrame committedFrame{};
++    {
++        std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
++        if (m_backend)
++        {
++            m_backend->Flush();
++            m_backend->Sync(GSSyncReason::Presentation);
++            committedFrame = m_backend->Present(request);
++        }
++    }
++
++    if (static_cast<bool>(committedFrame))
++    {
++        committedFrame.presentation.id = newFlipId;
++        std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
++        m_committedFlipFrame = std::move(committedFrame);
++        m_hasCommittedFlipFrame = true;
++    }
++}
++
++uint64_t GS::displayFlipId() const
++{
++    return m_displayFlipId.load(std::memory_order_relaxed);
++}
++
+ void GS::latchHostPresentationFrame()
+ {
+     GSPresentationRequest request{};
++    uint64_t flipId = 0;
+     {
+         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+         if (!m_backend || !m_privRegs)
+@@ -534,10 +597,50 @@ void GS::latchHostPresentationFrame()
+             std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+             m_hostPresentationFrame.clear();
+             m_hasHostPresentationFrame = false;
++            m_committedFlipFrame = {};
++            m_hasCommittedFlipFrame = false;
+             m_hostPresentationWidth = m_hostPresentationHeight = 0u;
++            m_latchedPresentation = {};
+             return;
+         }
+         request = buildPresentationRequestUnlocked();
++        if (m_flipDisplayRegisters ==
++            std::array<uint64_t, 3>{request.pmode & 3u, request.dispfb1, request.dispfb2})
++            flipId = displayFlipId();
++    }
++
++    // NFSMW-Port: Prefer the immutable frame packet captured at the completed flip boundary.
++    {
++        bool latchedCommitted = false;
++        uint32_t committedDisplayFbp = 0u;
++        uint32_t committedSourceFbp = 0u;
++        uint32_t committedWidth = 0u;
++        uint32_t committedHeight = 0u;
++        bool committedUsedPreferred = false;
++        {
++            std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
++            if (m_hasCommittedFlipFrame && static_cast<bool>(m_committedFlipFrame))
++            {
++                m_latchedPresentation = m_committedFlipFrame.presentation;
++                m_latchedPresentation.field =
++                    (request.smode2 & 1u) ? static_cast<int>(request.vsyncTick & 1u) : -1;
++                m_hostPresentationFrame = m_committedFlipFrame.pixels;
++                m_hostPresentationWidth = committedWidth = m_committedFlipFrame.width;
++                m_hostPresentationHeight = committedHeight = m_committedFlipFrame.height;
++                m_hostPresentationDisplayFbp = committedDisplayFbp = m_committedFlipFrame.displayFbp;
++                m_hostPresentationSourceFbp = committedSourceFbp = m_committedFlipFrame.sourceFbp;
++                m_hostPresentationUsedPreferred = committedUsedPreferred = m_committedFlipFrame.usedPreferred;
++                m_hasHostPresentationFrame = true;
++                latchedCommitted = true;
++            }
++        }
++        if (latchedCommitted)
++        {
++            std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++            recordPresentDebugEventUnlocked(
++                committedDisplayFbp, committedSourceFbp, committedWidth, committedHeight, committedUsedPreferred);
++            return;
++        }
+     }
+ 
+     PresentationFrame frame{};

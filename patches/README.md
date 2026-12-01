@@ -18,6 +18,12 @@ This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation,
 
 `ps2recomp-vu1-hot-block-22d0.patch` додає нативний виконавець гарячого циклу VU1 `0x22D0–0x2620` (107 пар, 109 циклів на ітерацію з урахуванням 2-циклового stall на `0x2538`) із побайтною перевіркою мікрокоду та виправляє пропущене присвоєння `res[component] = static_cast<float>(exact);` в `applyFmacOp`. Містить 1:1 порівняльний тест у `ps2_vu1_tests.cpp`.
 
+`ps2recomp-gs-committed-frame-packet.patch` фіксує незмінний `PresentationFrame` із `flipId` у `GS::submitDisplayFlip` на завершеній межі кадру й публікує його в `GS::latchHostPresentationFrame` зі збереженням `id` між парним і непарним PAL-полями.
+
+`ps2recomp-vu1-hot-block-1f50.patch` додає нативний виконавець гарячого циклу VU1 `0x1F50–0x2178` (70 пар, 79 циклів на ітерацію з урахуванням 9 stall-циклів) із побайтною перевіркою мікрокоду, передачею відкладеного запису `vf11` на вході й черги прапорців на виході, та 1:1 тестом у `ps2_vu1_tests.cpp`.
+
+`ps2recomp-vu1-hot-block-1c58.patch` додає аналогічний нативний виконавець для гарячого циклу VU1 `0x1C58–0x1DD8` (49 пар, 51 цикл на ітерацію) із 1:1 тестом у `ps2_vu1_tests.cpp`.
+
 ## Patch Guidelines:
 1. **One patch per topic/subsystem** (e.g., `ps2recomp-nfs-vblank.patch`, `ps2recomp-nfs-cdvd.patch`).
 2. Patches are generated against the pinned PS2Recomp commit:
