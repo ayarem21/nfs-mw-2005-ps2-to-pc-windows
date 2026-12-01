@@ -1,39 +1,32 @@
 # PS2Recomp Patches for Need for Speed: Most Wanted
 
-This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation, GS, timings, DMA buffers, etc.) that are applied during the build process.
+This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation, GS, timings, DMA buffers, etc.) applied in explicit order during the build process (`scripts/compilar.ps1`) against pinned commit `e563698`.
 
-`ps2recomp-gs-sprite-fractional-uv.patch` зберігає чотири дробові біти координат UV (формат GS 10.4) під час малювання текстурованих спрайтів із `FST=1`. Регресійний тест `Textured sprites retain half-texel FST coordinates` задає координати (0,5; 0,5) і перевіряє колір центру першого текселя через кешований і прямий семплери.
+## Applied Patch Order
 
-`ps2recomp-video-standard-vblank.patch` uses the guest `SetGsCrt` mode to select the PAL or NTSC VBlank period. With `NFSMW_PERF=1`, `[perf:sched]` reports the configured period and cumulative VBlank count.
+1. `ps2recomp-fast-link.patch` — вимикає `/GL`, `/LTCG` та `/OPT:ICF` у `ReleaseMode.cmake` для швидкого лінкування.
+2. `ps2recomp-incremental-codegen.patch` — інкрементальна генерація C++ у `ps2_recompiler.cpp` зі збереженням часових міток.
+3. `ps2recomp-disc-layout.patch` — `.disc_layout` і LBA-обслуговування секторів для `sceCdRead`.
+4. `ps2recomp-vfs-stdio.patch` — маршрутизація `stdout`/`stderr` у `ps2_vfs.cpp`.
+5. `ps2recomp-vif1-image-stream.patch` — обробка розбитих `IMAGE`-потоків у `ps2_vif1_interpreter.cpp`.
+6. `ps2recomp-mmi-shuffle.patch` — виправлення `PEXEW`/`PEXEH`/`PEXCW` у `mmi_translation_helpers.cpp` і `ps2_runtime_macros.h`.
+7. `ps2recomp-isa-and-runtime-fixes.patch` — системні виправлення ISA й рантайму (`COP1_S_SQRT`, `MMI_PSLLH/PSRLH/PSRAH`, `PADDUH/PSUBUH`, `PSLLVW/PSRLVW/PSRAVW`, `PABSW/PABSH`, VU0 `VRNEXT/VSQI/VSQD`, 31-bit `rand()`, `FE_TONEAREST` у `finishXgkick`).
+8. `ps2recomp-ram-128mb.patch` — розширення гостьової RDRAM до 128 МБ із перенесенням стека.
+9. `ps2recomp-cop0-count.patch` — коректне просування `COP0 Count` у `ps2_runtime.cpp`.
+10. `ps2recomp-sparse-function-table.patch` — розріджена таблиця оверрайдів поза щільним діапазоном у `ps2_runtime.cpp`.
+11. `ps2recomp-video-standard-vblank.patch` — вибір періоду VBlank (PAL 20 000 мкс / NTSC 16 683 мкс) після `SetGsCrt` та батчинг таймерів в `EeScheduler`.
+12. `ps2recomp-window-present-profile.patch` — діагностика `[perf:present]`, `[perf:frame-id]`, `[perf:vu1]`, `[perf:ee]`, `[guest-branch]` у `ps2_runtime.cpp`.
+13. `ps2recomp-gs-cpu-opt.patch` — оптимізації `GSCpuBackend` та `GSMem` (`DecodedTexCache`, `BandPool`, `FastMode`, `COLCLAMP`, `PageTable*`, дробові UV спрайтів із `FST=1`).
+14. `ps2recomp-gs-committed-frame-packet.patch` — `knownFramePsmByFbp`, `m_displayFlipId`, незмінний `PresentationFrame` на завершеній межі кадру (`submitDisplayFlip` / `latchHostPresentationFrame`), лічильники `[perf:gs-flip]` і тести `ps2_gs_tests.cpp`.
+15. `ps2recomp-vu1-lower-jr-hazard.patch` — виправлення pipeline hazard `ISUB + JR/JALR` у `ps2_vu1_lower.cpp` (`m_state.vi[is]`).
+16. `ps2recomp-vu1-interpreter-base.patch` — оптимізації петлі `VU1Interpreter` (`ps2_vu1_detail.h`, `ps2_vu1_upper.cpp`, `ps2_vu1_core.cpp`), маска готовності `VI`, `[verify:vu1]`, `NFSMW_VU1_PAIR_PROFILE`, `NFSMW_VU1_CAPTURE_DIR` та виправлення `normalizeFmacExactResult` / `applyFmacOp`.
+17. `ps2recomp-vu1-hot-blocks-menu.patch` — нативні прискорювачі 7 гарячих ділянок `MainMenu.fng` (`0x22D0`, `0x1F50`, `0x1C58`, `0x1778`, `0x0F90`, `0x1348`, `0x14A0`), 1:1 тести у `ps2_vu1_tests.cpp` та маловитратне профілювання `NFSMW_VU1_PROFILE=1` / перемикач `NFSMW_VU1_HOT_BLOCKS`.
 
-`ps2recomp-vu1-vi-mask.patch` reduces integer register scanning in the VU interpreter while preserving the readiness checks and existing register write order.
+## Experimental (not in default build)
 
-`ps2recomp-window-present-profile.patch` adds `[perf:present]` under `NFSMW_PERF=1`. It reports host presentations and pixel changes separately. Pixel-identical guest frames count as unchanged, and multiple guest frames can be coalesced before presentation.
-
-`ps2recomp-window-present-frame-id.patch` передає ID завершеного flip і парність scanout до `EndDrawing`. Під `NFSMW_PERF=1` звіт розрізняє нові ID, повтори, пропуски та покази без прив’язки до кадру. Конвеєр застосовує цей патч після патчів GS і профілю показу.
-
-`ps2recomp-vu1-pair-profile.patch` adds an opt-in sampled timing breakdown for VU1 instruction pairs under `NFSMW_VU1_PAIR_PROFILE=1`.
-
-`ps2recomp-vu1-program-capture.patch` зберігає точні 16 КіБ завантаженої мікропрограми для вибіркових запусків VU1 із `PC=0x0000`, адреси виконаних пар та контекст TOP/ITOP. Увімкнення через `ejecutar.ps1 -RecordRun -Vu1Capture`. Дані залишаються в локальному архіві прогону.
-
-`ps2recomp-vu1-hot-block-22d0.patch` додає нативний виконавець гарячого циклу VU1 `0x22D0–0x2620` (107 пар, 109 циклів на ітерацію з урахуванням 2-циклового stall на `0x2538`) із побайтною перевіркою мікрокоду та виправляє пропущене присвоєння `res[component] = static_cast<float>(exact);` в `applyFmacOp`. Містить 1:1 порівняльний тест у `ps2_vu1_tests.cpp`.
-
-`ps2recomp-gs-committed-frame-packet.patch` фіксує незмінний `PresentationFrame` із `flipId` у `GS::submitDisplayFlip` на завершеній межі кадру й публікує його в `GS::latchHostPresentationFrame` зі збереженням `id` між парним і непарним PAL-полями.
-
-`ps2recomp-vu1-hot-block-1f50.patch` додає нативний виконавець гарячого циклу VU1 `0x1F50–0x2178` (70 пар, 79 циклів на ітерацію з урахуванням 9 stall-циклів) із побайтною перевіркою мікрокоду, передачею відкладеного запису `vf11` на вході й черги прапорців на виході, та 1:1 тестом у `ps2_vu1_tests.cpp`.
-
-`ps2recomp-vu1-hot-block-1c58.patch` додає аналогічний нативний виконавець для гарячого циклу VU1 `0x1C58–0x1DD8` (49 пар, 51 цикл на ітерацію) із 1:1 тестом у `ps2_vu1_tests.cpp`.
-
-`ps2recomp-vu1-hot-block-1778.patch` додає нативний виконавець для гарячого циклу VU1 `0x1778–0x1910` (52 пари, 52 цикли на ітерацію) із прийомом відкладених `vf4/5/6` на вході та 1:1 тестом у `ps2_vu1_tests.cpp`.
+- `experimental/ps2_vu1_jit.h` — збережений прототип x86-64 JIT базових блоків VU1 (вилучений із базової збірки до завершення профілювання та A/B порівняння).
 
 ## Patch Guidelines:
-1. **One patch per topic/subsystem** (e.g., `ps2recomp-nfs-vblank.patch`, `ps2recomp-nfs-cdvd.patch`).
-2. Patches are generated against the pinned PS2Recomp commit:
-   ```powershell
-   git -C PS2Recomp diff > patches\ps2recomp-xxx.patch
-   ```
-3. Patches are automatically applied in `scripts/compilar.ps1` via:
-   ```powershell
-   git -C PS2Recomp apply --ignore-whitespace patches\ps2recomp-xxx.patch
-   ```
-4. All code changes inside patches must be tagged with a comment: `// NFSMW-Port: <description>`.
+1. **One patch per topic/subsystem** (e.g., `ps2recomp-nfs-vblank.patch`).
+2. Every patch must apply cleanly via `git apply --ignore-whitespace` in the explicit order defined in `scripts/compilar.ps1`.
+3. All code changes inside patches must be tagged with a comment: `// NFSMW-Port: <description>`.

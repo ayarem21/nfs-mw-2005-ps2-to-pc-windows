@@ -1,24 +1,118 @@
 diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-index 4c3f641..ad5e63e 100644
+index 4c3f641..33bfbdb 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-@@ -229,8 +241,11 @@ private:
+@@ -2,8 +2,10 @@
+ #define PS2_GS_FRONTEND_H
+ 
+ #include <array>
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
++#include <functional>
+ #include <memory>
+ #include <mutex>
+ #include <vector>
+@@ -129,13 +131,17 @@ public:
+     bool isDebugHistoryPaused() const;
+     void setDebugHistoryPaused(bool paused);
+     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
++    // NFSMW-Port: Group the guest display register writes and ID publication.
++    void submitDisplayFlip(bool queued, const std::function<void()> &apply);
++    uint64_t displayFlipId() const;
+     void latchHostPresentationFrame();
+     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+                                           uint32_t &outWidth,
+                                           uint32_t &outHeight,
+                                           uint32_t *outDisplayFbp = nullptr,
+                                           uint32_t *outSourceFbp = nullptr,
+-                                          bool *outUsedPreferred = nullptr) const;
++                                          bool *outUsedPreferred = nullptr,
++                                          GSFramePresentation *outPresentation = nullptr) const;
+     bool clearFramebufferContext(uint32_t contextIndex, uint32_t rgba);
+     bool clearActiveFramebuffer(uint32_t rgba);
+     uint64_t nativeImageUploadCount() const { return m_nativeImageUploadCount; }
+@@ -222,6 +228,12 @@ private:
+     GSFrameReg m_preferredDisplaySourceFrame{};
+     uint32_t m_preferredDisplayDestFbp = 0;
+     bool m_hasPreferredDisplaySource = false;
++    // NFSMW-Port: Tracks the actual PSM drawn/cleared into each VRAM page (fbp)
++    std::array<uint8_t, 512> m_knownFramePsmByFbp{};
++    // NFSMW-Port: Flip state uses m_stateMutex. Latched metadata uses m_presentationMutex.
++    std::atomic<uint64_t> m_displayFlipId{0};
++    std::array<uint64_t, 3> m_flipDisplayRegisters{};
++    GSFramePresentation m_latchedPresentation{};
+     std::vector<uint8_t> m_hostPresentationFrame;
+     uint32_t m_hostPresentationWidth = 0;
+     uint32_t m_hostPresentationHeight = 0;
+@@ -229,8 +241,12 @@ private:
      uint32_t m_hostPresentationSourceFbp = 0;
      bool m_hostPresentationUsedPreferred = false;
      bool m_hasHostPresentationFrame = false;
 +    PresentationFrame m_committedFlipFrame{};
 +    bool m_hasCommittedFlipFrame = false;
++    bool m_committedFlipPresented = false;
      uint64_t m_nativeImageUploadCount = 0;
      uint64_t m_nativePackedGIFPacketCount = 0;
 +    uint32_t m_pendingImageBytes = 0;
  
      static constexpr size_t kDebugHistoryCapacity = 512;
      std::array<GSDebugHistoryEntry, kDebugHistoryCapacity> m_debugHistory{};
+diff --git a/ps2xRuntime/include/runtime/gs/gs_types.h b/ps2xRuntime/include/runtime/gs/gs_types.h
+index 836a3ff..e2449e5 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_types.h
++++ b/ps2xRuntime/include/runtime/gs/gs_types.h
+@@ -285,11 +285,20 @@ struct GSPresentationRequest
+     uint64_t bgcolor = 0;
+     uint64_t vsyncTick = 0;
+     GSFrameReg contextFrames[2]{};
++    // NFSMW-Port: Last known FRAME PSM per VRAM page (0xFF = unknown)
++    std::array<uint8_t, 512> knownFramePsmByFbp{};
+     GSFrameReg preferredSource{};
+     uint32_t preferredDestFbp = 0;
+     bool hasPreferredSource = false;
+ };
+ 
++// NFSMW-Port: A completed display flip and the parity sampled by scanout.
++struct GSFramePresentation
++{
++    uint64_t id = 0;
++    int field = -1; // Progressive, or no valid presentation.
++};
++
+ struct PresentationFrame
+ {
+     std::vector<uint8_t> pixels;
+@@ -298,6 +307,7 @@ struct PresentationFrame
+     uint32_t displayFbp = 0;
+     uint32_t sourceFbp = 0;
+     bool usedPreferred = false;
++    GSFramePresentation presentation{};
+ 
+     explicit operator bool() const
+     {
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 9281d5f..3634527 100644
+index 9281d5f..02294c9 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-@@ -173,7 +176,10 @@ void GS::reset()
+@@ -148,6 +148,7 @@ void GS::reset()
+     m_dimx = 0u;
+     m_dthe = 0u;
+     m_colclamp = 0u;
++    m_pendingImageBytes = 0u;
+     m_texa = {0u, false, 0u};
+     m_texclut = {0u, 0u, 0u};
+     m_bitbltbuf = {};
+@@ -159,6 +160,8 @@ void GS::reset()
+     m_preferredDisplaySourceFrame = {};
+     m_preferredDisplayDestFbp = 0;
+     m_hasPreferredDisplaySource = false;
++    m_flipDisplayRegisters = {};
++    m_knownFramePsmByFbp.fill(0xFFu);
+     if (m_backend)
+     {
+         m_backend->Flush();
+@@ -173,7 +176,11 @@ void GS::reset()
          m_hostPresentationDisplayFbp = 0u;
          m_hostPresentationSourceFbp = 0u;
          m_hostPresentationUsedPreferred = false;
@@ -26,10 +120,11 @@ index 9281d5f..3634527 100644
          m_hasHostPresentationFrame = false;
 +        m_committedFlipFrame = {};
 +        m_hasCommittedFlipFrame = false;
++        m_committedFlipPresented = false;
      }
  
      m_debugHistoryWrite = 0;
-@@ -518,15 +524,72 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+@@ -518,15 +525,117 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
      request.vsyncTick = m_privRegs->vsyncTick.load(std::memory_order_acquire);
      request.contextFrames[0] = m_ctx[0].frame;
      request.contextFrames[1] = m_ctx[1].frame;
@@ -44,7 +139,7 @@ index 9281d5f..3634527 100644
 +// Without a queued flip, require a change of an enabled display buffer's FBP.
 +void GS::submitDisplayFlip(bool queued, const std::function<void()> &apply)
 +{
-+    uint64_t newFlipId = 0u;
++    bool shouldCapture = false;
 +    GSPresentationRequest request{};
 +    {
 +        std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -61,14 +156,21 @@ index 9281d5f..3634527 100644
 +        if (enabled && (queued || pageChanged))
 +        {
 +            m_flipDisplayRegisters = {enabled, m_privRegs->dispfb1, m_privRegs->dispfb2};
-+            newFlipId = m_displayFlipId.fetch_add(1u, std::memory_order_relaxed) + 1u;
++            shouldCapture = true;
 +            if (m_backend)
 +                request = buildPresentationRequestUnlocked();
 +        }
 +    }
 +
-+    if (newFlipId == 0u)
++    if (!shouldCapture)
 +        return;
++
++    static const bool perfEnabled = [] {
++        const char *v = std::getenv("NFSMW_PERF");
++        return v && v[0] == '1';
++    }();
++    using Clock = std::chrono::steady_clock;
++    const auto t0 = perfEnabled ? Clock::now() : Clock::time_point{};
 +
 +    PresentationFrame committedFrame{};
 +    {
@@ -81,12 +183,50 @@ index 9281d5f..3634527 100644
 +        }
 +    }
 +
++    bool created = false;
++    bool replaced = false;
 +    if (static_cast<bool>(committedFrame))
 +    {
++        const uint64_t newFlipId = m_displayFlipId.fetch_add(1u, std::memory_order_relaxed) + 1u;
 +        committedFrame.presentation.id = newFlipId;
 +        std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
++        if (m_hasCommittedFlipFrame && !m_committedFlipPresented)
++            replaced = true;
 +        m_committedFlipFrame = std::move(committedFrame);
 +        m_hasCommittedFlipFrame = true;
++        m_committedFlipPresented = false;
++        created = true;
++    }
++
++    if (perfEnabled)
++    {
++        const auto t1 = Clock::now();
++        static std::mutex s_flipPerfMutex;
++        static uint64_t s_req = 0u, s_created = 0u, s_replaced = 0u, s_failed = 0u;
++        static double s_copyMs = 0.0;
++        static Clock::time_point s_windowStart = Clock::now();
++        std::lock_guard<std::mutex> perfLock(s_flipPerfMutex);
++        ++s_req;
++        if (created)
++            ++s_created;
++        else
++            ++s_failed;
++        if (replaced)
++            ++s_replaced;
++        s_copyMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
++        const double elapsed = std::chrono::duration<double>(t1 - s_windowStart).count();
++        if (elapsed >= 1.0)
++        {
++            std::printf("[perf:gs-flip] req=%llu created=%llu replaced=%llu failed=%llu copy_ms=%.2f in %.2fs\n",
++                        static_cast<unsigned long long>(s_req),
++                        static_cast<unsigned long long>(s_created),
++                        static_cast<unsigned long long>(s_replaced),
++                        static_cast<unsigned long long>(s_failed),
++                        s_copyMs, elapsed);
++            s_req = s_created = s_replaced = s_failed = 0u;
++            s_copyMs = 0.0;
++            s_windowStart = t1;
++        }
 +    }
 +}
 +
@@ -102,7 +242,7 @@ index 9281d5f..3634527 100644
      {
          std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
          if (!m_backend || !m_privRegs)
-@@ -534,10 +597,50 @@ void GS::latchHostPresentationFrame()
+@@ -534,10 +643,51 @@ void GS::latchHostPresentationFrame()
              std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
              m_hostPresentationFrame.clear();
              m_hasHostPresentationFrame = false;
@@ -140,6 +280,7 @@ index 9281d5f..3634527 100644
 +                m_hostPresentationSourceFbp = committedSourceFbp = m_committedFlipFrame.sourceFbp;
 +                m_hostPresentationUsedPreferred = committedUsedPreferred = m_committedFlipFrame.usedPreferred;
 +                m_hasHostPresentationFrame = true;
++                m_committedFlipPresented = true;
 +                latchedCommitted = true;
 +            }
 +        }
@@ -153,3 +294,300 @@ index 9281d5f..3634527 100644
      }
  
      PresentationFrame frame{};
+@@ -557,8 +707,26 @@ void GS::latchHostPresentationFrame()
+     const uint32_t width = frame.width;
+     const uint32_t height = frame.height;
+     const bool usedPreferred = frame.usedPreferred;
++    // NFSMW-Port: Discard attribution if a flip raced the backend readback
++    // or if the backend selected an unrelated fallback page.
++    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++    if (hasFrame)
++    {
++        const bool matchesSource = sourceFbp == displayFbp ||
++            (usedPreferred && request.hasPreferredSource &&
++             displayFbp == request.preferredDestFbp &&
++             sourceFbp == request.preferredSource.fbp);
++        if (flipId && matchesSource && flipId == displayFlipId() && m_privRegs &&
++            (m_privRegs->pmode & 3u) == (request.pmode & 3u) &&
++            m_privRegs->dispfb1 == request.dispfb1 &&
++            m_privRegs->dispfb2 == request.dispfb2)
++            frame.presentation.id = flipId;
++        if (request.smode2 & 1u)
++            frame.presentation.field = static_cast<int>(request.vsyncTick & 1u);
++    }
+     {
+         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
++        m_latchedPresentation = frame.presentation;
+         m_hostPresentationFrame = std::move(frame.pixels);
+         m_hostPresentationWidth = width;
+         m_hostPresentationHeight = height;
+@@ -569,10 +737,7 @@ void GS::latchHostPresentationFrame()
+     }
+ 
+     if (hasFrame)
+-    {
+-        std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+         recordPresentDebugEventUnlocked(displayFbp, sourceFbp, width, height, usedPreferred);
+-    }
+ }
+ 
+ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+@@ -580,9 +745,12 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+                                           uint32_t &outHeight,
+                                           uint32_t *outDisplayFbp,
+                                           uint32_t *outSourceFbp,
+-                                          bool *outUsedPreferred) const
++                                          bool *outUsedPreferred,
++                                          GSFramePresentation *outPresentation) const
+ {
+     std::lock_guard<std::mutex> lock(m_presentationMutex);
++    if (outPresentation)
++        *outPresentation = m_latchedPresentation;
+     if (!m_hasHostPresentationFrame || m_hostPresentationFrame.empty())
+     {
+         outPixels.clear();
+@@ -644,31 +812,51 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+     if (!data || sizeBytes < 16 || !m_backend)
+         return;
+ 
+-    if (tryProcessNativeImageUploadPacket(data, sizeBytes))
++    if (m_pendingImageBytes == 0u && tryProcessNativeImageUploadPacket(data, sizeBytes))
+         return;
+ 
+     PS2_IF_AGRESSIVE_LOGS({
+         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
+-        if (packetIndex < 48u)
++        if (packetIndex < 64u)
+         {
+-            const uint64_t tagLo = loadLE64(data);
+-            const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
+-            const uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3u);
+-            uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xFu);
+-            if (nreg == 0u)
+-                nreg = 16u;
+-            RUNTIME_LOG("[gs:gif] idx=" << packetIndex
+-                                        << " size=" << sizeBytes
+-                                        << " nloop=" << nloop
+-                                        << " flg=" << static_cast<uint32_t>(flg)
+-                                        << " nreg=" << nreg
+-                                        << " ctx0fbp=" << m_ctx[0].frame.fbp
+-                                        << " ctx1fbp=" << m_ctx[1].frame.fbp
+-                                        << std::endl);
++            if (m_pendingImageBytes > 0u)
++            {
++                RUNTIME_LOG("[gs:gif-raw-image] idx=" << packetIndex
++                                                      << " size=" << sizeBytes
++                                                      << " pending=" << m_pendingImageBytes
++                                                      << std::endl);
++            }
++            else
++            {
++                const uint64_t tagLo = loadLE64(data);
++                const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
++                const uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3u);
++                uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xFu);
++                if (nreg == 0u)
++                    nreg = 16u;
++                RUNTIME_LOG("[gs:gif] idx=" << packetIndex
++                                            << " size=" << sizeBytes
++                                            << " nloop=" << nloop
++                                            << " flg=" << static_cast<uint32_t>(flg)
++                                            << " nreg=" << nreg
++                                            << " ctx0fbp=" << m_ctx[0].frame.fbp
++                                            << " ctx1fbp=" << m_ctx[1].frame.fbp
++                                            << std::endl);
++            }
+         }
+     });
+ 
+     uint32_t offset = 0;
++    if (m_pendingImageBytes > 0u)
++    {
++        const uint32_t chunk = std::min(m_pendingImageBytes, sizeBytes);
++        processImageData(data, chunk);
++        m_pendingImageBytes -= chunk;
++        offset += chunk;
++        if (offset >= sizeBytes)
++            return;
++    }
++
+     while (offset + 16 <= sizeBytes)
+     {
+         uint64_t tagLo = loadLE64(data + offset);
+@@ -728,11 +916,18 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+         else if (flg == GIF_FMT_IMAGE || flg == GIF_FMT_DISABLED)
+         {
+             // FLG=3 ("disabled" in the GS manual) behaves exactly like IMAGE: NLOOP qwords of image data.
+-            uint32_t imageBytes = nloop * 16;
+-            if (offset + imageBytes > sizeBytes)
+-                imageBytes = sizeBytes - offset;
+-            processImageData(data + offset, imageBytes);
+-            offset += imageBytes;
++            const uint32_t totalImageBytes = nloop * 16u;
++            const uint32_t avail = sizeBytes - offset;
++            const uint32_t chunk = std::min(totalImageBytes, avail);
++            if (chunk > 0u)
++            {
++                processImageData(data + offset, chunk);
++                offset += chunk;
++            }
++            if (totalImageBytes > chunk)
++            {
++                m_pendingImageBytes = totalImageBytes - chunk;
++            }
+         }
+     }
+ }
+@@ -743,6 +938,9 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+     if (!data || sizeBytes < 16u || !m_backend)
+         return false;
+ 
++    if (m_pendingImageBytes > 0u)
++        return false;
++
+     if (!validatePackedGifPacket(data, sizeBytes))
+         return false;
+ 
+@@ -912,6 +1110,16 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+         uint32_t z = static_cast<uint32_t>((hi >> 4) & 0xFFFFFF);
+         uint8_t f = static_cast<uint8_t>((hi >> 36) & 0xFF);
+         bool adk = ((hi >> 47) & 1) != 0;
++        static uint32_t s_rawPackedCount = 0u;
++        if (s_rawPackedCount < 40u)
++        {
++            RUNTIME_LOG("[gs:packed-raw] idx=" << s_rawPackedCount
++                                               << " x=" << x
++                                               << " y=" << y
++                                               << " lo=0x" << std::hex << lo
++                                               << " hi=0x" << hi << std::dec << std::endl);
++            ++s_rawPackedCount;
++        }
+         PS2_IF_AGRESSIVE_LOGS({
+             const uint32_t debugIndex = s_debugGsPackedVertexCount.fetch_add(1, std::memory_order_relaxed);
+             if (debugIndex < 64u)
+@@ -1576,6 +1784,8 @@ void GS::vertexKick(bool drawing)
+     if (drawing && m_backend)
+     {
+         GSPrimitiveBatch batch = buildDrawBatch(needed);
++        if (batch.state.context.frame.fbw > 0u && batch.state.context.frame.fbp < m_knownFramePsmByFbp.size())
++            m_knownFramePsmByFbp[batch.state.context.frame.fbp] = batch.state.context.frame.psm;
+         updatePreferredDisplaySourceForDraw(batch);
+         m_backend->Submit(batch);
+         recordDrawDebugEventUnlocked(needed);
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 113cc88..8bbb857 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -4,6 +4,7 @@
+ #include "ps2_stubs.h"
+ #include "ps2_syscalls.h"
+ #include "runtime/gs/gs_frontend.h"
++#include "runtime/gs/gs_cpu_backend.h"
+ #include "runtime/ee_scheduler.h"
+ #include "runtime/gs/ps2_gs_memory.h"
+ #include "runtime/gs/ps2_gs_psmct32.h"
+@@ -414,6 +415,44 @@ void register_ps2_gs_tests()
+ {
+     MiniTest::Case("PS2GS", [](TestCase &tc)
+     {
++        tc.Run("Textured sprites retain half-texel FST coordinates", [](TestCase &t)
++        {
++            // NFSMW-Port: (0.5, 0.5) is the center of texel (0, 0) with linear filtering.
++            std::vector<uint8_t> vram(4u * 1024u * 1024u);
++            GSCpuBackend backend;
++            backend.Initialize(vram.data(), static_cast<uint32_t>(vram.size()));
++            constexpr uint32_t textureBase = 64u;
++            constexpr uint32_t center = 0x80804020u;
++            backend.WriteVram(GS_PSM_CT32, textureBase, 1, 0, 0, center);
++
++            GSPrimitiveBatch sprite{};
++            sprite.vertexCount = 2;
++            sprite.vertices[0].u = sprite.vertices[1].u = 8;
++            sprite.vertices[0].v = sprite.vertices[1].v = 8;
++            sprite.vertices[1].x = sprite.vertices[1].y = 1.0f;
++            auto &state = sprite.state;
++            state.prim.type = GS_PRIM_SPRITE;
++            state.prim.tme = state.prim.fst = true;
++            state.textureWidth = state.textureHeight = 2;
++            state.linearFilter = true;
++            auto &ctx = state.context;
++            ctx.frame.fbw = 1;
++            ctx.zbuf.zmask = true;
++            ctx.test = 3u << 16; // ZTE=1, ZTST=ALWAYS.
++            ctx.tex0.tbp0 = textureBase;
++            ctx.tex0.tbw = ctx.tex0.tcc = ctx.tex0.tfx = 1;
++            backend.Submit(sprite);
++            t.Equals(backend.ReadVram(GS_PSM_CT32, 0, 1, 0, 0), center,
++                     "cached sprite should read the center of the first texel");
++
++            // A region clamp beyond the texture height selects the direct sampler.
++            ctx.clamp = (2ull << 2) | (2ull << 34);
++            backend.WriteVram(GS_PSM_CT32, 0, 1, 0, 0, 0);
++            backend.Submit(sprite);
++            t.Equals(backend.ReadVram(GS_PSM_CT32, 0, 1, 0, 0), center,
++                     "direct sprite should read the same texel center");
++        });
++
+         tc.Run("GS CSR/IMR support coherent 64-bit and 32-bit access", [](TestCase &t)
+         {
+             PS2Memory mem;
+@@ -1302,6 +1341,59 @@ void register_ps2_gs_tests()
+                      "relatching should pick up the updated source frame contents");
+         });
+ 
++        // NFSMW-Port: The same rows can reach scanout for two distinct completed frames.
++        tc.Run("display flip IDs survive copies and field changes", [](TestCase &t)
++        {
++            std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
++            GSRegisters regs{};
++            regs.pmode = 1u;
++            regs.smode2 = 1u;
++            regs.dispfb1 = (1ull << 9) | 150u;
++            regs.display1 = (63ull << 32) | (63ull << 44);
++            GS gs;
++            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            for (uint32_t y = 0; y < 64u; ++y)
++                writeReferenceFramePSMCT32Pixel(vram, 150u, 1u, 0u, y, 0xFF332211u);
++
++            std::vector<uint8_t> pixels;
++            uint32_t width = 0u, height = 0u;
++            GSFramePresentation presentation{};
++            const auto copy = [&] {
++                t.IsTrue(gs.copyLatchedHostPresentationFrame(
++                    pixels, width, height, nullptr, nullptr, nullptr, &presentation),
++                    "scanout should be readable");
++            };
++
++            gs.submitDisplayFlip(false, [] {});
++            gs.latchHostPresentationFrame();
++            copy();
++            t.Equals(presentation.id, uint64_t{0}, "an unchanged, unqueued display has no ID");
++
++            gs.submitDisplayFlip(true, [] {});
++            gs.latchHostPresentationFrame();
++            copy();
++            const auto firstPixels = pixels;
++            t.Equals(presentation.id, uint64_t{1}, "the first queued flip has ID one");
++            t.Equals(presentation.field, 0, "the first PAL field is even");
++            copy();
++            t.Equals(presentation.id, uint64_t{1}, "copying the latch preserves its ID");
++
++            regs.vsyncTick.store(1u);
++            gs.latchHostPresentationFrame();
++            copy();
++            t.Equals(presentation.id, uint64_t{1}, "relatching an odd field preserves the frame ID");
++            t.Equals(presentation.field, 1, "the next PAL field is odd");
++
++            gs.submitDisplayFlip(true, [] {});
++            gs.latchHostPresentationFrame();
++            copy();
++            t.Equals(presentation.id, uint64_t{2}, "a second queued flip on the same page has a distinct ID");
++            t.IsTrue(pixels == firstPixels, "the two independently submitted frames have identical pixels");
++
++            gs.submitDisplayFlip(false, [&] { regs.dispfb1 = (1ull << 9) | 151u; });
++            t.Equals(gs.displayFlipId(), uint64_t{3}, "switching the selected page is a flip");
++        });
++
+         tc.Run("latched host presentation frame is returned tightly packed for narrower display widths", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);

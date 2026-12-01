@@ -57,33 +57,61 @@ if (-not (Test-Path -LiteralPath (Join-Path $rec 'CMakeLists.txt'))) {
 Push-Location $rec
 $patchesDir = Join-Path $RepoRoot 'patches'
 if (Test-Path $patchesDir) {
+    $orderedPatchNames = @(
+        'ps2recomp-fast-link.patch',
+        'ps2recomp-incremental-codegen.patch',
+        'ps2recomp-disc-layout.patch',
+        'ps2recomp-vfs-stdio.patch',
+        'ps2recomp-vif1-image-stream.patch',
+        'ps2recomp-mmi-shuffle.patch',
+        'ps2recomp-isa-and-runtime-fixes.patch',
+        'ps2recomp-ram-128mb.patch',
+        'ps2recomp-cop0-count.patch',
+        'ps2recomp-sparse-function-table.patch',
+        'ps2recomp-video-standard-vblank.patch',
+        'ps2recomp-window-present-profile.patch',
+        'ps2recomp-gs-cpu-opt.patch',
+        'ps2recomp-gs-committed-frame-packet.patch',
+        'ps2recomp-vu1-lower-jr-hazard.patch',
+        'ps2recomp-vu1-interpreter-base.patch',
+        'ps2recomp-vu1-hot-blocks-menu.patch'
+    )
+    $patches = $orderedPatchNames | ForEach-Object {
+        $p = Join-Path $patchesDir $_
+        if (-not (Test-Path -LiteralPath $p)) {
+            throw "Required patch missing: $p"
+        }
+        Get-Item -LiteralPath $p
+    }
+    $extraPatches = Get-ChildItem -Path $patchesDir -Filter '*.patch' -File |
+        Where-Object { $_.Name -notin $orderedPatchNames }
+    if ($extraPatches) {
+        $names = ($extraPatches | Select-Object -ExpandProperty Name) -join ', '
+        throw "Unordered patch(es) in patches/: $names. Add them explicitly to compilar.ps1."
+    }
+
     $oldPref = $ErrorActionPreference
     $ErrorActionPreference = 'SilentlyContinue'
-    # Frame ID profiling extends the existing GS fallback and window profiling patches.
-    $frameIdPatch = 'ps2recomp-window-present-frame-id.patch'
-    $vu1CapturePatch = 'ps2recomp-vu1-program-capture.patch'
-    # VU1 capture extends the existing verification trace and pair profiler.
-    $dependentPatches = @($frameIdPatch, $vu1CapturePatch)
-    $patches = @(Get-ChildItem -Path $patchesDir -Filter '*.patch' |
-        Where-Object { $_.Name -notin $dependentPatches })
-    $patches += $dependentPatches | ForEach-Object { Get-Item -LiteralPath (Join-Path $patchesDir $_) }
     foreach ($patch in $patches) {
-        $null = & $git apply --check --reverse --ignore-whitespace $patch.FullName 2>&1
+        $revOut = & $git apply --check --reverse --ignore-whitespace $patch.FullName 2>&1
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Patch already applied: $($patch.Name)"
-        } else {
-            $null = & $git apply --check --ignore-whitespace $patch.FullName 2>&1
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "Applying patch: $($patch.Name)"
-                & $git apply --ignore-whitespace --verbose $patch.FullName
-                if ($patch.Name -in $dependentPatches -and $LASTEXITCODE -ne 0) {
-                    throw "Failed to apply $($patch.Name)"
-                }
-            } elseif ($patch.Name -in $dependentPatches) {
-                throw "Could not apply $($patch.Name) after its prerequisite patches"
-            } else {
-                Write-Host "Patch already active/merged: $($patch.Name)"
+            continue
+        }
+
+        $fwdOut = & $git apply --check --ignore-whitespace $patch.FullName 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "Applying patch: $($patch.Name)"
+            & $git apply --ignore-whitespace --verbose $patch.FullName
+            if ($LASTEXITCODE -ne 0) {
+                $ErrorActionPreference = $oldPref
+                throw "Failed to apply $($patch.Name) (exit $LASTEXITCODE)"
             }
+        } else {
+            $ErrorActionPreference = $oldPref
+            $fwdDiag = ($fwdOut | Select-Object -First 8) -join "`n"
+            $revDiag = ($revOut | Select-Object -First 4) -join "`n"
+            throw "Patch neither applies cleanly nor reverses cleanly: $($patch.Name)`nForward check:`n$fwdDiag`nReverse check:`n$revDiag"
         }
     }
     $ErrorActionPreference = $oldPref
