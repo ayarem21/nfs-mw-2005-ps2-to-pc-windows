@@ -190,7 +190,7 @@ This document outlines the milestones toward a fully playable, native PC port of
 | Пріоритет | Робота | Цільовий бюджет / ефект | Статус |
 |---|---|---|---|
 | **P0** | Узгоджена по-кадрова timeline (`EE`, `VIF1/UNPACK`, `VU1 excl`, `XGKICK/GS`, `GIF`, `presentation copy`), cadence оригіналу | Закрито (`20261201T145753Z-630a39d6`): `396,7 мс/кадр` = `185,2 VU1` + `99,7 XGKICK/GS` + **`95,0 VIF1 UNPACK/overhead`** + `13,4 Present` + `1,0 outside` + `0,4 GIF` + `~2,0 EE r3d` | ✅ Done |
-| **P1** | Повний автономний `VU1 replay` і `GS replay` для перевірки 1:1 без boot | Надійна регресійна перевірка компілятора й GPU GS | ⚪ Pending |
+| **P1** | Повний автономний `VU1 replay` і `GS replay` для перевірки 1:1 без boot | `VU1 replay` готовий (`32/32 MainMenu.fng 1:1`, `ps2x_tests 444/455`); ще потрібен `GS replay` | 🟡 In Progress |
 | **P2** | Автоматичний `VU1` компілятор (AOT/JIT із pipeline-aware IR, статичним розкладом затримок і SIMD-арифметикою) | Перевірити 5–10× на охопленому коді (ціль VU1: `20–40 мс` → `8 мс`) | ⚪ Pending |
 | **P3** | Впорядкований асинхронний транспорт GS (окремий потік після GIF arbitration, володіння даними, обмежена черга, fences) | Перекриття `VU1` і `GS` без гонитвоподібних залежностей | ⚪ Pending |
 | **P4** | GPU compute GS (перевірка `paraLLEl-GS` / Vulkan compute спочатку на GS replay 1×) | Ціль GS: `5–15 мс` замість `~114 мс` | ⚪ Pending |

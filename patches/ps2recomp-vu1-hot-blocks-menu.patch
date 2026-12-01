@@ -34,10 +34,19 @@ index 72c3c99..9a8a8e4 100644
                                  uint64_t budgetEnd, bool trackedVuCode);
  
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 8062439..7155c08 100644
+index 8062439..d2bc4d4 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-@@ -118,6 +118,332 @@ namespace
+@@ -28,6 +28,8 @@ namespace
+     thread_local bool vuTraceActive = false;
+     thread_local uint64_t vuTraceGif = kVuTraceSeed;
+     thread_local uint32_t vuTracePackets = 0u;
++    thread_local bool vuReplayCaptureActive = false;
++    thread_local std::vector<std::vector<uint8_t>> vuReplayGifs;
+ 
+     uint64_t appendVuTrace(uint64_t hash, const void *data, size_t size)
+     {
+@@ -118,6 +120,332 @@ namespace
          return static_cast<uint8_t>(1u << (3u - component));
      }
  
@@ -370,10 +379,14 @@ index 8062439..7155c08 100644
  }
  
  void VU1Interpreter::addVfRead(InstructionUsage &usage, uint8_t reg, uint8_t lanes)
-@@ -1165,10 +1491,18 @@ void VU1Interpreter::finishXgkick()
+@@ -1165,10 +1493,22 @@ void VU1Interpreter::finishXgkick()
          vuTraceGif = appendVuTrace(vuTraceGif, m_xgkick.packet.data(), m_xgkick.totalBytes);
          ++vuTracePackets;
      }
++    if (vuReplayCaptureActive) [[unlikely]]
++    {
++        vuReplayGifs.emplace_back(m_xgkick.packet.data(), m_xgkick.packet.data() + m_xgkick.totalBytes);
++    }
 +    const auto xgT0 = s_vu1Prof.enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
      if (m_activeMemory)
          m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
@@ -389,7 +402,7 @@ index 8062439..7155c08 100644
      if (switchedRound)
          std::fesetround(vuRoundMode);
      m_xgkick.active = false;
-@@ -1806,6 +2140,9 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
+@@ -1806,6 +2146,9 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
      m_cachedCodeSize = codeSize;
      m_cachedCodeGeneration = generation;
      m_decodedCodeCacheValid = true;
@@ -399,7 +412,7 @@ index 8062439..7155c08 100644
  }
  
  const VU1Interpreter::DecodedInstructionPair &VU1Interpreter::getDecodedInstructionPairForPc(
-@@ -1884,6 +2221,359 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
+@@ -1884,6 +2227,359 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
      run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
  }
  
@@ -759,7 +772,46 @@ index 8062439..7155c08 100644
  void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                           uint8_t *vuData, uint32_t dataSize,
                           GS &gs, PS2Memory *memory, uint32_t maxCycles)
-@@ -1973,8 +2663,1559 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1943,6 +2639,38 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+         }
+     }
+     const bool traceRun = sampled && (traceRuns || capture);
++    static const char *replayDumpPath = std::getenv("NFSMW_VU1_REPLAY_DUMP");
++    static thread_local uint64_t replaySeenRuns = 0u;
++    static thread_local uint32_t replaySavedCount = 0u;
++    static thread_local std::ofstream replayOut;
++    static thread_local bool replayInited = false;
++    bool capturingReplay = false;
++    VU1State replayInState{};
++    std::vector<uint8_t> replayInCode;
++    std::vector<uint8_t> replayInData;
++    uint32_t replayStartPc = m_state.pc;
++    if (replayDumpPath && replayDumpPath[0] && m_unit == Unit::VU1 && !pipelinesPending() &&
++        codeSize == 16384u && dataSize == 16384u) [[unlikely]]
++    {
++        ++replaySeenRuns;
++        if (replaySeenRuns >= 40000u && replaySavedCount < 32u && (replaySeenRuns & 255u) == 0u)
++        {
++            if (!replayInited)
++            {
++                replayInited = true;
++                replayOut.open(replayDumpPath, std::ios::binary | std::ios::trunc);
++            }
++            if (replayOut.is_open())
++            {
++                capturingReplay = true;
++                replayInState = m_state;
++                replayInCode.assign(vuCode, vuCode + codeSize);
++                replayInData.assign(vuData, vuData + dataSize);
++                vuReplayGifs.clear();
++                vuReplayCaptureActive = true;
++            }
++        }
++    }
+     uint64_t inputHash = kVuTraceSeed;
+     const uint64_t startCycle = m_cycle;
+     if (traceRun)
+@@ -1973,8 +2701,1559 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      static thread_local Clock::duration readyTime{};
      static thread_local Clock::duration executeTime{};
      static thread_local Clock::duration advanceTime{};
@@ -1457,7 +1509,7 @@ index 8062439..7155c08 100644
 +                    {
 +                        if (!w.valid)
 +                            continue;
-+                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 3u)
++                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 2u)
 +                        {
 +                            vfOk1778 = false;
 +                            break;
@@ -1765,7 +1817,7 @@ index 8062439..7155c08 100644
 +                    {
 +                        if (!w.valid)
 +                            continue;
-+                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 3u)
++                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 2u)
 +                        {
 +                            vfOk0F90 = false;
 +                            break;
@@ -2319,7 +2371,7 @@ index 8062439..7155c08 100644
          const bool sample = profilePairs && m_unit == Unit::VU1 && (++sampleSequence % 1021u) == 0u;
          const auto start = sample ? Clock::now() : Clock::time_point{};
          if (s_vuTracePerf)
-@@ -2174,6 +4415,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -2174,6 +4453,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
  
          const auto issued = sample ? Clock::now() : Clock::time_point{};
          advanceOneCycle();
@@ -2328,7 +2380,7 @@ index 8062439..7155c08 100644
          if (sample)
          {
              readyTime += ready - start;
-@@ -2193,6 +4436,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -2193,6 +4474,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          if (programEnded)
              break;
      }
@@ -2337,11 +2389,52 @@ index 8062439..7155c08 100644
  
      if (programEnded)
      {
+@@ -2222,6 +4505,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+         }
+     }
+     m_state.cycles = m_cycle;
++    if (capturingReplay) [[unlikely]]
++    {
++        vuReplayCaptureActive = false;
++        const uint32_t magic = 0x56553152u; // "VU1R"
++        const uint32_t idx = replaySavedCount++;
++        const uint32_t gifCount = static_cast<uint32_t>(vuReplayGifs.size());
++        replayOut.write(reinterpret_cast<const char *>(&magic), 4);
++        replayOut.write(reinterpret_cast<const char *>(&idx), 4);
++        replayOut.write(reinterpret_cast<const char *>(&replayStartPc), 4);
++        replayOut.write(reinterpret_cast<const char *>(&runTop), 4);
++        replayOut.write(reinterpret_cast<const char *>(&runItop), 4);
++        replayOut.write(reinterpret_cast<const char *>(&maxCycles), 4);
++        replayOut.write(reinterpret_cast<const char *>(&codeSize), 4);
++        replayOut.write(reinterpret_cast<const char *>(&dataSize), 4);
++        replayOut.write(reinterpret_cast<const char *>(&replayInState), sizeof(VU1State));
++        replayOut.write(reinterpret_cast<const char *>(replayInCode.data()), codeSize);
++        replayOut.write(reinterpret_cast<const char *>(replayInData.data()), dataSize);
++        replayOut.write(reinterpret_cast<const char *>(&m_state), sizeof(VU1State));
++        replayOut.write(reinterpret_cast<const char *>(vuData), dataSize);
++        replayOut.write(reinterpret_cast<const char *>(&gifCount), 4);
++        for (const auto &pkt : vuReplayGifs)
++        {
++            const uint32_t sz = static_cast<uint32_t>(pkt.size());
++            replayOut.write(reinterpret_cast<const char *>(&sz), 4);
++            if (sz > 0u)
++                replayOut.write(reinterpret_cast<const char *>(pkt.data()), sz);
++        }
++        replayOut.flush();
++        if (replaySavedCount == 32u)
++        {
++            std::printf("[replay:vu1] saved 32 Menu samples to %s\n", replayDumpPath);
++            std::fflush(stdout);
++        }
++    }
+     if (traceRun)
+     {
+         vuTraceActive = false;
 diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
-index 0754b69..f9a52f7 100644
+index 0754b69..bfa7d41 100644
 --- a/ps2xTest/src/ps2_vu1_tests.cpp
 +++ b/ps2xTest/src/ps2_vu1_tests.cpp
-@@ -1712,5 +1712,752 @@ void register_ps2_vu1_tests()
+@@ -1712,5 +1712,848 @@ void register_ps2_vu1_tests()
              t.Equals(vu1.state().vi[1], 0,
                       "instruction following a reserved opcode must not execute");
          });
@@ -3091,6 +3184,102 @@ index 0754b69..f9a52f7 100644
 +            runSub(0x1348u, kHotBlock1348Words, 4096u, "1348 full + post-return Q");
 +            runSub(0x14A0u, kHotBlock14A0Words, 4096u, "14A0 full + post-return Q");
 +            runSub(0x1348u, kHotBlock1348Words, 20u, "1348 budget fallback maxCycles=20");
++        });
++
++        tc.Run("VU1 autonomous replay matches MainMenu.fng samples 1:1", [](TestCase &t)
++        {
++            const char *path = std::getenv("NFSMW_VU1_REPLAY_FILE");
++            if (!path || !path[0])
++                path = "E:\\recompile\\ps2\\need for speed most wanted\\nfsport\\compiler-temp\\vu1-replay-menu.bin";
++            std::FILE *fp = std::fopen(path, "rb");
++            if (!fp)
++            {
++                std::printf("  [replay:vu1] skipped (no file at %s)\n", path);
++                return;
++            }
++            uint32_t sampleCount = 0u;
++            uint32_t checkedSamples = 0u;
++            while (true)
++            {
++                uint32_t hdr[8]{};
++                if (std::fread(hdr, 4u, 8u, fp) != 8u)
++                    break;
++                t.Equals(hdr[0], 0x56553152u, "replay magic");
++                const uint32_t startPc = hdr[2];
++                const uint32_t top = hdr[3];
++                const uint32_t itop = hdr[4];
++                const uint32_t maxCycles = hdr[5];
++                const uint32_t codeSize = hdr[6];
++                const uint32_t dataSize = hdr[7];
++                if (codeSize != PS2_VU1_CODE_SIZE || dataSize != PS2_VU1_DATA_SIZE)
++                    break;
++
++                VU1State inState{}, expOutState{};
++                std::vector<uint8_t> inCode(codeSize), inData(dataSize), expOutData(dataSize);
++                if (std::fread(&inState, sizeof(VU1State), 1u, fp) != 1u ||
++                    std::fread(inCode.data(), 1u, codeSize, fp) != codeSize ||
++                    std::fread(inData.data(), 1u, dataSize, fp) != dataSize ||
++                    std::fread(&expOutState, sizeof(VU1State), 1u, fp) != 1u ||
++                    std::fread(expOutData.data(), 1u, dataSize, fp) != dataSize)
++                    break;
++
++                uint32_t gifCount = 0u;
++                if (std::fread(&gifCount, 4u, 1u, fp) != 1u)
++                    break;
++                std::vector<std::vector<uint8_t>> expGifs(gifCount);
++                for (uint32_t g = 0u; g < gifCount; ++g)
++                {
++                    uint32_t sz = 0u;
++                    if (std::fread(&sz, 4u, 1u, fp) != 1u)
++                        break;
++                    expGifs[g].resize(sz);
++                    if (sz > 0u && std::fread(expGifs[g].data(), 1u, sz, fp) != sz)
++                        break;
++                }
++                ++sampleCount;
++
++                for (int mode = 0; mode < 2; ++mode)
++                {
++                    Vu1Fixture fx;
++                    t.IsTrue(fx.initialize(), "replay fixture init");
++                    std::memcpy(fx.code, inCode.data(), codeSize);
++                    std::memcpy(fx.data, inData.data(), dataSize);
++
++                    std::vector<std::vector<uint8_t>> gotGifs;
++                    fx.mem.setGifPacketCallback([&](const uint8_t *bytes, uint32_t sizeBytes) {
++                        gotGifs.emplace_back(bytes, bytes + sizeBytes);
++                    });
++
++                    VU1Interpreter vu1;
++                    vu1.setHotBlockEnabled(mode == 1);
++                    vu1.state() = inState;
++                    vu1.execute(fx.code, codeSize, fx.data, dataSize,
++                                fx.gs, &fx.mem, startPc, top, itop, maxCycles);
++
++                    const VU1State &got = vu1.state();
++                    t.Equals(got.pc, expOutState.pc, "replay pc");
++                    t.Equals(got.cycles, expOutState.cycles - inState.cycles, "replay cycles");
++                    t.Equals(got.mac, expOutState.mac, "replay mac");
++                    t.Equals(got.status, expOutState.status, "replay status");
++                    t.Equals(got.clip, expOutState.clip, "replay clip");
++                    t.Equals(std::memcmp(got.vi, expOutState.vi, sizeof(got.vi)), 0, "replay vi");
++                    t.Equals(std::memcmp(got.vf, expOutState.vf, sizeof(got.vf)), 0, "replay vf");
++                    t.Equals(std::memcmp(got.acc, expOutState.acc, sizeof(got.acc)), 0, "replay acc");
++                    t.Equals(std::memcmp(fx.data, expOutData.data(), dataSize), 0, "replay data");
++                    t.Equals(gotGifs.size(), expGifs.size(), "replay gif count");
++                    for (size_t g = 0; g < std::min(gotGifs.size(), expGifs.size()); ++g)
++                    {
++                        t.Equals(gotGifs[g].size(), expGifs[g].size(), "replay gif size");
++                        if (gotGifs[g].size() == expGifs[g].size())
++                            t.Equals(std::memcmp(gotGifs[g].data(), expGifs[g].data(), gotGifs[g].size()), 0, "replay gif bytes");
++                    }
++                }
++                ++checkedSamples;
++            }
++            std::fclose(fp);
++            std::printf("  [replay:vu1] verified %u/%u MainMenu.fng samples (ref + hotBlocks 1:1)\n",
++                        checkedSamples, sampleCount);
++            t.IsTrue(checkedSamples >= 16u, "expected at least 16 replay samples");
 +        });
      });
  }

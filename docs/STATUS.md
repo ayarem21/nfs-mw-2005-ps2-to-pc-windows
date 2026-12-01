@@ -32,6 +32,18 @@
 
 ## 2. Research Log & Findings
 
+### [2026-12-01] P1: Автономний VU1 replay (`32/32 MainMenu.fng 1:1`), фікс `0x1778`/`0x0F90` та `VIF1 UNPACK` fast-path
+
+- **`VIF1 UNPACK` fast-path (`ps2_vif1_interpreter.cpp`, `ps2recomp-vif1-image-stream.patch`):**
+  - Додано швидкий шлях для немаскованого `UNPACK` (`mode == 0`, `cl >= wl`, `vl <= 2`).
+  - Контрольний прогін [`20261201T150421Z-0d856bb4`](../logs/runs/20261201T150421Z-0d856bb4/summary.md) (45 с `MainMenuBenchmark`): **`2,561 ID/с`**, **`388,4 мс/кадр`** (проти `396,7 мс/кадр` у P0), `vif1_ms - vu1_incl = 92,2 мс/кадр` (~40 мс — накладні витрати `execute()`/`run()` на ~300k `MSCAL`, ~52 мс — масковані/інші `VIF1` операції).
+- **Автономний `VU1 replay` (`NFSMW_VU1_REPLAY_DUMP`, `ps2_vu1_core.cpp`, `ps2_vu1_tests.cpp`, `ps2recomp-vu1-hot-blocks-menu.patch`):**
+  - З прогону [`20261201T150613Z-ab6c65cc`](../logs/runs/20261201T150613Z-ab6c65cc/summary.md) (`NFSMW_VU1_HOT_BLOCKS=0`) збережено `32` реальні запуски VU1 у `MainMenu.fng` (`vu1-replay-menu.bin`, `1 680 172` байт): вхідний `VU1State`, `16 KiB` мікрокоду, `16 KiB` пам'яті даних, еталонний вихідний `VU1State`, `expOutData` та всі пакети `XGKICK` GIF.
+  - Інтегровано тест `VU1 autonomous replay matches MainMenu.fng samples 1:1` у `ps2x_tests.exe` для перевірки як чистого інтерпретатора (`mode=0`), так і hot-блоків (`mode=1`).
+  - Автономний replay одразу виявив 1-циклову розбіжність (`got = exp_delta - 1`) на `17/32` семплів у `mode=1`: hot-блоки `0x1778` та `0x0F90` при вході дозволяли `w.readyCycle <= m_cycle + 3u` для `vf4`/`vf5`/`vf6`, хоча регістри читаються вже на `+2` циклах (пропускаючи 1-цикловий pipeline stall). Після обмеження до `w.readyCycle <= m_cycle + 2u` усі **32/32 семпли** (`ref + hotBlocks`) зійшлися 1:1 за `PC`, циклами, регістрами, `16 KiB vuData` і GIF-пакетами (`ps2x_tests.exe`: **`444/455 Passed`**, `11` відомих базових фейлів).
+- **Стан патчів:** оновлено `ps2recomp-vif1-image-stream.patch` та `ps2recomp-vu1-hot-blocks-menu.patch`, перевірено чисте застосування всіх 18 патчів на `e563698`.
+- **Наступний крок:** **P2 (автоматичний VU1 компілятор)** — перевірка `patches/experimental/ps2_vu1_jit.h` / pipeline-aware IR на 32 семплах `vu1-replay-menu.bin` до повного 1:1 збігу перед увімкненням у грі.
+
 ### [2026-12-01] P0 Timeline: знайдено приховані 95 мс/кадр у VIF1 UNPACK і 12,9 мс у PresentFromLocalMemory
 
 - **Контрольний прогін P0 ([`20261201T145753Z-630a39d6`](../logs/runs/20261201T145753Z-630a39d6/summary.md), 45 с `MainMenuBenchmark`, `NFSMW_PERF=1` + `NFSMW_VU1_PROFILE=1` + `1F50+XGKICK`):**
