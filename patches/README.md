@@ -20,7 +20,8 @@ This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation,
 14. `ps2recomp-gs-committed-frame-packet.patch` — `knownFramePsmByFbp`, `m_displayFlipId`, незмінний `PresentationFrame` на завершеній межі кадру (`submitDisplayFlip` / `latchHostPresentationFrame`), лічильники `[perf:gs-flip]` і тести `ps2_gs_tests.cpp`.
 15. `ps2recomp-vu1-lower-jr-hazard.patch` — виправлення pipeline hazard `ISUB + JR/JALR` у `ps2_vu1_lower.cpp` (`m_state.vi[is]`).
 16. `ps2recomp-vu1-interpreter-base.patch` — оптимізації петлі `VU1Interpreter` (`ps2_vu1_detail.h`, `ps2_vu1_upper.cpp`, `ps2_vu1_core.cpp`), маска готовності `VI`, `[verify:vu1]`, `NFSMW_VU1_PAIR_PROFILE`, `NFSMW_VU1_CAPTURE_DIR` та виправлення `normalizeFmacExactResult` / `applyFmacOp`.
-17. `ps2recomp-vu1-hot-blocks-menu.patch` — нативні прискорювачі 7 гарячих ділянок `MainMenu.fng` (`0x22D0`, `0x1F50`, `0x1C58`, `0x1778`, `0x0F90`, `0x1348`, `0x14A0`), 1:1 тести у `ps2_vu1_tests.cpp` та маловитратне профілювання `NFSMW_VU1_PROFILE=1` / перемикач `NFSMW_VU1_HOT_BLOCKS`.
+17. `ps2recomp-vu1-hot-blocks-menu.patch` — нативні прискорювачі 7 гарячих ділянок `MainMenu.fng` (`0x22D0`, `0x1F50` включно з `XGKICK`, `0x1C58`, `0x1778`, `0x0F90`, `0x1348`, `0x14A0`), 1:1 тести у `ps2_vu1_tests.cpp` та маловитратне профілювання `NFSMW_VU1_PROFILE=1` / перемикач `NFSMW_VU1_HOT_BLOCKS`.
+18. `ps2recomp-dma-perf-profile.patch` — маловитратні лічильники `[perf:dma]` у `ps2_memory.cpp` (`vif1_ms`, `gif_ms`, `drain_ms` під `NFSMW_PERF=1`).
 
 ## Experimental (not in default build)
 

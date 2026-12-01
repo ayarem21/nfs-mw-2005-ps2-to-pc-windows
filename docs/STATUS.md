@@ -32,6 +32,19 @@
 
 ## 2. Research Log & Findings
 
+### [2026-12-01] P0 Timeline: знайдено приховані 95 мс/кадр у VIF1 UNPACK і 12,9 мс у PresentFromLocalMemory
+
+- **Контрольний прогін P0 ([`20261201T145753Z-630a39d6`](../logs/runs/20261201T145753Z-630a39d6/summary.md), 45 с `MainMenuBenchmark`, `NFSMW_PERF=1` + `NFSMW_VU1_PROFILE=1` + `1F50+XGKICK`):**
+  - За 32 с меню (`82` завершені кадри, `0` пропущених, **`2,484 ID/с`**, `stderr=0`):
+  - **Повний баланс `396,7 мс/кадр` (пояснено 99,5% часу):**
+    - `VU1 exclusive`: **`185,2 мс/кадр`** (фікс `1F50 + active XGKICK` прибрав усі промахи: **`hits=149 172, miss=0`**; `vu_excl` впав із `205,1` до `185,2 мс/кадр`, тест 1:1 пройдено в `ps2x_tests`).
+    - Вкладений `XGKICK / GS`: **`99,7 мс/кадр`**.
+    - **`VIF1 UNPACK / DMA overhead` (`vif1_ms - vu1_incl`):** **`95,0 мс/кадр`** (`7 792,5 мс` за 85 kick-ів!) — це виявляє, що майже чверть кадру витрачається у `ps2_vif1_interpreter.cpp` / побудові DMA chain поза VU1!
+    - `Flip / Present` (`82` рази, `13,36 мс/кадр`): `lock = 0,0 мс`, `SnapshotVram = 0,30 мс/кадр`, `Initialize = 0,002 мс/кадр`, **`PresentFromLocalMemory` (`local_decode`) = `12,94 мс/кадр`** (97% часу Presentation!).
+    - Головний цикл поза `r3d` (`outside`): **`1,0 мс/кадр`**.
+    - `GIF` DMA (PATH3): **`0,4 мс/кадр`** (`32,5 мс` за 84 kick-и).
+- **Наступний крок:** оптимізувати `ps2_vif1_interpreter.cpp` (`95 мс/кадр` → одиниці мс, швидка перемога!), після чого перейти до **P1/P2** (`VU1` replay + автоматичний IR-компілятор) і **P3/P4** (ordered async GS + GPU compute GS / AVX2 `FastMode 3`).
+
 ### [2026-12-01] Відтворюваність 17 патчів, семантика ID кадру, профіль оптимізованого VU1/GS та A/B виміри
 
 - **Відтворювана збірка з чистого `e563698` (`clean-recomp-check`, коміт `3a21625`):**

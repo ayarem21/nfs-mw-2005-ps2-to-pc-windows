@@ -92,7 +92,7 @@ index 836a3ff..e2449e5 100644
      explicit operator bool() const
      {
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 9281d5f..02294c9 100644
+index 9281d5f..cdc831a 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 @@ -148,6 +148,7 @@ void GS::reset()
@@ -124,7 +124,7 @@ index 9281d5f..02294c9 100644
      }
  
      m_debugHistoryWrite = 0;
-@@ -518,15 +525,117 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+@@ -518,15 +525,126 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
      request.vsyncTick = m_privRegs->vsyncTick.load(std::memory_order_acquire);
      request.contextFrames[0] = m_ctx[0].frame;
      request.contextFrames[1] = m_ctx[1].frame;
@@ -173,14 +173,21 @@ index 9281d5f..02294c9 100644
 +    const auto t0 = perfEnabled ? Clock::now() : Clock::time_point{};
 +
 +    PresentationFrame committedFrame{};
++    double lockMs = 0.0;
++    double presentMs = 0.0;
 +    {
 +        std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
++        const auto tLock = perfEnabled ? Clock::now() : Clock::time_point{};
++        if (perfEnabled)
++            lockMs = std::chrono::duration<double, std::milli>(tLock - t0).count();
 +        if (m_backend)
 +        {
 +            m_backend->Flush();
 +            m_backend->Sync(GSSyncReason::Presentation);
 +            committedFrame = m_backend->Present(request);
 +        }
++        if (perfEnabled)
++            presentMs = std::chrono::duration<double, std::milli>(Clock::now() - tLock).count();
 +    }
 +
 +    bool created = false;
@@ -203,7 +210,7 @@ index 9281d5f..02294c9 100644
 +        const auto t1 = Clock::now();
 +        static std::mutex s_flipPerfMutex;
 +        static uint64_t s_req = 0u, s_created = 0u, s_replaced = 0u, s_failed = 0u;
-+        static double s_copyMs = 0.0;
++        static double s_copyMs = 0.0, s_lockMs = 0.0, s_presentMs = 0.0;
 +        static Clock::time_point s_windowStart = Clock::now();
 +        std::lock_guard<std::mutex> perfLock(s_flipPerfMutex);
 +        ++s_req;
@@ -214,17 +221,19 @@ index 9281d5f..02294c9 100644
 +        if (replaced)
 +            ++s_replaced;
 +        s_copyMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
++        s_lockMs += lockMs;
++        s_presentMs += presentMs;
 +        const double elapsed = std::chrono::duration<double>(t1 - s_windowStart).count();
 +        if (elapsed >= 1.0)
 +        {
-+            std::printf("[perf:gs-flip] req=%llu created=%llu replaced=%llu failed=%llu copy_ms=%.2f in %.2fs\n",
++            std::printf("[perf:gs-flip] req=%llu created=%llu replaced=%llu failed=%llu copy_ms=%.2f (lock=%.2f present=%.2f) in %.2fs\n",
 +                        static_cast<unsigned long long>(s_req),
 +                        static_cast<unsigned long long>(s_created),
 +                        static_cast<unsigned long long>(s_replaced),
 +                        static_cast<unsigned long long>(s_failed),
-+                        s_copyMs, elapsed);
++                        s_copyMs, s_lockMs, s_presentMs, elapsed);
 +            s_req = s_created = s_replaced = s_failed = 0u;
-+            s_copyMs = 0.0;
++            s_copyMs = s_lockMs = s_presentMs = 0.0;
 +            s_windowStart = t1;
 +        }
 +    }
@@ -242,7 +251,7 @@ index 9281d5f..02294c9 100644
      {
          std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
          if (!m_backend || !m_privRegs)
-@@ -534,10 +643,51 @@ void GS::latchHostPresentationFrame()
+@@ -534,10 +652,51 @@ void GS::latchHostPresentationFrame()
              std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
              m_hostPresentationFrame.clear();
              m_hasHostPresentationFrame = false;
@@ -294,7 +303,7 @@ index 9281d5f..02294c9 100644
      }
  
      PresentationFrame frame{};
-@@ -557,8 +707,26 @@ void GS::latchHostPresentationFrame()
+@@ -557,8 +716,26 @@ void GS::latchHostPresentationFrame()
      const uint32_t width = frame.width;
      const uint32_t height = frame.height;
      const bool usedPreferred = frame.usedPreferred;
@@ -321,7 +330,7 @@ index 9281d5f..02294c9 100644
          m_hostPresentationFrame = std::move(frame.pixels);
          m_hostPresentationWidth = width;
          m_hostPresentationHeight = height;
-@@ -569,10 +737,7 @@ void GS::latchHostPresentationFrame()
+@@ -569,10 +746,7 @@ void GS::latchHostPresentationFrame()
      }
  
      if (hasFrame)
@@ -332,7 +341,7 @@ index 9281d5f..02294c9 100644
  }
  
  bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
-@@ -580,9 +745,12 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+@@ -580,9 +754,12 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                            uint32_t &outHeight,
                                            uint32_t *outDisplayFbp,
                                            uint32_t *outSourceFbp,
@@ -346,7 +355,7 @@ index 9281d5f..02294c9 100644
      if (!m_hasHostPresentationFrame || m_hostPresentationFrame.empty())
      {
          outPixels.clear();
-@@ -644,31 +812,51 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -644,31 +821,51 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
      if (!data || sizeBytes < 16 || !m_backend)
          return;
  
@@ -414,7 +423,7 @@ index 9281d5f..02294c9 100644
      while (offset + 16 <= sizeBytes)
      {
          uint64_t tagLo = loadLE64(data + offset);
-@@ -728,11 +916,18 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -728,11 +925,18 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
          else if (flg == GIF_FMT_IMAGE || flg == GIF_FMT_DISABLED)
          {
              // FLG=3 ("disabled" in the GS manual) behaves exactly like IMAGE: NLOOP qwords of image data.
@@ -438,7 +447,7 @@ index 9281d5f..02294c9 100644
          }
      }
  }
-@@ -743,6 +938,9 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -743,6 +947,9 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
      if (!data || sizeBytes < 16u || !m_backend)
          return false;
  
@@ -448,7 +457,7 @@ index 9281d5f..02294c9 100644
      if (!validatePackedGifPacket(data, sizeBytes))
          return false;
  
-@@ -912,6 +1110,16 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+@@ -912,6 +1119,16 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
          uint32_t z = static_cast<uint32_t>((hi >> 4) & 0xFFFFFF);
          uint8_t f = static_cast<uint8_t>((hi >> 36) & 0xFF);
          bool adk = ((hi >> 47) & 1) != 0;
@@ -465,7 +474,7 @@ index 9281d5f..02294c9 100644
          PS2_IF_AGRESSIVE_LOGS({
              const uint32_t debugIndex = s_debugGsPackedVertexCount.fetch_add(1, std::memory_order_relaxed);
              if (debugIndex < 64u)
-@@ -1576,6 +1784,8 @@ void GS::vertexKick(bool drawing)
+@@ -1576,6 +1793,8 @@ void GS::vertexKick(bool drawing)
      if (drawing && m_backend)
      {
          GSPrimitiveBatch batch = buildDrawBatch(needed);

@@ -178,10 +178,10 @@ index c784ff7..16da2f9 100644
      u32 ReadTexture(TexturePageCache& cache, const u8* data, u32 psm, u32 bp, u32 bw, u32 x, u32 y);
  
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad507..d4039c2 100644
+index f0ad507..2368ac9 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-@@ -1,1980 +1,4398 @@
+@@ -1,1980 +1,4428 @@
  #include "runtime/gs/gs_cpu_backend.h"
 +#include "ps2_log.h"
  #include "runtime/gs/ps2_gs_common.h"
@@ -3926,10 +3926,10 @@ index f0ad507..d4039c2 100644
 -    const GSVertex &v1 = batch.vertices[1];
 -    const GSVertex &v2 = batch.vertices[2];
 -    const auto &ctx = state.context;
- 
+-
 -    int ofx = ctx.xyoffset.ofx >> 4;
 -    int ofy = ctx.xyoffset.ofy >> 4;
--
+ 
 -    float fx0 = v0.x - static_cast<float>(ofx);
 -    float fy0 = v0.y - static_cast<float>(ofy);
 -    float fx1 = v1.x - static_cast<float>(ofx);
@@ -5629,17 +5629,47 @@ index f0ad507..d4039c2 100644
 -    m_transferState.localToHostPendingBytes = m_localToHostBuffer.size() - m_localToHostReadPos;
 -    return static_cast<uint32_t>(count);
 +PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request) {
++  static const bool perfEnabled = [] {
++    const char *v = std::getenv("NFSMW_PERF");
++    return v && v[0] == '1';
++  }();
++  using Clock = std::chrono::steady_clock;
++  const auto t0 = perfEnabled ? Clock::now() : Clock::time_point{};
++
 +  // Snapshot local memory under the backend lock, then perform the expensive
 +  // display conversion without holding the producer-side raster lock.
 +  thread_local std::vector<uint8_t> snapshot;
 +  SnapshotVram(snapshot);
++  const auto t1 = perfEnabled ? Clock::now() : Clock::time_point{};
 +  if (snapshot.empty())
 +    return {};
 +
 +  thread_local GSCpuBackend snapshotBackend;
 +  snapshotBackend.Initialize(snapshot.data(),
 +                             static_cast<uint32_t>(snapshot.size()));
-+  return snapshotBackend.PresentFromLocalMemory(request);
++  const auto t2 = perfEnabled ? Clock::now() : Clock::time_point{};
++  PresentationFrame frame = snapshotBackend.PresentFromLocalMemory(request);
++  if (perfEnabled) {
++    const auto t3 = Clock::now();
++    static std::mutex s_presPerfMutex;
++    static double s_snapMs = 0.0, s_initMs = 0.0, s_localMs = 0.0;
++    static uint32_t s_calls = 0u;
++    static Clock::time_point s_winStart = Clock::now();
++    std::lock_guard<std::mutex> lock(s_presPerfMutex);
++    s_snapMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
++    s_initMs += std::chrono::duration<double, std::milli>(t2 - t1).count();
++    s_localMs += std::chrono::duration<double, std::milli>(t3 - t2).count();
++    ++s_calls;
++    const double sec = std::chrono::duration<double>(t3 - s_winStart).count();
++    if (sec >= 1.0) {
++      std::printf("[perf:gs-present] calls=%u snap_ms=%.2f init_ms=%.2f local_ms=%.2f (srcFbp=%u)\n",
++                  s_calls, s_snapMs, s_initMs, s_localMs, frame.sourceFbp);
++      s_snapMs = s_initMs = s_localMs = 0.0;
++      s_calls = 0u;
++      s_winStart = t3;
++    }
++  }
++  return frame;
  }
  
 -bool GSCpuBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)

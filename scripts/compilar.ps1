@@ -74,7 +74,8 @@ if (Test-Path $patchesDir) {
         'ps2recomp-gs-committed-frame-packet.patch',
         'ps2recomp-vu1-lower-jr-hazard.patch',
         'ps2recomp-vu1-interpreter-base.patch',
-        'ps2recomp-vu1-hot-blocks-menu.patch'
+        'ps2recomp-vu1-hot-blocks-menu.patch',
+        'ps2recomp-dma-perf-profile.patch'
     )
     $patches = $orderedPatchNames | ForEach-Object {
         $p = Join-Path $patchesDir $_

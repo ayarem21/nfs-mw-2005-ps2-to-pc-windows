@@ -34,7 +34,7 @@ index 72c3c99..9a8a8e4 100644
                                  uint64_t budgetEnd, bool trackedVuCode);
  
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 8062439..11f5e97 100644
+index 8062439..7155c08 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -118,6 +118,332 @@ namespace
@@ -759,7 +759,7 @@ index 8062439..11f5e97 100644
  void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                           uint8_t *vuData, uint32_t dataSize,
                           GS &gs, PS2Memory *memory, uint32_t maxCycles)
-@@ -1973,8 +2663,1549 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1973,8 +2663,1559 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      static thread_local Clock::duration readyTime{};
      static thread_local Clock::duration executeTime{};
      static thread_local Clock::duration advanceTime{};
@@ -781,7 +781,7 @@ index 8062439..11f5e97 100644
 +                continue;
 +            }
 +            if (m_state.pc == 0x1F50u &&
-+                !m_fdiv.valid && !m_xgkick.active &&
++                !m_fdiv.valid &&
 +                m_activeEfuCount == 0u && m_activeStoreCount == 0u &&
 +                m_activeViWriteCount == 0u && m_activeAccWriteCount == 0u &&
 +                m_activeVfWriteCount <= 1u &&
@@ -1001,6 +1001,13 @@ index 8062439..11f5e97 100644
 +                                std::memcpy(vuData + addr, vf[fs], 16);
 +                            };
 +
++                            auto advanceXg = [&](uint32_t cycles) {
++                                if (!m_xgkick.active)
++                                    return;
++                                for (uint32_t xc = 0u; xc < cycles && m_xgkick.active; ++xc)
++                                    progressXgkick();
++                            };
++
 +                            // 0x1F50..0x1FC8
 +                            fmacBc(vf[12], 0xFu, vf[3], vf[6][2], acc);
 +                            maxBc(10, 10, vf[0][0]);
@@ -1020,6 +1027,7 @@ index 8062439..11f5e97 100644
 +                            ftoi0(12, 12);
 +
 +                            // 0x1FD0..0x2048: copy texture/UV qwords and light scale vf10
++                            advanceXg(27u);
 +                            lq(20, 9, 0);
 +                            lq(21, 9, 2);
 +                            lq(22, 9, 3);
@@ -1073,6 +1081,7 @@ index 8062439..11f5e97 100644
 +                            fmacBc(vf[16], 0xFu, vf[16], 255.0f, nullptr);
 +
 +                            // 0x2120..0x2178
++                            advanceXg(38u);
 +                            ftoi0(13, 13);
 +                            lqi(1, 6);
 +                            ftoi0(14, 14);
@@ -1099,6 +1108,7 @@ index 8062439..11f5e97 100644
 +                            vi[11] = static_cast<int16_t>(vi[11] - 4);
 +
 +                            m_cycle += kLoopCycles;
++                            advanceXg(14u);
 +                            m_state.cycles = m_cycle;
 +                            if (loop)
 +                            {
@@ -2309,7 +2319,7 @@ index 8062439..11f5e97 100644
          const bool sample = profilePairs && m_unit == Unit::VU1 && (++sampleSequence % 1021u) == 0u;
          const auto start = sample ? Clock::now() : Clock::time_point{};
          if (s_vuTracePerf)
-@@ -2174,6 +4405,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -2174,6 +4415,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
  
          const auto issued = sample ? Clock::now() : Clock::time_point{};
          advanceOneCycle();
@@ -2318,7 +2328,7 @@ index 8062439..11f5e97 100644
          if (sample)
          {
              readyTime += ready - start;
-@@ -2193,6 +4426,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -2193,6 +4436,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          if (programEnded)
              break;
      }
@@ -2328,10 +2338,10 @@ index 8062439..11f5e97 100644
      if (programEnded)
      {
 diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
-index 0754b69..b4f1280 100644
+index 0754b69..f9a52f7 100644
 --- a/ps2xTest/src/ps2_vu1_tests.cpp
 +++ b/ps2xTest/src/ps2_vu1_tests.cpp
-@@ -1712,5 +1712,690 @@ void register_ps2_vu1_tests()
+@@ -1712,5 +1712,752 @@ void register_ps2_vu1_tests()
              t.Equals(vu1.state().vi[1], 0,
                       "instruction following a reserved opcode must not execute");
          });
@@ -2598,6 +2608,68 @@ index 0754b69..b4f1280 100644
 +            runCase(0, 4096u, "1F50 single iteration vi11=0");
 +            runCase(12, 4096u, "1F50 multi-iteration vi11=12");
 +            runCase(12, 120u, "1F50 budget fallback mid-loop maxCycles=120");
++
++            {
++                Vu1Fixture fxRef;
++                Vu1Fixture fxFast;
++                t.IsTrue(fxRef.initialize() && fxFast.initialize(), "VU1 fixtures should initialize (xgkick)");
++                VU1Interpreter refVu1;
++                VU1Interpreter fastVu1;
++                refVu1.setHotBlockEnabled(false);
++                fastVu1.setHotBlockEnabled(true);
++
++                // Place XGKICK vi12 at 0x1F48 right before 0x1F50..0x2178.
++                writeVuInstructionPair(fxRef.code, 0x1F48u, makeVuLowerSpecial(0x6Cu, 12u), kVuUpperNop);
++                std::memcpy(fxRef.code + 0x1F50u, kHotBlock1F50Words, sizeof(kHotBlock1F50Words));
++                writeVuInstructionPair(fxRef.code, 0x2180u, 0x8000033Cu, 0x400002FFu);
++                writeVuInstructionPair(fxRef.code, 0x2188u, 0x8000033Cu, kVuUpperNop);
++                std::memcpy(fxFast.code, fxRef.code, PS2_VU1_CODE_SIZE);
++
++                for (uint32_t q = 0; q < PS2_VU1_DATA_SIZE / 16u; ++q)
++                {
++                    float vec[4] = {
++                        static_cast<float>((static_cast<int32_t>(q % 19u) - 9)) * 0.25f,
++                        static_cast<float>((static_cast<int32_t>(q % 13u) - 6)) * 0.5f,
++                        static_cast<float>((static_cast<int32_t>(q % 7u) + 1)) * 0.75f,
++                        1.0f + static_cast<float>(q % 5u) * 0.125f};
++                    std::memcpy(fxRef.data + q * 16u, vec, 16u);
++                }
++                // GIFtag at qword 512 (byte 0x2000): EOP=1, NLOOP=2, FLG=PACKED, NREG=1, REGS=0xE
++                const uint64_t gifTagLo = (1ull << 15) | 2ull | (1ull << 60);
++                const uint64_t gifTagHi = 0xEull;
++                std::memcpy(fxRef.data + 512u * 16u, &gifTagLo, 8u);
++                std::memcpy(fxRef.data + 512u * 16u + 8u, &gifTagHi, 8u);
++                std::memcpy(fxFast.data, fxRef.data, PS2_VU1_DATA_SIZE);
++
++                auto initRegs = [&](VU1Interpreter &vu) {
++                    VU1State &st = vu.state();
++                    st.vi[12] = 512;
++                    st.vi[6] = 8;
++                    st.vi[7] = 32;
++                    st.vi[8] = 64;
++                    st.vi[9] = 96;
++                    st.vi[10] = 200;
++                    st.vi[11] = 12;
++                    st.vf[4][0] = 1.1f; st.vf[4][1] = 0.2f; st.vf[4][2] = 0.3f; st.vf[4][3] = 1.0f;
++                    st.vf[5][0] = 0.4f; st.vf[5][1] = 1.2f; st.vf[5][2] = 0.5f; st.vf[5][3] = 1.0f;
++                    st.vf[6][0] = 0.6f; st.vf[6][1] = 0.7f; st.vf[6][2] = 1.3f; st.vf[6][3] = 1.0f;
++                    st.vf[7][0] = 2.0f; st.vf[7][1] = 3.0f; st.vf[7][2] = 4.0f; st.vf[7][3] = 1.0f;
++                    st.vf[18][0] = 0.1f; st.vf[18][1] = 0.2f; st.vf[18][2] = 0.3f; st.vf[18][3] = 1.0f;
++                    st.vf[19][0] = 0.4f; st.vf[19][1] = 0.5f; st.vf[19][2] = 0.6f; st.vf[19][3] = 1.0f;
++                    st.vf[31][0] = 128.0f; st.vf[31][1] = 96.0f; st.vf[31][2] = 16.0f; st.vf[31][3] = 1.0f;
++                };
++                initRegs(refVu1);
++                initRegs(fastVu1);
++
++                refVu1.execute(fxRef.code, PS2_VU1_CODE_SIZE, fxRef.data, PS2_VU1_DATA_SIZE,
++                               fxRef.gs, &fxRef.mem, 0x1F48u, 0u, 0u, 4096u);
++                fastVu1.execute(fxFast.code, PS2_VU1_CODE_SIZE, fxFast.data, PS2_VU1_DATA_SIZE,
++                                fxFast.gs, &fxFast.mem, 0x1F48u, 0u, 0u, 4096u);
++
++                t.Equals(fastVu1.state().pc, refVu1.state().pc, "1F50 xgkick pc");
++                t.Equals(fastVu1.state().cycles, refVu1.state().cycles, "1F50 xgkick cycles");
++                t.Equals(std::memcmp(fxFast.data, fxRef.data, PS2_VU1_DATA_SIZE), 0, "1F50 xgkick data");
++            }
 +        });
 +
 +        tc.Run("hot block 0x1C58..0x1DD8 matches interpreter state and data memory 1:1", [](TestCase &t)

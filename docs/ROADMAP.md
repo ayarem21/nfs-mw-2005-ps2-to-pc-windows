@@ -183,6 +183,20 @@ This document outlines the milestones toward a fully playable, native PC port of
 5. **Зменшити вартість наступного виміряного вузького місця.** У `gs_cpu_backend.cpp` заміряти raster, transfer, декодування, scanout і копії окремо. Якщо після VU1 домінує скалярний `FastMode 3`, перевірити SIMD або батчинг на еталонних потоках Phase 4. Якщо CPU GS лишається поза бюджетом, випробувати один GPU-бекенд через `GSRasterBackend` (`include/runtime/gs/gs_backend.h`), `gs_frontend.cpp` і `ps2xRuntime/CMakeLists.txt`. Почати з програвання GS потоку та одного профілю 1×. Для варіанту, що приймає сирий GIF, під’єднати впорядковану подачу з `GifArbiter` і прямі DMA-шляхи з Phase 4. Передавати також MMIO/PCRTC та події синхронізації. Перевірити `FINISH`, Local→Host/FIFO, читання VRAM, feedback/CLUT і scanout до вимкнення CPU-шляху в робочому запуску. Якщо вузьке місце зміститься в EE, профілювати його власний час із виключенням вкладених VU1/GS. [Локальний експеримент GoW з PCSX2 GS](../../examples/god-of-war-recomp/docs/PCSX2_GS.md) · [Інтеграція paraLLEl-GS у BT3_PC](https://github.com/c1b3r0s/BT3_PC/blob/main/README.md)
 6. **Перевірити 50 FPS і темп гри.** На тій самій машині повторити Release-прогони з пункту 2. Для сцен, що подають 50 кадрів/с, перевірити надходження нового ідентифікатора в кожний очікуваний PAL-інтервал після прогріву. Окремо записати p95 інтервалів, пропуски дедлайнів і результати для сцен з іншим штатним cadence. Перевірити, що швидкість анімації, фізика, введення, звук і результати графічних тестів збігаються з еталоном. Винос VU1/GS в інший потік розглядати за трасою критичного шляху, з обмеженою чергою й підтвердженим порядком DMA, `FINISH`, VBlank і читань пам’яті.
 
+### Архітектурний план 25/50+ FPS (P0–P6, узгоджено 2026-12-01)
+
+Поточний бюджет кадру `MainMenu.fng` (`~395,7 мс/кадр ≈ 205,1 VU1 + 114,1 GS + 76,5 решта`):
+
+| Пріоритет | Робота | Цільовий бюджет / ефект | Статус |
+|---|---|---|---|
+| **P0** | Узгоджена по-кадрова timeline (`EE`, `VIF1/UNPACK`, `VU1 excl`, `XGKICK/GS`, `GIF`, `presentation copy`), cadence оригіналу | Закрито (`20261201T145753Z-630a39d6`): `396,7 мс/кадр` = `185,2 VU1` + `99,7 XGKICK/GS` + **`95,0 VIF1 UNPACK/overhead`** + `13,4 Present` + `1,0 outside` + `0,4 GIF` + `~2,0 EE r3d` | ✅ Done |
+| **P1** | Повний автономний `VU1 replay` і `GS replay` для перевірки 1:1 без boot | Надійна регресійна перевірка компілятора й GPU GS | ⚪ Pending |
+| **P2** | Автоматичний `VU1` компілятор (AOT/JIT із pipeline-aware IR, статичним розкладом затримок і SIMD-арифметикою) | Перевірити 5–10× на охопленому коді (ціль VU1: `20–40 мс` → `8 мс`) | ⚪ Pending |
+| **P3** | Впорядкований асинхронний транспорт GS (окремий потік після GIF arbitration, володіння даними, обмежена черга, fences) | Перекриття `VU1` і `GS` без гонитвоподібних залежностей | ⚪ Pending |
+| **P4** | GPU compute GS (перевірка `paraLLEl-GS` / Vulkan compute спочатку на GS replay 1×) | Ціль GS: `5–15 мс` замість `~114 мс` | ⚪ Pending |
+| **P5** | Presentation без зайвого пошуку `needsCandidateSearch`, `SnapshotVram` і readback | `12,2 мс` → `1–3 мс` | ⚪ Pending |
+| **P6** | `EE` / `VIF1` / `dispatch` / `locks` за результатами P0 | Вкласти залишок у `5–10 мс` | ⚪ Pending |
+
 ### Контрольні прогони і звіти
 
 Команди нижче запускати з кореня `nfs-mw-pc` у PowerShell. Тривалість запуску має залишити щонайменше 30 секунд після мітки готовності меню.
@@ -210,6 +224,7 @@ Conduct regular cross-reference research against state-of-the-art static recompi
 
 ### 1. Build & Toolchain Side (Iteration Speed & Scalability)
 - [x] **Fast Incremental Iteration:** Verified 3–4 second rebuilds via `SKIP_UNITY_BUILD_INCLUSION ON` and CMake cache persistence.
+- [ ] **No-Rebuild Guard (`fast-build.ninja` + ізоляція PCH):** вимкнути `VerifyGlobs`/`RERUN_CMAKE` при звичайних ітераціях у `compilar.ps1`, тримати діагностичні правки в `.cpp` (без змін `.h`, що входять у `cmake_pch`), а надалі винести `generado/` в окрему статичну бібліотеку без спільного PCH з `ps2_runtime`.
 - [ ] **Alternative Linkers:** Evaluate `lld-link` (LLVM) or `mold` on Windows as a replacement for MSVC `link.exe` to achieve sub-second final link times.
 - [ ] **Compiler Caching (`sccache`):** Benchmark configuring `sccache` with a dedicated NVMe cache directory on Drive `E:\recompile\deps\sccache` for zero-recompile cache hits.
 - [ ] **Clang-CL Toolchain:** Test compilation with `clang-cl` to compare compile speed and auto-vectorization capabilities against MSVC.
