@@ -77,3 +77,8 @@ nfs-mw-pc/
 - [STATUS.md](docs/STATUS.md) — Research log, verified findings, and component status breakdown.
 - [ROADMAP.md](docs/ROADMAP.md) — Step-by-step milestones toward full gameplay.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — Technical overview of the recompilation pipeline and subsystems.
+
+- [CURRENT_ISSUE.md](docs/CURRENT_ISSUE.md) — Active blockers and missing evidence.
+- [INVESTIGATION_GUIDE.md](docs/INVESTIGATION_GUIDE.md) — Investigation workflow, PAL checks, and planned diagnostic tools.
+- [HYPOTHESES.md](docs/HYPOTHESES.md) — Current and refuted hypotheses with evidence.
+- [RESEARCH_EXAMPLES.md](docs/RESEARCH_EXAMPLES.md) — Reference projects and externally reported PS2Recomp/PCSX2 issues.

@@ -1,10 +1,10 @@
 # Architecture Map — EA Black Box Engine Subsystems
 ## NFS: Most Wanted (PS2, SLES-53857) Recompilation
 
-> Оновлено: 2026-11-30 | Статус: Phase 4 (Graphics/GS) активний
+> Оновлено: 2026-12-01 | Статус: Phase 4 (Graphics/GS) активний
 
 Цей файл — швидкий довідник по підсистемах рушія EA Black Box
-для AI-агентів. Позначки з карти символів описують знайдені точки входу. Поведінку підсистем підтверджують окремі траси та дослідження.
+для AI-агентів. Позначки з карти символів описують знайдені точки входу. Поведінку підсистем підтверджують окремі траси та дослідження. Позначка done/working означає локальний етап, не повну точність емуляції чи завершений gameplay. Активні обмеження — у [CURRENT_ISSUE.md](CURRENT_ISSUE.md), спростування — у [HYPOTHESES.md](HYPOTHESES.md), правила PAL/NTSC та replay — у [INVESTIGATION_GUIDE.md](INVESTIGATION_GUIDE.md).
 
 ---
 
@@ -59,7 +59,7 @@ EA Black Box Engine Core
 GS — Graphics Synthesizer
 ├── GSCpuBackend                                            [🟡 partial]
 │   ├── DrawTriangle / DrawSprite    CPU rasterizer          [✅ working]
-│   ├── UploadImage                  PSMT8/PSMCT32/CT16S    [🟡 fragment bug open]
+│   ├── UploadImage                  PSMT8/PSMCT32/CT16S    [🟡 fragment hypothesis H-005]
 │   ├── CLUT Upload (PSMCT32→P8)     WriteCT32/ReadP8       [🟡 tiling TBD]
 │   └── Present / copyLatchedFrame   512×448 → host window  [✅ working]
 ├── DISPFB1/2 / DISPLAY1/2 regs      GS priv 0x12001000+   [✅ mapped]
@@ -70,7 +70,7 @@ GS — Graphics Synthesizer
     ├── PSMCT32  (32-bit RGBA)                              [✅]
     ├── PSMCT16S (16-bit splash offscreen)                  [✅]
     ├── PSMT8    (8-bit palettized — FRONTB.LZC)            [🟡 tiling open]
-    └── PSMZ24   (24-bit depth/color fragment bug)          [🟡 open]
+    └── PSMZ24   (24-bit depth fragment hypothesis)          [🟡 open]
 
 VU0 / VU1 (Vector Units)
 ├── VU0 (COP2)

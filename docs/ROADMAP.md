@@ -2,6 +2,20 @@
 
 This document outlines the milestones toward a fully playable, native PC port of *Need for Speed: Most Wanted (2005)* (PS2 Black Edition) via static recompilation.
 
+Актуальні докази й спростування: [HYPOTHESES.md](HYPOTHESES.md). Ранні завершені пункти описують історичні етапи, не гарантують повноту сучасного runtime. Критерії наступних інструментів: [INVESTIGATION_GUIDE.md](INVESTIGATION_GUIDE.md).
+
+## Інструменти для відтворюваного дослідження (2026-12-01)
+
+- [x] Відділити поточний стан від спростованих припущень; створити текстовий реєстр гіпотез і каталог зовнішніх випадків.
+- [ ] **P1 — контекст адреси:** додати до `query_func.py` походження/упевненість символу, активні override/redirect, докази й окремі динамічні зв'язки. Машинозчитуваний реєстр ще не реалізований.
+- [ ] **P1 — збірка:** перевірити повний порядок патчів із pinned upstream в ізольованому каталозі; додати походження збірки й сценарію до маніфесту прогону.
+- [ ] **P2 — VU1 replay:** доповнити наявний capture повним станом або доведеною чистою межею, відтворювати без boot і показувати першу відмінність стану/GIF. Прототип оптимізації можна досліджувати, але не оголошувати еквівалентним без зіставлення.
+- [ ] **P2 — GS replay:** реалізувати перевірений адаптер і повтор тих самих потоків/стану, зіставити заставку та меню на обох PAL-полях, згодом перший доступний заїзд.
+- [ ] **P3 — діагностика:** обмежений кільцевий журнал, граф очікування потоків/RPC та вибіркові watchpoints із виміряними накладними витратами.
+- [ ] **P3 — незалежні регресії:** адаптувати релевантні `ps2autotests`; перевірити delay slots, стеки, матриці, спільні ребра й CD/RPC стани за локальним шляхом виконання.
+
+Усі незавершені пункти вище є планом. Детальні входи, критерії приймання й обмеження доказів — у [довіднику](INVESTIGATION_GUIDE.md).
+
 ---
 
 ## Phase 1: Environment, Toolchain & Code Generation ✅
@@ -93,7 +107,7 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Automated tail-call continuation loop in `dispatchGuestBranch` (`patches/ps2recomp-tailcall-diagnostics.patch`).
 - [x] Scene coordination loop & scheduler preemption safety verified (`sub_00314978` / `sub_0031A570` native `$ra` preservation, `eDisplayFrame` #1, `27` GIF packets, `20` GS prims, `20` 512x448 frame uploads).
 - [x] Global systematic diagnostic gating (`NFSMW_LOG`, cached `isDiagEnabled()`) in `nfs_overrides` for `[nfsmw-vault]`, `[nfsmw-chunks]`, `[nfsmw-hash]`, and `LookupFile`, eliminating I/O throttling during asset/vault deserialization.
-- [x] Continuous 60 FPS video/intro sequence verified: 127 consecutive 512x448 frame uploads (`[frame:upload] idx=30..127`, `tick=7522..7623`), active GS rendering pass and rasterization kicks.
+- [x] Історично зафіксовано послідовні завантаження 512×448 (`[frame:upload] idx=30..127`, `tick=7522..7623`) та активність GS. Це не вимір 60 нових кадрів/с; перевірка частоти — Phase 7, H-003.
 - [x] Root-cause and eliminate texture aliasing artifact (removed `13440 -> 12896` DMA packet alias).
 - [x] Eliminate "artifact squares" presentation bug (removed bogus 16-bit candidate override for FBP=0), eliminate diagonal white streak, restore wrapped font glyphs, and render clean authentic EA copyright text ("© 2005 Electronic Arts Inc. All Rights Reserved.") with verified upright glyph quads.
 - [x] Advance past initial boot loading / Attrib Vault deserialization into MainLoop (`0x00313740`): eliminated 40s linear scan bottleneck in `StoreRaceList` via $O(1)$ hash indexing (`FindVaultContaining`), successfully exited `InitEngine`, executing 240+ live frames.
@@ -103,7 +117,7 @@ This document outlines the milestones toward a fully playable, native PC port of
 - [x] Reverse-engineer BootFlow lifecycle: mapped `sBootFlowPAL` (`0x0056E830`), `ScreenFactoryData` (`0x0056F750`), and isolated root cause of `flowState=3` wait lock on missing `MC_Bootup.fng`.
 - [x] Unblock sound initialization freeze in `sub_001E7A08` (`SOUND\MixMaps\MAPOUTPUT.mxb`): verified `MAPOUTPUT.mxb` is Little-Endian on disc, removed obsolete `override_sub_001E7A08` / `1EB890` / `1EBA40` stubs and `$mutexRedirects` entry, restoring native MixMap execution without `sub_001E8710` stall.
 - [x] Implement cascading auto-advance in `override_sub_00243368` (`cFrontEndManager::PushScreen`): successfully skipped `MC_Bootup.fng`, `LS_EAlogo.fng`, `LS_PSA.fng`, `MW_LS_AttractFMV.fng` via `BootFlowManager::ChangeToNextBootFlowScreen` (`sub_00267A18`) up to `MW_LS_Splash.fng`.
-- [x] Successfully push and instantiate `MW_LS_Splash.fng` (`cFrontEndManager::PushScreen` returned `v0=0x00634344`), continuous 60 FPS loop with active EE threads and pad polling.
+- [x] Відкрито `MW_LS_Splash.fng` (`cFrontEndManager::PushScreen` returned `v0=0x00634344`), активні EE-потоки та pad polling. Частота циклу не підтверджує частоту нових кадрів.
 - [x] GS Framebuffer Presentation & Color Decoding (`patches/ps2recomp-gs-framebuffer-fallback.patch`):
   - Додано масив `knownFramePsmByFbp[512]` у `GS`/`GSPresentationRequest` — сторінки `fbp=0`/`128` більше не декодуються як 16-бітні сині смуги при тимчасовому офскрін-рендерингу в `fbp=404 (PSMCT16S)`.
   - Реалізовано `COLCLAMP` (`state.colclamp & 1u`) та прибрано хардкод `minY_v < 1000.0f` у `GSCpuBackend`.

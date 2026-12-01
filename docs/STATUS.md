@@ -9,6 +9,8 @@
 
 ## 1. Subsystem Status Overview
 
+Актуальні блокери: [CURRENT_ISSUE.md](CURRENT_ISSUE.md). Спростовані пояснення та межі висновків: [HYPOTHESES.md](HYPOTHESES.md). Історичний журнал нижче зберігає результати на дату експерименту; старі твердження про FPS, MixMap або TRXDIR не є поточним станом.
+
 | Subsystem | Component | Implementation Status | Notes |
 |---|---|:---:|---|
 | **EE Core** | Static Recompilation | ✅ Completed | All 20,474 functions (.text + .over) mapped and generated to C++ (20,567 files) |
@@ -17,9 +19,9 @@
 | **GS** | Display & Presentation | 🟡 Частково | Вікно та CPU GS працюють, контрольні запуски показали заставку й 3D-фон меню. Якість текстур, 2D-шар та кількість нових показаних кадрів потребують перевірки. |
 | **VU0 / VU1** | Vector Microcode | 🟡 Частково | VU1 виконує мікрокод в інтерпретаторі та домінує в профілі меню. Визначено `.vutext` (14 976 байт) і дев’ять блоків `.DVP.overlay`. |
 | **IOP / RPC** | SIF & Kernel | 🟡 Initialized | Syscall table setup intercepted (`override_sub_0049A380`) |
-| **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`4.BIN`, bundles (`GLOBALA.BUN`, `GlobalMemoryFile.bin`, `LANGUAGETEXTURES.BIN`, `FE_ATTRIB.BIN`, `GAMEPLAY.LZC`, `MAPOUTPUT.mxb`) змонтовано та прочитано |
+| **Filesystem** | Big Archive / CDVD | ✅ Active | EA `bStringHash` verified; `ZDIR.BIN`, `ZZDATA0.BIN`..`3.BIN`, bundles (`GLOBALA.BUN`, `GlobalMemoryFile.bin`, `LANGUAGETEXTURES.BIN`, `FE_ATTRIB.BIN`, `GAMEPLAY.LZC`, `MAPOUTPUT.mxb`) змонтовано та прочитано |
 | **CRT / I/O** | Native Printf & VFS Stdio | ✅ Completed | Native `override_printf` (%5d/%08x/etc) & VFS stdio patch routing stdout/stderr |
-| **Sound** | SPU2 / Streaming | 🟡 Initialized | Miniaudio / WASAPI backend; обхід циклічного зависання `sub_001E7A08` (MAPOUTPUT.mxb) |
+| **Sound** | SPU2 / Streaming | 🟡 Initialized | Miniaudio / WASAPI backend; MixMap Little-Endian, застарілі заглушки прибрано 26.11, `sub_001E7A08` виконується нативно. Повний SPU2/streaming ще не підтверджено. |
 | **Input** | DualShock 2 / Pad | ✅ Active | Native `padGetState`, `padRead`, `padInit` emulated; авто-подача подій START для сплеш-екранів |
 | **Build System** | Fast Iteration Engine | ✅ Completed | Linking in 1–2s, overrides compile in 3s, CMake configure caching verified |
 
@@ -29,6 +31,14 @@
 
 
 ## 2. Research Log & Findings
+
+### [2026-12-01] Довідник розслідувань і узгодження правил агентів
+
+- До редагування документації створено локальний контрольний коміт `25914fe` з попередніми змінами порту. Файли правил у корені сесії не належать цьому Git-репозиторію; їхні початкові копії збережено в `nfsport/documentation-baseline-20261201/`.
+- Дослідження документації й зовнішніх джерел оформлено в [INVESTIGATION_GUIDE.md](INVESTIGATION_GUIDE.md), [реєстрі гіпотез](HYPOTHESES.md) та [каталозі зовнішніх випадків](RESEARCH_EXAMPLES.md#відомі-проблеми-ps2recomp-та-pcsx2). Зовнішні баги не оголошено підтвердженими на поточній збірці MW.
+- Актуальне резюме відділено від історії: MixMap працює нативно; `TRXDIR=3` без попереднього стану не доводить втрату текстур; частота показів не доводить FPS. Історичний розбір 23.11 винесено з активних блокерів до архіву.
+- Пріоритети інструментів: походження символів і збірки, чисте застосування патчів, повний VU1 replay, GS replay, обмежений журнал подій/граф очікувань. Це специфікація й задачі, а не реалізовані можливості.
+- Зміни цього етапу стосуються документації та правил. Код, funcmap і runtime не змінювалися; нових прогонів гри, тестів ISA або вимірів FPS не виконували. Перевірка документації: `git diff --check` пройшов; усі 44 перевірені локальні файлові цілі посилань у нових довідниках, CURRENT_ISSUE/архіві та правилах існують. У diff порту лише 10 Markdown-файлів. Для трьох правил поза Git збережено окремі `.diff` поряд із початковими копіями. Веб-джерела використано з попереднього дослідження; ці перевірки не є тестом runtime.
 
 ### [2026-12-01] Захоплення мікропрограми VU1 у MainMenu.fng
 
