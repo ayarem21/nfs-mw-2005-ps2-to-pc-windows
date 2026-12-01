@@ -3084,8 +3084,7 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
   // eDisplayFrame calls here after eSwapScreenBuffers. Engine initialization
   // also calls VRAMView and must not publish a game-frame ID.
   if (isPerfEnabled() && callerRa == 0x0020DB04u) {
-    const bool queued = readGuest32(rdram, 0x0054ED90u) != 0u;
-    runtime->gs().submitDisplayFlip(queued, applyDisplay);
+    runtime->gs().submitDisplayFlip(true, applyDisplay);
   } else {
     applyDisplay();
   }

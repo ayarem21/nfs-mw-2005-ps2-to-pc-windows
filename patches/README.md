@@ -16,6 +16,8 @@ This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation,
 
 `ps2recomp-vu1-program-capture.patch` зберігає точні 16 КіБ завантаженої мікропрограми для вибіркових запусків VU1 із `PC=0x0000`, адреси виконаних пар та контекст TOP/ITOP. Увімкнення через `ejecutar.ps1 -RecordRun -Vu1Capture`. Дані залишаються в локальному архіві прогону.
 
+`ps2recomp-vu1-hot-block-22d0.patch` додає нативний виконавець гарячого циклу VU1 `0x22D0–0x2620` (107 пар, 109 циклів на ітерацію з урахуванням 2-циклового stall на `0x2538`) із побайтною перевіркою мікрокоду та виправляє пропущене присвоєння `res[component] = static_cast<float>(exact);` в `applyFmacOp`. Містить 1:1 порівняльний тест у `ps2_vu1_tests.cpp`.
+
 ## Patch Guidelines:
 1. **One patch per topic/subsystem** (e.g., `ps2recomp-nfs-vblank.patch`, `ps2recomp-nfs-cdvd.patch`).
 2. Patches are generated against the pinned PS2Recomp commit:
