@@ -24,6 +24,8 @@ This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation,
 
 `ps2recomp-vu1-hot-block-1c58.patch` додає аналогічний нативний виконавець для гарячого циклу VU1 `0x1C58–0x1DD8` (49 пар, 51 цикл на ітерацію) із 1:1 тестом у `ps2_vu1_tests.cpp`.
 
+`ps2recomp-vu1-hot-block-1778.patch` додає нативний виконавець для гарячого циклу VU1 `0x1778–0x1910` (52 пари, 52 цикли на ітерацію) із прийомом відкладених `vf4/5/6` на вході та 1:1 тестом у `ps2_vu1_tests.cpp`.
+
 ## Patch Guidelines:
 1. **One patch per topic/subsystem** (e.g., `ps2recomp-nfs-vblank.patch`, `ps2recomp-nfs-cdvd.patch`).
 2. Patches are generated against the pinned PS2Recomp commit:
