@@ -4396,10 +4396,7 @@ index 9281d5f..f90d873 100644
      while (offset + 16 <= sizeBytes)
      {
          uint64_t tagLo = loadLE64(data + offset);
-@@ -728,11 +751,18 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
-         else if (flg == GIF_FMT_IMAGE || flg == GIF_FMT_DISABLED)
-         {
-             // FLG=3 ("disabled" in the GS manual) behaves exactly like IMAGE: NLOOP qwords of image data.
+@@ -731,8 +754,15 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 -            uint32_t imageBytes = nloop * 16;
 -            if (offset + imageBytes > sizeBytes)
 -                imageBytes = sizeBytes - offset;

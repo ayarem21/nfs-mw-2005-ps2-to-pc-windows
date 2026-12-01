@@ -1,0 +1,74 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -1213,9 +1213,9 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch) {
+     float u0f, v0f, u1f, v1f;
+     if (state.prim.fst) {
+-      u0f = static_cast<float>(v0.u >> 4);
+-      v0f = static_cast<float>(v0.v >> 4);
+-      u1f = static_cast<float>(v1.u >> 4);
+-      v1f = static_cast<float>(v1.v >> 4);
++      u0f = static_cast<float>(v0.u) / 16.0f; // NFSMW-Port: Preserve the fractional bits of GS 10.4 UV.
++      v0f = static_cast<float>(v0.v) / 16.0f;
++      u1f = static_cast<float>(v1.u) / 16.0f;
++      v1f = static_cast<float>(v1.v) / 16.0f;
+     } else {
+       const float q0 = fabsQ(v0.q);
+       const float q1 = fabsQ(v1.q);
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 113cc88..886ad1b 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -4,6 +4,7 @@
+ #include "ps2_stubs.h"
+ #include "ps2_syscalls.h"
+ #include "runtime/gs/gs_frontend.h"
++#include "runtime/gs/gs_cpu_backend.h"
+ #include "runtime/ee_scheduler.h"
+ #include "runtime/gs/ps2_gs_memory.h"
+ #include "runtime/gs/ps2_gs_psmct32.h"
+@@ -414,6 +415,44 @@ void register_ps2_gs_tests()
+ {
+     MiniTest::Case("PS2GS", [](TestCase &tc)
+     {
++        tc.Run("Textured sprites retain half-texel FST coordinates", [](TestCase &t)
++        {
++            // NFSMW-Port: (0.5, 0.5) is the center of texel (0, 0) with linear filtering.
++            std::vector<uint8_t> vram(4u * 1024u * 1024u);
++            GSCpuBackend backend;
++            backend.Initialize(vram.data(), static_cast<uint32_t>(vram.size()));
++            constexpr uint32_t textureBase = 64u;
++            constexpr uint32_t center = 0x80804020u;
++            backend.WriteVram(GS_PSM_CT32, textureBase, 1, 0, 0, center);
++
++            GSPrimitiveBatch sprite{};
++            sprite.vertexCount = 2;
++            sprite.vertices[0].u = sprite.vertices[1].u = 8;
++            sprite.vertices[0].v = sprite.vertices[1].v = 8;
++            sprite.vertices[1].x = sprite.vertices[1].y = 1.0f;
++            auto &state = sprite.state;
++            state.prim.type = GS_PRIM_SPRITE;
++            state.prim.tme = state.prim.fst = true;
++            state.textureWidth = state.textureHeight = 2;
++            state.linearFilter = true;
++            auto &ctx = state.context;
++            ctx.frame.fbw = 1;
++            ctx.zbuf.zmask = true;
++            ctx.test = 3u << 16; // ZTE=1, ZTST=ALWAYS.
++            ctx.tex0.tbp0 = textureBase;
++            ctx.tex0.tbw = ctx.tex0.tcc = ctx.tex0.tfx = 1;
++            backend.Submit(sprite);
++            t.Equals(backend.ReadVram(GS_PSM_CT32, 0, 1, 0, 0), center,
++                     "cached sprite should read the center of the first texel");
++
++            // A region clamp beyond the texture height selects the direct sampler.
++            ctx.clamp = (2ull << 2) | (2ull << 34);
++            backend.WriteVram(GS_PSM_CT32, 0, 1, 0, 0, 0);
++            backend.Submit(sprite);
++            t.Equals(backend.ReadVram(GS_PSM_CT32, 0, 1, 0, 0), center,
++                     "direct sprite should read the same texel center");
++        });
++
+         tc.Run("GS CSR/IMR support coherent 64-bit and 32-bit access", [](TestCase &t)
+         {
+             PS2Memory mem;

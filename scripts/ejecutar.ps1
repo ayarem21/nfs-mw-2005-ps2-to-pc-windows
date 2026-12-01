@@ -4,7 +4,10 @@
 param(
     [switch]$Diag,
     [int]$Segundos = 0,
-    [string[]]$ArgsAdicionales
+    [string[]]$ArgsAdicionales,
+    [switch]$RecordRun,
+    [switch]$MainMenuBenchmark,
+    [switch]$Vu1Capture
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -23,6 +26,26 @@ Write-Host "=== Запуск Need for Speed Most Wanted PC Port ===" -Foreground
 Write-Host "Бінарник: $($exe.FullName)"
 Write-Host "ELF:      $elf"
 Write-Host "Ресурси:  $gamedir"
+
+if (($MainMenuBenchmark -or $Vu1Capture) -and -not $RecordRun) {
+    throw '-MainMenuBenchmark і -Vu1Capture потребують -RecordRun.'
+}
+if ($RecordRun) {
+    if ($Segundos -le 0 -or ($MainMenuBenchmark -and $Diag)) {
+        throw 'Потрібен додатний -Segundos. -MainMenuBenchmark і -Diag взаємовиключні.'
+    }
+    $report = Join-Path $PSScriptRoot 'run_report.py'
+    $recordArgs = @('capture', '--exe', $exe.FullName, '--elf', $elf,
+                    '--logs', $LogsDir, '--seconds', "$Segundos")
+    if ($gamedir) { $recordArgs += @('--game-dir', $gamedir) }
+    if ($MainMenuBenchmark) { $recordArgs += '--main-menu' }
+    if ($Diag) { $recordArgs += '--diag' }
+    if ($Vu1Capture) { $recordArgs += '--vu1-capture' }
+    $recordArgs += '--'
+    if ($ArgsAdicionales) { $recordArgs += $ArgsAdicionales }
+    & python -B $report @recordArgs
+    exit $LASTEXITCODE
+}
 
 if ($Diag) {
     $env:NFSMW_DIAG = "1"

@@ -59,7 +59,15 @@ $patchesDir = Join-Path $RepoRoot 'patches'
 if (Test-Path $patchesDir) {
     $oldPref = $ErrorActionPreference
     $ErrorActionPreference = 'SilentlyContinue'
-    foreach ($patch in (Get-ChildItem -Path $patchesDir -Filter '*.patch')) {
+    # Frame ID profiling extends the existing GS fallback and window profiling patches.
+    $frameIdPatch = 'ps2recomp-window-present-frame-id.patch'
+    $vu1CapturePatch = 'ps2recomp-vu1-program-capture.patch'
+    # VU1 capture extends the existing verification trace and pair profiler.
+    $dependentPatches = @($frameIdPatch, $vu1CapturePatch)
+    $patches = @(Get-ChildItem -Path $patchesDir -Filter '*.patch' |
+        Where-Object { $_.Name -notin $dependentPatches })
+    $patches += $dependentPatches | ForEach-Object { Get-Item -LiteralPath (Join-Path $patchesDir $_) }
+    foreach ($patch in $patches) {
         $null = & $git apply --check --reverse --ignore-whitespace $patch.FullName 2>&1
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Patch already applied: $($patch.Name)"
@@ -68,6 +76,11 @@ if (Test-Path $patchesDir) {
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "Applying patch: $($patch.Name)"
                 & $git apply --ignore-whitespace --verbose $patch.FullName
+                if ($patch.Name -in $dependentPatches -and $LASTEXITCODE -ne 0) {
+                    throw "Failed to apply $($patch.Name)"
+                }
+            } elseif ($patch.Name -in $dependentPatches) {
+                throw "Could not apply $($patch.Name) after its prerequisite patches"
             } else {
                 Write-Host "Patch already active/merged: $($patch.Name)"
             }
@@ -107,13 +120,26 @@ if (Test-Path -LiteralPath $cacheFile) {
     }
 }
 $logsEnabled = if ($Trazas) { 'ON' } else { 'OFF' }
-$needConfigure = $ForceRebuild -or (-not (Test-Path -LiteralPath $cacheFile))
+$cacheMismatch = $false
+if (Test-Path -LiteralPath $cacheFile) {
+    $cacheContent = Get-Content -LiteralPath $cacheFile -Raw
+    $rtMatch = $cacheContent -match "PS2X_ENABLE_RUNTIME_LOGS:BOOL=$logsEnabled\b"
+    $agMatch = $cacheContent -match "PS2X_ENABLE_AGRESSIVE_LOGS:BOOL=$logsEnabled\b"
+    $iopMatch = $cacheContent -match "PS2X_ENABLE_IOP_RPC_TRACE:BOOL=$logsEnabled\b"
+    if (-not ($rtMatch -and $agMatch -and $iopMatch)) {
+        $cacheMismatch = $true
+        Write-Host "CMake cache log flags mismatch (Trazas=$Trazas -> $logsEnabled); reconfiguring..." -ForegroundColor Yellow
+    }
+}
+$needConfigure = $ForceRebuild -or $cacheMismatch -or (-not (Test-Path -LiteralPath $cacheFile))
 if ($needConfigure) {
-    Run $cmake @('-S', $rec, '-B', $bld, '-G', 'Ninja', 
-                  '-DCMAKE_BUILD_TYPE=Release', 
+    Run $cmake @('-S', $rec, '-B', $bld, '-G', 'Ninja',
+                  '-DCMAKE_BUILD_TYPE=Release',
                   '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF',
                   "-DPS2X_ENABLE_RUNTIME_LOGS=$logsEnabled",
-                  '-DPS2X_ENABLE_RUNNER_UNITY_BUILD=ON', 
+                  "-DPS2X_ENABLE_AGRESSIVE_LOGS=$logsEnabled",
+                  "-DPS2X_ENABLE_IOP_RPC_TRACE=$logsEnabled",
+                  '-DPS2X_ENABLE_RUNNER_UNITY_BUILD=ON',
                   '-DPS2X_ENABLE_RUNNER_PCH=ON')
 } else {
     Write-Host 'CMake configuration is up-to-date.' -ForegroundColor Green

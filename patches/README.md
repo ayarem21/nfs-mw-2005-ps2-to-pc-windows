@@ -2,6 +2,20 @@
 
 This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation, GS, timings, DMA buffers, etc.) that are applied during the build process.
 
+`ps2recomp-gs-sprite-fractional-uv.patch` зберігає чотири дробові біти координат UV (формат GS 10.4) під час малювання текстурованих спрайтів із `FST=1`. Регресійний тест `Textured sprites retain half-texel FST coordinates` задає координати (0,5; 0,5) і перевіряє колір центру першого текселя через кешований і прямий семплери.
+
+`ps2recomp-video-standard-vblank.patch` uses the guest `SetGsCrt` mode to select the PAL or NTSC VBlank period. With `NFSMW_PERF=1`, `[perf:sched]` reports the configured period and cumulative VBlank count.
+
+`ps2recomp-vu1-vi-mask.patch` reduces integer register scanning in the VU interpreter while preserving the readiness checks and existing register write order.
+
+`ps2recomp-window-present-profile.patch` adds `[perf:present]` under `NFSMW_PERF=1`. It reports host presentations and pixel changes separately. Pixel-identical guest frames count as unchanged, and multiple guest frames can be coalesced before presentation.
+
+`ps2recomp-window-present-frame-id.patch` передає ID завершеного flip і парність scanout до `EndDrawing`. Під `NFSMW_PERF=1` звіт розрізняє нові ID, повтори, пропуски та покази без прив’язки до кадру. Конвеєр застосовує цей патч після патчів GS і профілю показу.
+
+`ps2recomp-vu1-pair-profile.patch` adds an opt-in sampled timing breakdown for VU1 instruction pairs under `NFSMW_VU1_PAIR_PROFILE=1`.
+
+`ps2recomp-vu1-program-capture.patch` зберігає точні 16 КіБ завантаженої мікропрограми для вибіркових запусків VU1 із `PC=0x0000`, адреси виконаних пар та контекст TOP/ITOP. Увімкнення через `ejecutar.ps1 -RecordRun -Vu1Capture`. Дані залишаються в локальному архіві прогону.
+
 ## Patch Guidelines:
 1. **One patch per topic/subsystem** (e.g., `ps2recomp-nfs-vblank.patch`, `ps2recomp-nfs-cdvd.patch`).
 2. Patches are generated against the pinned PS2Recomp commit:

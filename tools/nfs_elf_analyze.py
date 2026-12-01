@@ -88,10 +88,23 @@ def analyze_elf(elf_path: Path, output_csv: Path) -> int:
             if text_vaddr <= target < text_end:
                 text_starts.add(target)
         # Prologue: addiu $sp, $sp, -imm / daddiu $sp, $sp, -imm
+        # Skip if this instruction sits in the delay slot of a preceding branch/jump!
         elif (w & 0xFFFF0000) in (0x27BD0000, 0x67BD0000):
             imm = w & 0xFFFF
             if imm & 0x8000:
-                text_starts.add(pc)
+                is_delay_slot = False
+                if i >= 4:
+                    pw = struct.unpack("<I", text[i - 4:i])[0]
+                    pop = pw >> 26
+                    pfunct = pw & 0x3F
+                    if (
+                        pop in (1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23)
+                        or (pop == 0 and pfunct in (8, 9))
+                        or (pop == 0x11 and ((pw >> 21) & 0x1F) == 8)
+                    ):
+                        is_delay_slot = True
+                if not is_delay_slot:
+                    text_starts.add(pc)
 
     # Відомий false-positive пролог у delay slot всередині sub_001FB138
     text_starts.discard(0x001FB144)

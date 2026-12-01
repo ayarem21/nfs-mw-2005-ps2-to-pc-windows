@@ -1,0 +1,108 @@
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -21,6 +21,51 @@
+ 
+ namespace
+ {
++    // NFSMW-Port: Compare VU register/data state and ordered PATH1 output across runs.
++    constexpr uint64_t kVuTraceSeed = 14695981039346656037ull;
++    thread_local bool vuTraceActive = false;
++    thread_local uint64_t vuTraceGif = kVuTraceSeed;
++    thread_local uint32_t vuTracePackets = 0u;
++
++    uint64_t appendVuTrace(uint64_t hash, const void *data, size_t size)
++    {
++        const auto *bytes = static_cast<const uint8_t *>(data);
++        for (size_t i = 0; i < size; ++i)
++            hash = (hash ^ bytes[i]) * 1099511628211ull;
++        return hash;
++    }
++
++    uint64_t hashVuState(const VU1State &state, const uint8_t *data, uint32_t size)
++    {
++        uint64_t hash = kVuTraceSeed;
++        const auto record = [&hash](const auto &value) {
++            hash = appendVuTrace(hash, &value, sizeof(value));
++        };
++        record(state.vf);
++        record(state.vi);
++        record(state.acc);
++        record(state.q);
++        record(state.p);
++        record(state.i);
++        record(state.r);
++        record(state.pc);
++        record(state.mac);
++        record(state.clip);
++        record(state.status);
++        record(state.cycles);
++        record(state.ebit);
++        record(state.haltAfterDelaySlot);
++        record(state.dBitEnabled);
++        record(state.tBitEnabled);
++        record(state.stoppedByD);
++        record(state.stoppedByT);
++        record(state.top);
++        record(state.itop);
++        record(state.branchPending);
++        record(state.branchTarget);
++        record(state.branchDelay);
++        return data ? appendVuTrace(hash, data, size) : hash;
++    }
+     constexpr uint8_t laneForComponent(uint32_t component)
+     {
+         return static_cast<uint8_t>(1u << (3u - component));
+@@ -1031,6 +1076,12 @@ void VU1Interpreter::finishXgkick()
+     // NFSMW-Port: Restore standard IEEE round-to-nearest before invoking GS CPU rasterizer via Path1.
+     const int vuRoundMode = std::fegetround();
+     const bool switchedRound = (vuRoundMode != FE_TONEAREST) && (std::fesetround(FE_TONEAREST) == 0);
++    if (vuTraceActive)
++    {
++        vuTraceGif = appendVuTrace(vuTraceGif, &m_xgkick.totalBytes, sizeof(m_xgkick.totalBytes));
++        vuTraceGif = appendVuTrace(vuTraceGif, m_xgkick.packet.data(), m_xgkick.totalBytes);
++        ++vuTracePackets;
++    }
+     if (m_activeMemory)
+         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
+     else if (m_activeGs)
+@@ -1775,6 +1826,23 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+     }
+     commitReadyPipelines();
+ 
++    static const bool traceRuns = [] {
++        const char *value = std::getenv("NFSMW_VU1_VERIFY_TRACE");
++        return value && value[0] == '1';
++    }();
++    static thread_local uint32_t tracedEntrySequence = 0u;
++    const bool traceRun = traceRuns && m_unit == Unit::VU1 && m_state.pc == 0u &&
++                          (++tracedEntrySequence & 127u) == 1u;
++    uint64_t inputHash = kVuTraceSeed;
++    const uint64_t startCycle = m_cycle;
++    if (traceRun)
++    {
++        inputHash = appendVuTrace(hashVuState(m_state, vuData, dataSize), vuCode, codeSize);
++        inputHash = appendVuTrace(inputHash, &maxCycles, sizeof(maxCycles));
++        vuTraceGif = kVuTraceSeed;
++        vuTracePackets = 0u;
++        vuTraceActive = true;
++    }
+     const uint64_t budgetEnd = m_cycle + maxCycles;
+     bool programEnded = false;
+     uint16_t traceRing[32]{};
+@@ -2038,6 +2106,15 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+         }
+     }
+     m_state.cycles = m_cycle;
++    if (traceRun)
++    {
++        vuTraceActive = false;
++        std::printf("[verify:vu1] input=%016llX output=%016llX cycles=%llu packets=%u gif=%016llX\n",
++                    static_cast<unsigned long long>(inputHash),
++                    static_cast<unsigned long long>(hashVuState(m_state, vuData, dataSize)),
++                    static_cast<unsigned long long>(m_cycle - startCycle), vuTracePackets,
++                    static_cast<unsigned long long>(vuTraceGif));
++    }
+ #if defined(_M_X64) || defined(__x86_64__)
+     if (changedMxcsr)
+         _mm_setcsr(prevMxcsr);

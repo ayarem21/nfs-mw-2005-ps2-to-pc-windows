@@ -1,0 +1,94 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -351,8 +351,8 @@ std::string readGuestPrintableString(const uint8_t *rdram, uint32_t addr,
+ }
+ } // namespace
+ 
+-static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth,
+-                        uint32_t &outHeight) {
++static bool UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth,
++                        uint32_t &outHeight, bool profilePresentation) {
+   static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
+   static bool s_hasLatchedInitialFrame = false;
+   static uint32_t s_lastDisplayFbp = std::numeric_limits<uint32_t>::max();
+@@ -379,7 +379,7 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth,
+   } else if (s_hasUploadedFrame) {
+     outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
+     outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
+-    return;
++    return false;
+   }
+ 
+   s_scratch.clear();
+@@ -399,7 +399,7 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth,
+     s_lastWidth = outWidth;
+     s_lastHeight = outHeight;
+     s_hasUploadedFrame = true;
+-    return;
++    return false;
+   }
+ 
+   PS2_IF_AGRESSIVE_LOGS({
+@@ -447,10 +447,24 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth,
+     }
+   }
+ 
++  // NFSMW-Port: Count a changed displayed image independently of relay work.
++  static std::vector<uint8_t> previousPixels;
++  static uint32_t previousProfileWidth = 0u;
++  static uint32_t previousProfileHeight = 0u;
++  const bool changed = profilePresentation &&
++      (width != previousProfileWidth || height != previousProfileHeight ||
++       previousPixels != s_uploadBuffer);
++  if (changed) {
++    previousPixels = s_uploadBuffer;
++    previousProfileWidth = width;
++    previousProfileHeight = height;
++  }
++
+   UpdateTexture(tex, s_uploadBuffer.data());
+   outWidth = width;
+   outHeight = height;
+   s_hasUploadedFrame = true;
++  return changed;
+ }
+ 
+ PS2Runtime::PS2Runtime() {
+@@ -2468,7 +2482,12 @@ void PS2Runtime::run() {
+     });
+     uint32_t presentWidth = FB_WIDTH;
+     uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+-    UploadFrame(frameTex, this, presentWidth, presentHeight);
++    static const bool profilePresentation = [] {
++      const char *value = std::getenv("NFSMW_PERF");
++      return value && value[0] == '1';
++    }();
++    const bool changedImage =
++        UploadFrame(frameTex, this, presentWidth, presentHeight, profilePresentation);
+ 
+     BeginDrawing();
+     ClearBackground(BLACK);
+@@ -2493,6 +2512,22 @@ void PS2Runtime::run() {
+     }
+     EndDrawing();
+ 
++    if (profilePresentation) {
++      static auto windowStart = std::chrono::steady_clock::now();
++      static uint32_t displays = 0u;
++      static uint32_t changedImages = 0u;
++      ++displays;
++      changedImages += changedImage;
++      const auto now = std::chrono::steady_clock::now();
++      const double seconds = std::chrono::duration<double>(now - windowStart).count();
++      if (seconds >= 1.0) {
++        std::printf("[perf:present] %.3fs: displays=%u changed=%u\n",
++                    seconds, displays, changedImages);
++        windowStart = now;
++        displays = changedImages = 0u;
++      }
++    }
++
+     if (WindowShouldClose()) {
+       RUNTIME_LOG("[run] window close requested, breaking out of loop");
+       requestStop();
