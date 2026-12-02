@@ -23,8 +23,11 @@ This directory contains modular patches for `PS2Recomp` (runtime, IOP emulation,
 17. `ps2recomp-vu1-hot-blocks-menu.patch` — нативні прискорювачі 7 гарячих ділянок `MainMenu.fng` (`0x22D0`, `0x1F50` включно з `XGKICK`, `0x1C58`, `0x1778`, `0x0F90`, `0x1348`, `0x14A0`), 1:1 тести у `ps2_vu1_tests.cpp` та маловитратне профілювання `NFSMW_VU1_PROFILE=1` / перемикач `NFSMW_VU1_HOT_BLOCKS`.
 18. `ps2recomp-dma-perf-profile.patch` — маловитратні лічильники `[perf:dma]` у `ps2_memory.cpp` (`vif1_ms`, `gif_ms`, `drain_ms` під `NFSMW_PERF=1`).
 
+Патч №17 також містить автономний replay меню й уточнену діагностику: `processed` не означає успішну еквівалентність; MAC mismatch містить sample/mode/entry/got/expected. 01.12 reverse apply-check тестової частини пройшов.
+
 ## Experimental (not in default build)
 
+- Окремий локальний AOT Gemini: `../../tools/vu1_compiler/compile_vu1.py` → `../../nfsport/clean-recomp-check/ps2xRuntime/src/lib/vu/ps2_vu1_aot_menu.inc`. Генератор/інтеграція ще не оформлені в набір 18 патчів; generated C++ лишається поза Git. `NFSMW_VU1_AOT=1` — opt-in; є підтверджена MAC-регресія replay. Див. [результати перевірки](../docs/STATUS.md).
 - `experimental/ps2_vu1_jit.h` — збережений прототип x86-64 JIT базових блоків VU1 (вилучений із базової збірки до завершення профілювання та A/B порівняння).
 
 ## Patch Guidelines:

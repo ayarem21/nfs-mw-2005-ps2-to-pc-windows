@@ -2431,10 +2431,9 @@ index 8062439..d2bc4d4 100644
      {
          vuTraceActive = false;
 diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
-index 0754b69..bfa7d41 100644
 --- a/ps2xTest/src/ps2_vu1_tests.cpp
 +++ b/ps2xTest/src/ps2_vu1_tests.cpp
-@@ -1712,5 +1712,848 @@ void register_ps2_vu1_tests()
+@@ -1712,5 +1712,852 @@
              t.Equals(vu1.state().vi[1], 0,
                       "instruction following a reserved opcode must not execute");
          });
@@ -3259,6 +3258,10 @@ index 0754b69..bfa7d41 100644
 +                    const VU1State &got = vu1.state();
 +                    t.Equals(got.pc, expOutState.pc, "replay pc");
 +                    t.Equals(got.cycles, expOutState.cycles - inState.cycles, "replay cycles");
++                    // NFSMW-Port: Report the exact failing capture; processing is not verification.
++                    if (got.mac != expOutState.mac)
++                        std::printf("  [replay:vu1:mismatch] sample=%u mode=%d entry=0x%04X MAC got=0x%08X expected=0x%08X\n",
++                                    hdr[1], mode, startPc, got.mac, expOutState.mac);
 +                    t.Equals(got.mac, expOutState.mac, "replay mac");
 +                    t.Equals(got.status, expOutState.status, "replay status");
 +                    t.Equals(got.clip, expOutState.clip, "replay clip");
@@ -3277,7 +3280,7 @@ index 0754b69..bfa7d41 100644
 +                ++checkedSamples;
 +            }
 +            std::fclose(fp);
-+            std::printf("  [replay:vu1] verified %u/%u MainMenu.fng samples (ref + hotBlocks 1:1)\n",
++            std::printf("  [replay:vu1] processed %u/%u MainMenu.fng samples (hotBlocks off/on; see test result for equivalence)\n",
 +                        checkedSamples, sampleCount);
 +            t.IsTrue(checkedSamples >= 16u, "expected at least 16 replay samples");
 +        });
