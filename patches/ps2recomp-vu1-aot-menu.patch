@@ -1,0 +1,494 @@
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+index d2bc4d4..704af6d 100644
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -137,6 +137,14 @@ namespace
+ 
+     thread_local uint64_t s_profXgkickNs = 0u;
+     thread_local uint64_t s_profXgkickCount = 0u;
++    thread_local uint64_t g_vu1AotBlockHits = 0u;
++    thread_local uint64_t g_vu1Hot0F90Hits = 0u;
++} // namespace
++
++uint64_t ps2Vu1GetAotBlockHits() { return g_vu1AotBlockHits; }
++uint64_t ps2Vu1GetHot0F90Hits() { return g_vu1Hot0F90Hits; }
++
++namespace {
+ 
+     struct Vu1ProfileState
+     {
+@@ -150,7 +158,89 @@ namespace
+         uint64_t interpPairs = 0u;
+         uint64_t interpCycles = 0u;
+         uint64_t runCalls = 0u;
++        uint64_t aotHits = 0u;
++        uint64_t aotPairs = 0u;
++        uint64_t aotMissXgkickOnly = 0u;
++        uint64_t aotMissPipeOnly = 0u;
++        uint64_t aotMissBothXgPipe = 0u;
++        uint64_t aotMissFdivEfu = 0u;
++        uint64_t aotMissBranch = 0u;
++        uint64_t aotMissBudget = 0u;
++        uint64_t aotMissNotCompiled = 0u;
+         std::array<uint64_t, 2048> interpPcHits{};
++        std::array<uint64_t, 2048> aotMissPcHits{};
++        struct Prof0F90Sig
++        {
++            bool used = false;
++            std::string key;
++            uint64_t count = 0u;
++            uint64_t segCount = 0u;
++            uint64_t pairs = 0u;
++            uint64_t cycles = 0u;
++            uint64_t exclNs = 0u;
++        };
++        std::array<Prof0F90Sig, 16> prof0F90{};
++        bool active0F90 = false;
++        size_t active0F90Idx = SIZE_MAX;
++        Clock::time_point active0F90T0{};
++        uint64_t active0F90Xg0 = 0u;
++        uint64_t active0F90Cyc0 = 0u;
++        uint64_t active0F90Pairs = 0u;
++
++        void open0F90Seg(const std::string &key, uint64_t cyc)
++        {
++            if (active0F90) return;
++            active0F90Idx = record0F90Entry(key);
++            active0F90 = true;
++            active0F90T0 = Clock::now();
++            active0F90Xg0 = s_profXgkickNs;
++            active0F90Cyc0 = cyc;
++            active0F90Pairs = 0u;
++        }
++        void close0F90At(Clock::time_point t1, uint64_t xg1, uint64_t cyc1)
++        {
++            if (!active0F90 || active0F90Idx >= prof0F90.size()) { active0F90 = false; return; }
++            const uint64_t hostNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - active0F90T0).count());
++            const uint64_t xgNs = xg1 - active0F90Xg0;
++            const uint64_t excl = (hostNs > xgNs) ? (hostNs - xgNs) : 0u;
++            ++prof0F90[active0F90Idx].segCount;
++            prof0F90[active0F90Idx].pairs += active0F90Pairs;
++            prof0F90[active0F90Idx].cycles += (cyc1 >= active0F90Cyc0) ? (cyc1 - active0F90Cyc0) : 0u;
++            prof0F90[active0F90Idx].exclNs += excl;
++            active0F90 = false;
++        }
++
++        size_t record0F90Entry(const std::string &key)
++        {
++            for (size_t i = 0; i < prof0F90.size(); ++i)
++            {
++                if (!prof0F90[i].used)
++                {
++                    prof0F90[i].used = true;
++                    prof0F90[i].key = key;
++                    prof0F90[i].count = 1u;
++                    return i;
++                }
++                if (prof0F90[i].key == key)
++                {
++                    ++prof0F90[i].count;
++                    return i;
++                }
++            }
++            return prof0F90.size() - 1u;
++        }
++        void close0F90Seg(size_t idx, uint64_t p, uint64_t c, Clock::time_point t0, uint64_t xg0)
++        {
++            if (idx >= prof0F90.size()) return;
++            const auto t1 = Clock::now();
++            const uint64_t hostNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
++            const uint64_t xgNs = s_profXgkickNs - xg0;
++            const uint64_t excl = (hostNs > xgNs) ? (hostNs - xgNs) : 0u;
++            ++prof0F90[idx].segCount;
++            prof0F90[idx].pairs += p;
++            prof0F90[idx].cycles += c;
++            prof0F90[idx].exclNs += excl;
++        }
+         std::array<Vu1HotBlockStats, 7> blocks{{
+             {"22D0", 0x22D0u},
+             {"1F50", 0x1F50u},
+@@ -177,6 +267,8 @@ namespace
+         void recordHit(size_t idx, Clock::time_point t0, uint64_t xg0)
+         {
+             const auto t1 = Clock::now();
++            if (active0F90)
++                close0F90At(t0, xg0, active0F90Cyc0 + active0F90Pairs);
+             blocks[idx].hits += 1u;
+             blocks[idx].hostNs += static_cast<uint64_t>(
+                 std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+@@ -185,6 +277,8 @@ namespace
+ 
+         void recordRunEnd(Clock::time_point t0, uint64_t xg0, Clock::time_point now)
+         {
++            if (active0F90)
++                close0F90At(now, s_profXgkickNs, active0F90Cyc0 + active0F90Pairs);
+             totalRunNs += static_cast<uint64_t>(
+                 std::chrono::duration_cast<std::chrono::nanoseconds>(now - t0).count());
+             totalXgkickNs += (s_profXgkickNs - xg0);
+@@ -263,12 +357,79 @@ namespace
+                 }
+                 std::printf("\n");
+             }
++            const uint64_t aotCompiledMisses = aotMissXgkickOnly + aotMissPipeOnly + aotMissBothXgPipe + aotMissFdivEfu + aotMissBranch + aotMissBudget;
++            if (aotHits + aotCompiledMisses + aotMissNotCompiled > 0u)
++            {
++                std::printf("  [aot-prof] hits=%llu pairs=%llu miss_compiled=%llu (xg_only=%llu pipe_only=%llu both_xg_pipe=%llu fdiv_efu=%llu br=%llu bg=%llu) miss_uncompiled=%llu\n",
++                            static_cast<unsigned long long>(aotHits),
++                            static_cast<unsigned long long>(aotPairs),
++                            static_cast<unsigned long long>(aotCompiledMisses),
++                            static_cast<unsigned long long>(aotMissXgkickOnly),
++                            static_cast<unsigned long long>(aotMissPipeOnly),
++                            static_cast<unsigned long long>(aotMissBothXgPipe),
++                            static_cast<unsigned long long>(aotMissFdivEfu),
++                            static_cast<unsigned long long>(aotMissBranch),
++                            static_cast<unsigned long long>(aotMissBudget),
++                            static_cast<unsigned long long>(aotMissNotCompiled));
++                if (aotCompiledMisses > 0u)
++                {
++                    struct PcCount { uint16_t pc; uint64_t count; };
++                    std::array<PcCount, 8> topMiss{};
++                    for (size_t i = 0; i < aotMissPcHits.size(); ++i)
++                    {
++                        const uint64_t c = aotMissPcHits[i];
++                        if (c == 0u) continue;
++                        if (c > topMiss[7].count)
++                        {
++                            topMiss[7] = {static_cast<uint16_t>(i << 3), c};
++                            for (size_t j = 7; j > 0 && topMiss[j].count > topMiss[j - 1].count; --j)
++                                std::swap(topMiss[j], topMiss[j - 1]);
++                        }
++                    }
++                    std::printf("  [aot-miss-top-pc]");
++                    for (const auto &t : topMiss)
++                    {
++                        if (t.count == 0u) break;
++                        const double pct = 100.0 * static_cast<double>(t.count) / static_cast<double>(aotCompiledMisses);
++                        std::printf(" %04X=%llu(%.1f%%)", t.pc, static_cast<unsigned long long>(t.count), pct);
++                    }
++                    std::printf("\n");
++                }
++            }
++            uint64_t total0F90Count = 0u, total0F90Pairs = 0u, total0F90Cyc = 0u, total0F90Ns = 0u, total0F90Seg = 0u;
++            for (const auto &s : prof0F90)
++            {
++                if (!s.used) break;
++                total0F90Count += s.count; total0F90Seg += s.segCount;
++                total0F90Pairs += s.pairs; total0F90Cyc += s.cycles; total0F90Ns += s.exclNs;
++            }
++            if (total0F90Count > 0u)
++            {
++                const double avgP = total0F90Seg ? static_cast<double>(total0F90Pairs) / static_cast<double>(total0F90Seg) : 0.0;
++                const double avgC = total0F90Seg ? static_cast<double>(total0F90Cyc) / static_cast<double>(total0F90Seg) : 0.0;
++                std::printf("  [prof-0F90] entries=%llu segs=%llu excl_ms=%.2f avg_pairs=%.1f avg_cyc=%.1f\n",
++                            static_cast<unsigned long long>(total0F90Count),
++                            static_cast<unsigned long long>(total0F90Seg),
++                            static_cast<double>(total0F90Ns) * 1e-6, avgP, avgC);
++                for (const auto &s : prof0F90)
++                {
++                    if (!s.used) break;
++                    const double sp = s.segCount ? static_cast<double>(s.pairs) / static_cast<double>(s.segCount) : 0.0;
++                    const double sc = s.segCount ? static_cast<double>(s.cycles) / static_cast<double>(s.segCount) : 0.0;
++                    std::printf("    cnt=%llu ms=%.2f avgP=%.1f avgC=%.1f | %s\n",
++                                static_cast<unsigned long long>(s.count),
++                                static_cast<double>(s.exclNs) * 1e-6, sp, sc, s.key.c_str());
++                }
++            }
+             std::fflush(stdout);
+ 
+             totalRunNs = totalXgkickNs = totalXgkickCount = interpPairs = interpCycles = runCalls = 0u;
++            aotHits = aotPairs = aotMissXgkickOnly = aotMissPipeOnly = aotMissBothXgPipe = aotMissFdivEfu = aotMissBranch = aotMissBudget = aotMissNotCompiled = 0u;
+             s_profXgkickNs = 0u;
+             s_profXgkickCount = 0u;
+             interpPcHits.fill(0u);
++            aotMissPcHits.fill(0u);
++            for (auto &s : prof0F90) { s.used = false; s.key.clear(); s.count = s.segCount = s.pairs = s.cycles = s.exclNs = 0u; }
+             for (auto &b : blocks)
+             {
+                 b.hits = b.missMismatch = b.missBudget = b.missPipe = b.missXgkick = b.missBranch = b.hostNs = b.xgkickNs = 0u;
+@@ -2703,11 +2864,18 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+     static thread_local Clock::duration advanceTime{};
+     s_vu1Prof.ensureInit();
+     const bool vu1Prof = s_vu1Prof.enabled && (m_unit == Unit::VU1);
++    uint16_t prevExecPc = 0xFFFFu;
+     const auto profRunT0 = vu1Prof ? Clock::now() : Clock::time_point{};
+     const uint64_t profRunXg0 = vu1Prof ? s_profXgkickNs : 0u;
+-    while (m_cycle < budgetEnd && !m_stopRequested)
++    static const bool aotMenuEnabled = [] {
++        const char *v = std::getenv("NFSMW_VU1_AOT");
++        return v && v[0] == '1';
++    }();
++    #include "ps2_vu1_aot_menu.inc"
++    while (!programEnded && m_cycle < budgetEnd && !m_stopRequested)
+     {
+-        if (m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs)
++        const bool hotEnabled = m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;
++        if (hotEnabled)
+         {
+             const auto hotT0 = vu1Prof ? Clock::now() : Clock::time_point{};
+             const uint64_t hotXg0 = vu1Prof ? s_profXgkickNs : 0u;
+@@ -3697,20 +3865,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                     }
+                 }
+                 bool vfOk0F90 = matched0F90;
++                uint32_t entryStall0F90 = 0u;
+                 if (vfOk0F90 && m_activeVfWriteCount != 0u)
+                 {
+                     for (const PendingVfWrite &w : m_vfWritePipeline)
+                     {
+                         if (!w.valid)
+                             continue;
+-                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 2u)
++                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 3u)
+                         {
+                             vfOk0F90 = false;
+                             break;
+                         }
++                        const uint32_t delta = static_cast<uint32_t>(w.readyCycle - m_cycle);
++                        const uint32_t minReadOff = (w.reg == 4u) ? 1u : ((w.reg == 5u) ? 2u : 3u);
++                        if (delta > minReadOff)
++                            entryStall0F90 = std::max(entryStall0F90, delta - minReadOff);
+                     }
++                    if (vfOk0F90 && m_cycle + entryStall0F90 + 14u > budgetEnd)
++                        vfOk0F90 = false;
+                     if (vfOk0F90)
+                     {
++                        if (entryStall0F90 > 0u)
++                            advanceTo(m_cycle + entryStall0F90);
+                         for (PendingVfWrite &w : m_vfWritePipeline)
+                         {
+                             if (!w.valid)
+@@ -3730,6 +3907,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                 }
+                 if (vfOk0F90)
+                 {
++                    ++g_vu1Hot0F90Hits;
+                     if (m_activeFlagCount != 0u)
+                     {
+                         for (FlagPipelineEntry &entry : m_flagPipeline)
+@@ -4248,11 +4426,43 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                 }
+             }
+         }
++        const uint16_t aotEntryPc = static_cast<uint16_t>(m_state.pc);
++        if (aotMatched && tryRunStaticAotBlock())
++        {
++            if (vu1Prof && s_vu1Prof.active0F90)
++                s_vu1Prof.close0F90At(Vu1ProfileState::Clock::now(), s_profXgkickNs, m_cycle);
++            prevExecPc = aotEntryPc;
++            continue;
++        }
++        if (vu1Prof && m_state.pc == 0x0F90u && !s_vu1Prof.active0F90)
++        {
++            char buf[512];
++            int pos = std::snprintf(buf, sizeof(buf), "prev=%04X", prevExecPc);
++            const char *hotR = !hotEnabled ? "off" : (m_xgkick.active ? "xg" : ((m_state.branchPending || m_state.ebit || m_state.haltAfterDelaySlot) ? "br" : ((m_cycle + 14u > budgetEnd) ? "bg" : ((m_activeVfWriteCount > 3u || m_activeViWriteCount || m_activeAccWriteCount || m_activeStoreCount || m_fdiv.valid || m_activeEfuCount) ? "pipe_cnt" : "vf_rule"))));
++            const bool otherPipe = (m_activeFlagCount | m_activeStoreCount | m_activeVfWriteCount | m_activeViWriteCount | m_activeAccWriteCount) != 0u;
++            const char *aotR = !aotMatched ? "no_aot" : (m_xgkick.active && otherPipe ? "both" : (m_xgkick.active ? "xg" : (otherPipe ? "pipe" : "bg")));
++            pos += std::snprintf(buf + pos, sizeof(buf) - pos, " hot=%s aot=%s |", hotR, aotR);
++            for (const PendingVfWrite &w : m_vfWritePipeline)
++                if (w.valid && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " VF%u:%X@%llu", w.reg, w.laneMask, static_cast<unsigned long long>(w.readyCycle - m_cycle));
++            for (const PendingViWrite &w : m_viWritePipeline)
++                if (w.valid && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " VI%u@%llu", w.reg, static_cast<unsigned long long>(w.readyCycle - m_cycle));
++            for (const FlagPipelineEntry &f : m_flagPipeline)
++                if (f.valid && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " FLG%u%u%u@%llu", f.writesMac?1:0, f.writesStatus?1:0, f.writesClip?1:0, static_cast<unsigned long long>(f.readyCycle - m_cycle));
++            for (const PendingAccWrite &a : m_accWritePipeline)
++                if (a.valid && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " ACC:%X@%llu", a.laneMask, static_cast<unsigned long long>(a.readyCycle - m_cycle));
++            for (const PendingStore &st : m_storePipeline)
++                if (st.valid && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " ST@%llu", static_cast<unsigned long long>(st.readyCycle - m_cycle));
++            if (m_fdiv.valid && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " FDIV@%llu", static_cast<unsigned long long>(m_fdiv.readyCycle - m_cycle));
++            if (m_xgkick.active && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " XG");
++            s_vu1Prof.open0F90Seg(buf, m_cycle);
++        }
+         const uint64_t pairStartCycle = vu1Prof ? m_cycle : 0u;
+         if (vu1Prof) [[unlikely]]
+         {
+             ++s_vu1Prof.interpPairs;
+             ++s_vu1Prof.interpPcHits[(m_state.pc >> 3) & 2047u];
++            if (s_vu1Prof.active0F90) ++s_vu1Prof.active0F90Pairs;
++            prevExecPc = static_cast<uint16_t>(m_state.pc);
+         }
+         const bool sample = profilePairs && m_unit == Unit::VU1 && (++sampleSequence % 1021u) == 0u;
+         const auto start = sample ? Clock::now() : Clock::time_point{};
+diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
+index 1947c92..c8ff72e 100644
+--- a/ps2xTest/src/ps2_vu1_tests.cpp
++++ b/ps2xTest/src/ps2_vu1_tests.cpp
+@@ -2559,5 +2559,178 @@ void register_ps2_vu1_tests()
+                         checkedSamples, sampleCount);
+             t.IsTrue(checkedSamples >= 16u, "expected at least 16 replay samples");
+         });
++
++        tc.Run("AOT handles active XGKICK entry on non-XGKICK block 1:1", [](TestCase &t)
++        {
++            const char *path = std::getenv("NFSMW_VU1_REPLAY_FILE");
++            if (!path || !path[0])
++                path = "E:\\recompile\\ps2\\need for speed most wanted\\nfsport\\compiler-temp\\vu1-replay-menu.bin";
++            std::FILE *fp = std::fopen(path, "rb");
++            if (!fp)
++            {
++                std::printf("  [aot:xgkick] skipped (no file at %s)\n", path);
++                return;
++            }
++            uint32_t hdr[8]{};
++            if (std::fread(hdr, 4u, 8u, fp) != 8u || hdr[6] != PS2_VU1_CODE_SIZE || hdr[7] != PS2_VU1_DATA_SIZE)
++            {
++                std::fclose(fp);
++                return;
++            }
++            VU1State dummyState{};
++            std::vector<uint8_t> inCode(PS2_VU1_CODE_SIZE);
++            const bool okRead = std::fread(&dummyState, sizeof(VU1State), 1u, fp) == 1u &&
++                                std::fread(inCode.data(), 1u, PS2_VU1_CODE_SIZE, fp) == PS2_VU1_CODE_SIZE;
++            std::fclose(fp);
++            if (!okRead)
++                return;
++
++            Vu1Fixture fx;
++            t.IsTrue(fx.initialize(), "xgkick aot fixture init");
++            std::memcpy(fx.code, inCode.data(), PS2_VU1_CODE_SIZE);
++            std::memset(fx.data, 0, PS2_VU1_DATA_SIZE);
++
++            // Place a 17-qword GIF IMAGE packet (NLOOP=16, EOP=1) at qword 627 (0x2730).
++            const uint32_t gifBase = 627u * 16u;
++            const uint64_t tagLo = makeGifTag(16u, GIF_FMT_IMAGE, 0u, true);
++            const uint64_t tagHi = 0ull;
++            std::memcpy(fx.data + gifBase + 0u, &tagLo, 8u);
++            std::memcpy(fx.data + gifBase + 8u, &tagHi, 8u);
++            for (uint32_t q = 1u; q <= 16u; ++q)
++            {
++                const uint32_t pat = 0xAA000000u | q;
++                for (uint32_t w = 0u; w < 4u; ++w)
++                    std::memcpy(fx.data + gifBase + q * 16u + w * 4u, &pat, 4u);
++            }
++
++            std::vector<std::vector<uint8_t>> gotGifs;
++            fx.mem.setGifPacketCallback([&](const uint8_t *bytes, uint32_t sizeBytes) {
++                gotGifs.emplace_back(bytes, bytes + sizeBytes);
++            });
++
++            VU1Interpreter vu1;
++            vu1.setHotBlockEnabled(false);
++            vu1.state().vi[15] = static_cast<int32_t>(0x2A58u / 8u); // JR target -> non-XGKICK AOT block 0x2A58
++            vu1.state().vi[6] = 0x1122;
++            vu1.state().vi[11] = 0x3344;
++            vu1.state().vi[13] = 0x5566;
++            vu1.state().vi[14] = 0x7788;
++            extern uint64_t ps2Vu1GetAotBlockHits();
++            const uint64_t aotHitsBefore = ps2Vu1GetAotBlockHits();
++            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE,
++                        fx.gs, &fx.mem, 0x2A38u, 0u, 0u, 60u);
++            const uint64_t aotHitsAfter = ps2Vu1GetAotBlockHits();
++            const char *aotEnv = std::getenv("NFSMW_VU1_AOT");
++            if (aotEnv && aotEnv[0] == '1')
++                t.IsTrue(aotHitsAfter - aotHitsBefore >= 2u, "expected 0x2A38 and xg_only 0x2A58 to execute via AOT");
++
++            const VU1State &got = vu1.state();
++            // Verify GIF packet size, modified qwords 631..632 inside active XGKICK, and cycle count
++            t.Equals(gotGifs.size(), size_t(1), "xgkick aot gif count");
++            if (gotGifs.size() == 1u)
++            {
++                t.Equals(gotGifs[0].size(), size_t(17u * 16u), "xgkick aot gif size");
++                uint32_t qw4x = 0u, qw4y = 0u, qw5x = 0u, qw5y = 0u;
++                std::memcpy(&qw4x, gotGifs[0].data() + 4u * 16u + 0u, 4u);
++                std::memcpy(&qw4y, gotGifs[0].data() + 4u * 16u + 4u, 4u);
++                std::memcpy(&qw5x, gotGifs[0].data() + 5u * 16u + 0u, 4u);
++                std::memcpy(&qw5y, gotGifs[0].data() + 5u * 16u + 4u, 4u);
++                t.Equals(qw4x, 0x1122u, "xgkick aot qw4.x ISW visible to active XGKICK");
++                t.Equals(qw4y, 0x3344u, "xgkick aot qw4.y ISW visible to active XGKICK");
++                t.Equals(qw5x, 0x5566u, "xgkick aot qw5.x ISW visible to active XGKICK");
++                t.Equals(qw5y, 0x7788u, "xgkick aot qw5.y ISW visible to active XGKICK");
++            }
++            t.Equals(got.cycles, uint64_t(60), "xgkick aot exact cycles");
++        });
++
++        tc.Run("hot block 0x0F90 handles VF4@1 VF5@2 VF6@3 entry stall 1:1", [](TestCase &t)
++        {
++            const char *path = std::getenv("NFSMW_VU1_REPLAY_FILE");
++            if (!path || !path[0])
++                path = "E:\\recompile\\ps2\\need for speed most wanted\\nfsport\\compiler-temp\\vu1-replay-menu.bin";
++            std::FILE *fp = std::fopen(path, "rb");
++            if (!fp)
++            {
++                std::printf("  [hot:0F90:stall] skipped (no file at %s)\n", path);
++                return;
++            }
++            uint32_t hdr[8]{};
++            if (std::fread(hdr, 4u, 8u, fp) != 8u || hdr[6] != PS2_VU1_CODE_SIZE || hdr[7] != PS2_VU1_DATA_SIZE)
++            {
++                std::fclose(fp);
++                return;
++            }
++            VU1State dummyState{};
++            std::vector<uint8_t> inCode(PS2_VU1_CODE_SIZE);
++            const bool okRead = std::fread(&dummyState, sizeof(VU1State), 1u, fp) == 1u &&
++                                std::fread(inCode.data(), 1u, PS2_VU1_CODE_SIZE, fp) == PS2_VU1_CODE_SIZE;
++            std::fclose(fp);
++            if (!okRead)
++                return;
++
++            extern uint64_t ps2Vu1GetHot0F90Hits();
++            const uint32_t budgets[] = {5u, 16u, 17u, 100u};
++            for (uint32_t b : budgets)
++            {
++                Vu1Fixture fxRef, fxHot;
++                t.IsTrue(fxRef.initialize() && fxHot.initialize(), "0F90 stall fixture init");
++                std::memcpy(fxRef.code, inCode.data(), PS2_VU1_CODE_SIZE);
++                std::memcpy(fxHot.code, inCode.data(), PS2_VU1_CODE_SIZE);
++                std::memset(fxRef.data, 0, PS2_VU1_DATA_SIZE);
++                std::memset(fxHot.data, 0, PS2_VU1_DATA_SIZE);
++
++                auto initInputs = [](VU1State &st, uint8_t *data) {
++                    st.vi[1] = 3;
++                    st.vi[2] = 10;
++                    st.vi[3] = 20;
++                    st.vi[9] = 30;
++                    st.vi[10] = 40;
++                    for (uint32_t q = 0u; q < 64u; ++q)
++                    {
++                        for (uint32_t c = 0u; c < 4u; ++c)
++                        {
++                            const int32_t iv = static_cast<int32_t>((q + 1u) * (c + 1u) * 17u);
++                            std::memcpy(data + q * 16u + c * 4u, &iv, 4u);
++                        }
++                    }
++                    for (uint32_t r = 1u; r < 32u; ++r)
++                    {
++                        for (uint32_t c = 0u; c < 4u; ++c)
++                            st.vf[r][c] = static_cast<float>(r) * 0.25f + static_cast<float>(c);
++                    }
++                };
++                initInputs(dummyState, fxRef.data);
++
++                VU1Interpreter refVu1, hotVu1;
++                refVu1.setHotBlockEnabled(false);
++                hotVu1.setHotBlockEnabled(true);
++                initInputs(refVu1.state(), fxRef.data);
++                initInputs(hotVu1.state(), fxHot.data);
++
++                // Start at 0x0F78 (3 pairs before 0x0F90) to enter 0x0F90 with VF4@1 VF5@2 VF6@3
++                refVu1.execute(fxRef.code, PS2_VU1_CODE_SIZE, fxRef.data, PS2_VU1_DATA_SIZE,
++                               fxRef.gs, &fxRef.mem, 0x0F78u, 0u, 0u, b);
++                const uint64_t hotBefore = ps2Vu1GetHot0F90Hits();
++                hotVu1.execute(fxHot.code, PS2_VU1_CODE_SIZE, fxHot.data, PS2_VU1_DATA_SIZE,
++                               fxHot.gs, &fxHot.mem, 0x0F78u, 0u, 0u, b);
++                const uint64_t hotAfter = ps2Vu1GetHot0F90Hits();
++
++                if (b >= 17u)
++                    t.IsTrue(hotAfter > hotBefore, "expected hot 0x0F90 fast path to execute with VF4@1 VF5@2 VF6@3");
++                else
++                    t.Equals(hotAfter, hotBefore, "expected hot 0x0F90 not to execute when budget is below stall+14");
++
++                const VU1State &gr = refVu1.state();
++                const VU1State &gh = hotVu1.state();
++                t.Equals(gh.pc, gr.pc, "0F90 stall pc");
++                t.Equals(gh.cycles, gr.cycles, "0F90 stall cycles");
++                t.Equals(gh.mac, gr.mac, "0F90 stall mac");
++                t.Equals(gh.status, gr.status, "0F90 stall status");
++                t.Equals(std::memcmp(gh.vi, gr.vi, sizeof(gh.vi)), 0, "0F90 stall vi");
++                t.Equals(std::memcmp(gh.vf, gr.vf, sizeof(gh.vf)), 0, "0F90 stall vf");
++                t.Equals(std::memcmp(gh.acc, gr.acc, sizeof(gh.acc)), 0, "0F90 stall acc");
++                t.Equals(std::memcmp(fxHot.data, fxRef.data, PS2_VU1_DATA_SIZE), 0, "0F90 stall data");
++            }
++        });
+     });
+ }
