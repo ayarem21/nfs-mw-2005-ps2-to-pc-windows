@@ -32,6 +32,32 @@
 
 ## 2. Research Log & Findings
 
+### [2026-12-02] P2: Експеримент `0x0F90` (`miss=0`, `131.97 мс/кадр vu_excl`, `2.786 ID/с`) — перехід до GS replay
+
+- **Фіксація контрольної збірки:** `A2FA2DA8...` зафіксовано локальним комітом `c451f14` у `nfs-mw-pc` (бекап змін у `clean-recomp-check` — `nfsport/compiler-temp/aot-a2fa2da8.diff`).
+- **Агрегована телеметрія `0x0F90` (`[prof-0F90]`, [`20261202T075226Z-56835ea5`](../logs/runs/20261202T075226Z-56835ea5/stdout.log)):**
+  - Усі **100%** відмов входу на `0x0F90` (`4,572–5,993/с`) мали єдину сигнатуру: `prev=0EF0 hot=vf_rule aot=pipe | VF4:F@1 VF5:F@2 VF6:F@3`, після чого інтерпретатор виконував у середньому `79.0–81.9` пар (`84.0–86.9` циклів) за `42.39–53.07 мс/с` (~12–15% `vu_excl_ms`).
+- **Точне виправлення `0x0F90` (`ps2_vu1_core.cpp`) та тести (`ps2_vu1_tests.cpp`):**
+  - Декодування `0x0F90..0x0FF8` підтвердило: `vf4` читається на циклі `+1` (`0x0F98`), `vf5` — на `+2` (`0x0FA0`), `vf6` — на `+3` (`0x0FA8`). Через це при `VF4@1 VF5@2 VF6@3` реальний stall входу дорівнює `0` (а не відхиленню за старим `w.readyCycle > m_cycle + 2u`).
+  - Додано розрахунок `entryStall0F90` (`minReadOff = {1, 2, 3}`), перевірку бюджету `m_cycle + entryStall0F90 + 14u <= budgetEnd` та `advanceTo(m_cycle + entryStall0F90)`.
+  - Додано лічильники підтвердження швидких шляхів (`ps2Vu1GetAotBlockHits()`, `ps2Vu1GetHot0F90Hits()`) у `xg_only` тесті та новому тесті `hot block 0x0F90 handles VF4@1 VF5@2 VF6@3 entry stall 1:1` (бюджети `5, 16, 17, 100`).
+  - `ps2x_tests.exe` (`NFSMW_VU1_REPLAY_FILE=vu1-replay-menu.bin`): **`446/457 Passed`** у обох режимах (`NFSMW_VU1_AOT=0` і `NFSMW_VU1_AOT=1`).
+- **Фіксація перевіреної збірки `AB2B9BB4...`:**
+  - Локальний коміт патчів та генератора в `nfs-mw-pc`: **`50d29506653952b3731311b53264ced1cdec7080`** (`50d2950`, поверх `c451f14` для `A2FA2DA8...`). Збережено [`patches/ps2recomp-vu1-aot-menu.patch`](../patches/ps2recomp-vu1-aot-menu.patch), [`patches/README.md`](../patches/README.md) та [`scripts/compile_vu1.py`](../scripts/compile_vu1.py); файли гри та `ps2_vu1_aot_menu.inc` поза Git.
+  - Повний SHA-256 `ps2EntryRunner.exe`: **`AB2B9BB438BBFA34F870B51144F4663065D137B3E70430448FD61B2CF970281B`**.
+  - Точні PowerShell-команди відтворення (з кореня сесії):
+    ```powershell
+    python "nfs-mw-pc\scripts\compile_vu1.py" --input "nfsport\compiler-temp\program-1-menu.bin" --output "nfsport\clean-recomp-check\ps2xRuntime\src\lib\vu\ps2_vu1_aot_menu.inc"
+    ninja -C "nfsport\clean-recomp-check\out\build" -f fast-build.ninja ps2x_tests
+    Push-Location "nfsport\clean-recomp-check\out\build"; link.exe "@link_runner.rsp"; Pop-Location
+    $env:NFSMW_VU1_AOT="1"; $env:NFSMW_VU1_HOT_BLOCKS="1"; $env:NFSMW_VU1_PROFILE="1"; $env:NFSMW_PERF="1"
+    python "nfs-mw-pc\scripts\run_report.py" capture --exe "nfsport\clean-recomp-check\out\build\ps2xRuntime\ps2EntryRunner.exe" --elf "Need for Speed - Most Wanted - Black Edition (Europe, Australia) (En,Fr,De) PS2\SLES_538.57" --logs "nfs-mw-pc\logs" --seconds 45 --game-dir "Need for Speed - Most Wanted - Black Edition (Europe, Australia) (En,Fr,De) PS2" --main-menu --
+    ```
+- **Послідовний парний A/B на EXE `AB2B9BB4...` (узгоджені 33 вікна `MainMenuBenchmark`):**
+  - `AOT=0` ([`20261202T075635Z-373d7bbe`](../logs/runs/20261202T075635Z-373d7bbe/summary.md)): `78` нових ID за `33.138 с` (**`2.354 ID/с`**), `vu_excl = 15 828.06 мс` (**`202.92 мс/кадр`**), `126.00M` пар в інтерпретаторі, `stderr=0`.
+  - `AOT=1` ([`20261202T075729Z-b229b59e`](../logs/runs/20261202T075729Z-b229b59e/summary.md)): `92` нових ID за `33.020 с` (**`2.786 ID/с`**, **`+18.4%`**), `vu_excl = 12 140.91 мс` (**`131.97 мс/кадр`**, **`-35.0%`**), `39.21M` пар в інтерпретаторі (**`-68.9%`**), `[block:0F90] hits=5537..5679 excl_ms=3.88..3.99 miss=0`, `stderr=0`.
+  - `GS raster` у цьому прогоні: `12 699.04 мс` за `33.030 с` (~`138 мс` на показаний ID), що вже перевищує `vu_excl` (`131.97 мс/кадр`). Решта відмов `pipe_only` (`~68k–71k/с`) розмазана рівномірно по `0540`/`1000`/`0440`/`05A8` (`6–8%`). Наступний етап — **GS replay на 1×** (P3/P4).
+
 ### [2026-12-02] P2: Профілювання AOT-відмов, підтримка `xg_only` (`168/174` блоків) та парний A/B (`2.726 ID/с`)
 
 - **Парний A/B на EXE `B71A48C5...` (174/180 блоків, до фіксу `xg_only`, узгоджені 33 вікна `MainMenuBenchmark`):**
