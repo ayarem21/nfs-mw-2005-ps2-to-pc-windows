@@ -1,102 +1,53 @@
-# Architecture & Technical Design — NFS: Most Wanted PC Port
+# Архітектура порту: фактичний стан
 
-This document details the architectural layout, components, and recompilation pipeline for the native PC port of *Need for Speed: Most Wanted (2005)*.
+> Рішення 2026-12-04: цільова архітектура GPU-only Vulkan/paraLLEl-GS. Видалення CPU GS, fallback, CPU-only patches/tests і дубльованих робочих директорій заплановано в R0a ROADMAP. Нижче опис поточного коду не означає збереження CPU-версії.
 
----
 
-## 1. High-Level Architecture
+Оновлено 2026-12-04. Гостьова карта — [architecture_map](architecture_map.md), дії з рядками коду — [ROADMAP](ROADMAP.md). Цей файл описує реалізацію, а не цільову маркетингову архітектуру.
 
-Unlike standard emulation, which interprets or dynamically recompiles (JIT) instructions at runtime with substantial overhead, **static recompilation** translates the entire MIPS R5900 Emotion Engine binary into native C++ ahead of time:
+## Конвеєр
 
 ```text
-[Original PS2 ELF: SLES_538.57]
-              │
-              ▼
-   [PS2Recomp Static Translator]
-              │
-              ├── Analyzes functions, branches, delay slots
-              ├── Generates readable, optimized C++20 code
-              │
-              ▼
-[Generated C++ Sources (generado/)] ────┐
-                                        │
-[NFS Overrides (src/nfs_overrides.cpp)] ├──► [MSVC / Clang Compiler] ──► [Native nfs_mw.exe (PC)]
-                                        │
-[PS2Recomp Runtime (ps2xRuntime)] ──────┘
+SLES_538.57 + funcmap + PAL metadata
+ → PS2Recomp → generado C++20 → MSVC runner
+                  + nfs_overrides + patched runtime
+EE guest → DMA/VIF1 → VU1 interpreter/manual/AOT → XGKICK PATH1
+                   └ DIRECT/DIRECTHL → PATH2
+GIF DMA → PATH3 → GIF arbiter → GS frontend
+                               ├ CPU GS → RGBA
+                               └ paraLLEl-GS Vulkan compute → scanout image
+                                   → synchronous readback → RGBA
+RGBA + rowPitch + frame ID → host texture / OpenGL window → EndDrawing
 ```
 
----
+EE статично перекомпільований; апаратні GS/VU/IOP semantics усе одно реалізуються runtime. VU1 **не перенесено в GPU shaders**: він виконується на CPU через інтерпретатор, ручні блоки й opt-in AOT. Vulkan compute тут обслуговує GS. Прямого Vulkan swapchain presentation у дослідженому шляху немає.
 
-## 2. PS2 Hardware Replacement Layers
+## Володіння станом і межі
 
-| Layer | Original PS2 Functionality | PC Port Implementation |
+| Вузол | Відповідальність | Поточне обмеження |
 |---|---|---|
-| **EE Core** | 294 MHz MIPS R5900 128-bit Multimedia CPU | Recompiled C++ functions running natively on host x86-64 CPU |
-| **VU0** | Coprocessor 2 (vector math / matrix transforms) | Translated inline to host SIMD (SSE/AVX) and C++ vector math |
-| **VU1** | Vector Unit 1 (geometry generation & microcode) | Microcode translated ahead-of-time (AOT) to C++ and host GPU shaders |
-| **GS** | Graphics Synthesizer (VRAM, rasterizer, blending) | Modern OpenGL / Vulkan renderer with host GPU texture mapping |
-| **IOP** | I/O Processor (MIPS R3000A at 36.8 MHz) | Native C++ HLE service dispatch for CDVD, Pad, Memory Card, SPU2 |
-| **SPU2** | Sound Processing Unit 2 (48 channels, PCM) | Modern audio backend (SDL Audio / WASAPI / OpenAL) driven by LIBSD |
-| **Disc I/O** | 4x DVD-ROM drive | Direct streaming from host filesystem (`NFS/ZZDATA*.BIN`, `ZDIR.BIN`) |
+| `PS2Memory::submitGifPacket` | PATH3 mask, arbiter, порядок команд | Не обходити під час async оптимізації |
+| `GS::processGIFPacketImpl` / native packed/image | Dispatch до renderer | GPU packed early return обходить capture, відмінності shadow tracking |
+| Opt-in GS async worker | Власні bytes команд, bounded queue (8192 / 16 MiB / 2 flips) | `flipApply` з reference captures та guest ctx треба замінити snapshot перед увімкненням |
+| `GSParallelBackend` | Vulkan device, GSInterface, 4 MiB GS VRAM, scanout/readback | Один parser index, synchronous wait; умови фрагментації потребують тестів |
+| `GS::submitDisplayFlipImpl` | Зафіксувати кадр і надати ID | PERF-gated виклик із wrapper; snapshot PCRTC ще не повний |
+| `GSPresentationRequest` | PMODE/SMODE2/DISPLAY/DISPFB/tick/source | CSR/SMODE1 передаються пізнішим окремим читанням |
+| `PresentationFrame` | Pixels/stride/size/source/ID/field | `hasGpuImage` не надає ownership image/fence |
+| `UploadFrame` / `EndDrawing` | Host copy, upload і показ | Показ/повтор не тотожний новому кадру гри |
+| `EeScheduler` | Guest events, threads, PAL/NTSC VBlank | Host-deadline ordering і ручні VBlank writers треба перевірити |
 
----
+## Пам'ять та виконання
 
-## 3. Function Overrides & Hooking System (`src/nfs_overrides.cpp`)
+PS2 EE штатно має 32 MiB, але активний набір містить `ps2recomp-ram-128mb.patch`. Перед змінами перевіряти фактичні `PS2Memory` bounds конкретного EXE; маску `0x01FFFFFF` не вважати універсально безпечною. GS VRAM — окремий простір; scratchpad — `0x70000000–0x70003FFF`. EE/IOP Little-Endian.
 
-The port uses a non-intrusive override mechanism:
-1. Recompiled game code calls other recompiled functions via direct calls or lookup tables.
-2. At startup, `applyNfsOverrides(PS2Runtime& runtime)` registers targeted function replacements:
-   ```cpp
-   runtime.replaceFunction(guestAddress, customNativeHandler);
-   ```
-3. Handlers can inspect parameters, modify game state, log diagnostics, or bypass problematic loops (such as hardware busy-wait loops or missing IOP hardware interrupts).
+`runtime.registerFunction(address, handler)` у `applyNfsOverrides` встановлює заміни. Кеш гостьових викликів описує оригінальні/generated edges; активний override може змінити шлях. Непрямі targets і callbacks не відновлюються повністю зі статичного callgraph. Символи, перенесені зі SLUS, не доводять PAL ABI.
 
----
+Прямий C++ виклик гостьової функції може yield. Після нього не можна безумовно відновлювати локальний RA/SP, перезаписуючи scheduler state. Для кожного такого wrapper потрібен contract і guest-backed resume; leaf-випадок доводиться кодом.
 
-## 4. PS2Recomp Patch System (`patches/`)
+## Збірка та версії
 
-To keep changes to the upstream PS2Recomp engine modular and maintainable:
-- All modifications to `PS2Recomp/` (runtime, compiler, IOP) are captured as standalone git patches (`patches/*.patch`).
-- During compilation, `scripts/compilar.ps1` applies each patch cleanly over the pinned PS2Recomp commit using `git apply --ignore-whitespace`.
-- Every change in a patch is tagged with `// NFSMW-Port: <description>`.
+Версійований код — `nfs-mw-pc`; runtime зміни повинні зберігатися тематичними patches. Досліджене `nfsport/clean-recomp-check` має HEAD `e5636981…` плюс значний dirty diff; це не чиста база. `common.ps1` декларує `c5a9d025…`, ordered list не включає наявний AOT patch, а Vulkan link містить абсолютні paths. Розв'язання — R0, не мовчазний обхід apply errors.
 
----
+paraLLEl-GS HEAD `cc6184af…`; Granite є окремою залежністю. Потрібні pinned revisions, shader assets, узгоджений MSVC runtime, Vulkan driver/device features і зафіксований device. Поточний локальний EXE — результат підготовленого дерева.
 
-## 5. Memory Management & Address Space
-
-The PS2 Emotion Engine operates with 32 MB of main RDRAM mapped from `0x00000000` to `0x01FFFFFF`.
-- The port allocates a contiguous 32 MB host buffer (`rdram`).
-- Guest addresses are masked using `addr & 0x01FFFFFFu` to ensure full memory safety and avoid out-of-bounds page faults.
-- Fast inline accessors (`readGuest32`, `writeGuest32`) provide type-safe interaction between native C++ and recompiled game structures.
-
----
-
-## 6. Build Performance & Iteration Architecture
-
-Recompiling a large PS2 game produces over 16,000 translation units. Without optimization, linking times can exceed 20–30 minutes per iteration. The port employs a 3-layer acceleration strategy:
-
-1. **Incremental Code Generation (`ps2recomp-incremental-codegen.patch`):**
-   - The recompilation compiler checks if newly generated C++ file content matches the existing file byte-for-byte.
-   - If identical, the write is skipped, preserving file modification timestamps and preventing Ninja from invalidating thousands of compiled `.obj` files.
-2. **Fast Linking & Disabled Whole-Program Optimization (`ps2recomp-fast-link.patch`):**
-   - MSVC compiler flags `/GL` (Whole Program Optimization), `/LTCG` (Link-Time Code Generation), and `/OPT:ICF` (Identical COMDAT Folding) are disabled in `ReleaseMode.cmake`.
-   - All translation units compile to native machine code in parallel across all CPU cores, allowing `link.exe` to finish linking in seconds rather than performing whole-program analysis on 16,970 symbols.
-3. **Unity Build Isolation (`SKIP_UNITY_BUILD_INCLUSION ON`):**
-   - `nfs_overrides.cpp` is excluded from the 534 generated unity batches via CMake source properties.
-   - Modifying game overrides recompiles strictly 1 translation unit, reducing subsequent iteration cycles to **3–5 seconds**.
-
----
-
-## 7. Dual Executable Sections & Sparse Function Dispatch
-
-### Section 14 (`.over`) Handling
-Unlike standard PS2 ELFs with a single `.text` executable section, *Need for Speed: Most Wanted* contains a secondary executable section:
-- **`.text`**: `0x00100000`..`0x004BD3C0` (16,488 functions) — engine core, CRT0, middleware.
-- **`.over`**: `0x00510680`..`0x00536A08` (481 functions, 156,552 bytes) — global constructors, overlay routines, physics helpers.
-The ELF scanner (`tools/nfs_elf_analyze.py`) analyzes both segments, producing an exact 16,969-function mapping.
-
-### Sparse Function Table
-The upstream PS2Recomp runtime stores functions in a dense flat array `g_ps2RecompiledFunctionTable` covering `[tableBase, tableEnd)`.
-- Non-dense guest targets (such as NULL calls `0x00000000`, poison markers `0xEEEEEEEE`, or stubs outside the main table) are handled through a sparse fallback map (`g_sparseOverrides`).
-- Unhandled indirect branches can be routed via `MissingFunctionPolicy::SkipCallDebug`, enabling non-fatal diagnostics and uninterrupted engine boot.
-
+IOP/audio/input мають HLE і нативні шляхи; повний streaming/career не підтверджено. Реєстр overrides — [known_stubs](known_stubs.md). Конкретні поточні докази — [STATUS](STATUS.md).

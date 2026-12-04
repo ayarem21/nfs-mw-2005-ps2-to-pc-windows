@@ -1,84 +1,42 @@
-# Need for Speed: Most Wanted (2005) — PS2 Static Recompilation (PC Port)
+# Need for Speed: Most Wanted — PS2 PAL → PC
 
-A native PC port of **Need for Speed: Most Wanted (Black Edition, 2005)** for the PlayStation 2 (`SLES-53857`), built by statically recompiling original MIPS R5900 Emotion Engine machine code to C++20 using [PS2Recomp](https://github.com/ran-j/PS2Recomp).
+> Рішення 2026-12-04: цільова архітектура GPU-only Vulkan/paraLLEl-GS. Видалення CPU GS, fallback, CPU-only patches/tests і дубльованих робочих директорій заплановано в R0a ROADMAP. Нижче опис поточного коду не означає збереження CPU-версії.
 
----
 
-> [!IMPORTANT]
-> **This repository contains strictly source code and tools**. It **does not contain any copyrighted game files** (ISO images, the `SLES_538.57` executable, IRX modules, `ZZDATA*.BIN` archives, or audio streams), nor the multi-gigabyte C++ code generated from them. You need **your own legal copy** of the original PS2 game to generate code and play.
+Порт `SLES-53857` European Black Edition через статичну рекомпіляцію EE у C++20 за допомогою [PS2Recomp](https://github.com/ran-j/PS2Recomp). Поточна ціль — правильний рендер і штатний темп PAL, а не збільшення FPS ціною ефектів чи швидкості симуляції.
 
----
+Репозиторій містить вихідний код, конфігурації й патчі. ELF, ресурси гри, згенерований C++, build outputs і captures не поширюються; потрібна власна копія гри.
 
-## How It Works
+## Стан на 2026-12-04
 
-Instead of emulating the PlayStation 2 console at runtime, this project translates the Emotion Engine binary (`SLES_538.57`) into high-performance native C++20 code:
+Порт доходить до `MainMenu.fng`. Є CPU GS і локальний Vulkan paraLLEl-GS backend; VU1 працює на CPU через interpreter/manual/AOT. Vulkan scanout зараз читається назад на CPU та показується через OpenGL. Повна графічна правильність, оригінальний PAL cadence, gameplay, звук і save/load ще не підтверджені.
 
-| Layer | Original PS2 Hardware | Native PC Replacement |
-|---|---|---|
-| **EE CPU** | 294 MHz MIPS R5900 128-bit Multimedia CPU | Statically recompiled C++ code running on host x86-64 |
-| **VU0 / VU1** | Vector Units 0 & 1 | Ahead-of-time (AOT) microcode compilation & host SIMD vector math |
-| **GS** | Graphics Synthesizer | Modern OpenGL / Vulkan hardware renderer with resolution scaling |
-| **IOP** | I/O Processor (MIPS R3000A) | High-Level Emulation (HLE) services for disc, pad, audio, and memory cards |
-| **SPU2 / Audio** | Sound Processing Unit 2 | Native audio engine driven by the game's LIBSD calls |
-| **Input** | DualShock 2 | DirectInput, XInput, and SDL2 gamepad & keyboard support |
-| **Disc I/O** | 4x DVD-ROM Drive | Direct streaming from extracted host files (`NFS/ZZDATA*.BIN`, `ZDIR.BIN`) |
+Новіші збережені GPU-прогони поточного EXE: приблизно 4,4–4,8 нових ID/с у меню. Це не завершений іграбельний порт. Поточний Vulkan/AOT ще потребує пакування у відтворювану збірку; стандартний launcher може вибрати інше дерево EXE.
 
----
+## Почати тут
 
-## Repository Structure
+1. [ROADMAP](docs/ROADMAP.md) — детальний план R0–R9: функції, адреси, рядки, залежності, перевірки.
+2. [STATUS](docs/STATUS.md) — актуальні SHA/прогони/тести й межі доказів.
+3. [CURRENT_ISSUE](docs/CURRENT_ISSUE.md) — активні блокери.
+4. [ARCHITECTURE](docs/ARCHITECTURE.md) і [architecture_map](docs/architecture_map.md) — runtime та гостьові підсистеми.
+5. [HYPOTHESES](docs/HYPOTHESES.md), [INVESTIGATION_GUIDE](docs/INVESTIGATION_GUIDE.md), [RESEARCH_EXAMPLES](docs/RESEARCH_EXAMPLES.md) — припущення, протокол, зовнішні аналоги.
+6. [known_stubs](docs/known_stubs.md), [patches](patches/README.md) — заміни та стан пакування.
 
-```text
-nfs-mw-pc/
-├── config/                  # Recompiler configuration (recomp.template.toml, funcmap.csv)
-├── docs/                    # Technical documentation, STATUS.md, and ROADMAP.md
-├── patches/                 # Modular patches applied to upstream PS2Recomp runtime
-├── scripts/                 # Windows build and execution scripts (PowerShell)
-├── src/                     # Game overrides (nfs_overrides.cpp), native hooks, headers
-├── tools/                   # Validation, analysis, and ELF inspection utilities
-├── .gitignore               # Strict exclusion of game files and build artifacts
-├── .recomp.json             # Recomp project metadata specification
-└── README.md                # Project overview and instructions
+Історія досліджень збережена в [архіві STATUS](docs/archive/STATUS_THROUGH_20261203.md). Щоденна робота починається з короткого актуального резюме, не з читання всього архіву.
+
+## Структура й інструменти
+
+`src/` — overrides; `config/` — funcmap/recompiler; `patches/` — runtime зміни; `scripts/` — build/run/report; `docs/` — план і докази. Робочі дерева та artifacts — у сусідній `nfsport/` в межах сесії. Game directory автоматично визначається скриптами.
+
+Середовище: Windows x64, C++20/MSVC, CMake/Ninja, native Git, Python 3.11+ для helper CLI; для Vulkan — pinned paraLLEl-GS/Granite, shaders і сумісний драйвер. Усі shell-виклики — PowerShell, записи — тільки в дозволеній папці на E:.
+
+Перш ніж запускати `scripts/compilar.ps1`/`ejecutar.ps1`, виконати R0: узгодити pin/patch order, прибрати cmd/vcvars шлях і зробити вибір EXE однозначним. Документація не видає цей незавершений pipeline за готовий quick start.
+
+Приклад безпечного аналізу з кореня сесії:
+
+```powershell
+python -B tools/recomp_helper/query_func.py 0x002088A8 --code --max-code-lines 100
+python -B tools/recomp_helper/find_memory_refs.py 0x0054B8EC --max 30
 ```
 
----
-
-## Build Requirements
-
-1. **Windows 10/11 x64**
-2. **Visual Studio 2022** (Desktop development with C++)
-3. **CMake** (3.20 or newer)
-4. **Ninja**
-5. **Git**
-6. **Python 3.10+**
-
----
-
-## Quick Start
-
-1. Verify that the extracted PS2 game disc folder is located in the parent directory:
-   `../Need for Speed - Most Wanted - Black Edition (Europe, Australia) (En,Fr,De) PS2/`
-2. Check your build environment:
-   ```powershell
-   ./scripts/check_tools.ps1
-   ```
-3. Run the full compilation pipeline:
-   ```powershell
-   ./scripts/build.ps1
-   ```
-4. Launch the recompiled PC port:
-   ```powershell
-   ./scripts/run.ps1
-   ```
-
----
-
-## Documentation
-
-- [STATUS.md](docs/STATUS.md) — Research log, verified findings, and component status breakdown.
-- [ROADMAP.md](docs/ROADMAP.md) — Step-by-step milestones toward full gameplay.
-- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — Technical overview of the recompilation pipeline and subsystems.
-
-- [CURRENT_ISSUE.md](docs/CURRENT_ISSUE.md) — Active blockers and missing evidence.
-- [INVESTIGATION_GUIDE.md](docs/INVESTIGATION_GUIDE.md) — Investigation workflow, PAL checks, and planned diagnostic tools.
-- [HYPOTHESES.md](docs/HYPOTHESES.md) — Current and refuted hypotheses with evidence.
-- [RESEARCH_EXAMPLES.md](docs/RESEARCH_EXAMPLES.md) — Reference projects and externally reported PS2Recomp/PCSX2 issues.
+[Повний довідник helper CLI](../tools/recomp_helper/README.md). Generated `.cpp` аналізувати через helper, не прямим читанням.

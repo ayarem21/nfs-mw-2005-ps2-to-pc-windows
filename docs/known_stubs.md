@@ -1,9 +1,9 @@
 # Known Stubs, HLE Overrides & PS2 Syscall Wrappers
 ## NFS: Most Wanted (PS2, SLES-53857) Recompilation
 
-> Оновлено: 2026-11-30 | Джерело: `nfs-mw-pc/src/nfs_overrides.cpp`
+> GS-описи звірено: 2026-12-04; інші записи — історичний реєстр 2026-11-30 | Джерело: `nfs-mw-pc/src/nfs_overrides.cpp`
 
-Цей реєстр містить всі зареєстровані `runtime.registerFunction(addr, handler)`
+Цей реєстр є навігаційним переліком зареєстрованих `runtime.registerFunction(addr, handler)`
 у `applyNfsOverrides`. Агент **НЕ ПОВИНЕН** повторно реалізовувати стаби/оверрайди
 що вже присутні тут. Перед додаванням нового — перевірити цей файл.
 
@@ -147,8 +147,8 @@
 | Адреса | Символ | Опис |
 |---|---|---|
 | `0x002088A8` | `override_sub_002088A8` | VSync flipper. Під `NFSMW_PERF=1` повідомляє GS про flip із `eDisplayFrame` після запису регістрів показу. |
-| `0x002082E0` | `override_sub_002082E0` | GS present |
-| `0x00208350` | `override_sub_00208350` | GS frame start |
+| `0x002082E0` | `override_sub_002082E0` | WaitUntilVSync замінено ручним інкрементом VBlank; R8 вимагає IRQ-траси перед відновленням native wait. |
+| `0x00208350` | `override_sub_00208350` | eWaitUntilRenderingDone: ручні frame-ready/statistics/VBlank updates; R8, не підтвердження завершення GPU. |
 | `0x001CA600` | `override_sub_001CA600` | Frame timing |
 | `0x0043FE6C–90` | `override_sub_0043FE*` | Frame pacing timers |
 | `0x001FE000` | ~~`override_sub_001FE000`~~ | Видалено, nativе |
@@ -224,3 +224,7 @@
 3. **При виявленні проблеми у stub** — не нашаровувати новий обхід. Аналізувати першопричину.
 4. **stub_null_call** — ніколи не прибирати poison-pointer stubs (вони захищають від MSVC heap corruption при `free()`).
 5. **override_strcmp / Sony newlib** — не чіпати `0x004A73C8`, `0x004A6AD8` без аудиту InputMapping.
+
+## Аудит 2026-12-04
+
+Overrides не додано й не видалено. GS wrappers перевірено за рядками 3073–3190 і registrations 10582–10594. PERF-залежний flip та ручні VBlank writers лишаються завданнями [R1/R8](ROADMAP.md). Решта цього історичного реєстру не є повним повторним аудитом усіх registrations.

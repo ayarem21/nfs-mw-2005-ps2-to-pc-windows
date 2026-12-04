@@ -1,156 +1,71 @@
-# Дослідження референсних проєктів (Research & Sister Projects)
+# Зовнішні аналоги: що перевірити в NFS MW
 
-У папці `examples/` зібрано чотири ключові проєкти рекомпіляції та декомпіляції, які слугують архітектурним та кодовим орієнтиром для порту *Need for Speed: Most Wanted (PS2)*.
+Перевірено онлайн 2026-12-04. Нижче **зовнішні звіти та реалізації**, а не локально доведені причини дефекту. Переносити метод і тест; код/налаштування — лише після звірки commit, API та власного шляху виконання. Локальний план — [ROADMAP](ROADMAP.md).
 
----
+## 1. paraLLEl-GS — точність через модель VRAM і GS dumps
 
-## 1. Огляд референсних проєктів
+[Репозиторій Arntzen Software](https://github.com/Arntzen-Software/parallel-gs) описує незалежний Vulkan compute GS, weave/field blending і replay PCSX2 GS dumps v8. Автор прямо обмежує претензію на побітну точність інтерполяції щодо фізичного GS. RenderDoc — основний debugger. Потрібні, зокрема, timeline semaphores, descriptor indexing, 8/16-bit storage і subgroup features; перевіряти на фактичному device.
 
-| Проєкт у папці `examples/` | Джерело / Автор | Тип проєкту | Цінність для нашого порту |
-|---|---|---|---|
-| [`nfs-mw-recopilations`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/examples/nfs-mw-recopilations) | RevEngin3 / dbalatoni13 | Декомпіляція NFS MW (PS2, GC, X360, PC) | 15 994 символи PS2, точні імена функцій, структури рушія, типи, глобальні змінні |
-| [`god-of-war-recomp`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/examples/god-of-war-recomp) | Waffle565 / ran-j | Статична рекомпіляція PS2 (God of War) | Повна архітектура PS2Recomp: секторний стрімінг з диска (`.disc_layout`), AOT мікрокод VU1 (`vu1n_gen.py`), GS OpenGL рендерер, HLE DualShock 2 |
-| [`nfsu1-recompiled`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/examples/nfsu1-recompiled) | codepdbh | Статична рекомпіляція x86 C | Споріднений рушій EAGL, структура архівів `.bin`/`.bun`/`.zdir`, frame pacing |
-| [`nfsu2-recompiled`](file:///e:/recompile/ps2/need%20for%20speed%20most%20wanted/examples/nfsu2-recompiled) | codepdbh | Статична рекомпіляція x86 C | Споріднений рушій EAGL, аудіо-стрімінг, виправлення widescreen FOV, синхронізація фізики |
+[Технічний опис Hans-Kristian Arntzen та Runar Heyer](https://themaister.net/blog/2024/07/03/playstation-2-gs-emulation-the-final-frontier-of-vulkan-compute-emulation/) пояснює відстеження VRAM hazards, GPU unswizzle й snapshots CLUT. Render-target→texture проходить через модель VRAM, що допомагає з aliasing і feedback.
 
----
+**Для нас:** зберегти один правильний потік команд, справжні PCRTC й повний initial state. Спочатку довести відмінність adapter/scanout, а не переписувати GS shader. У нас pinned HEAD `cc6184af…`, і API треба звіряти саме з ним. `force_progressive` та `anti_blur` — політика показу, не обов'язкова умова Vulkan.
 
-## 2. Детальний аналіз: `nfs-mw-recopilations` (RevEngin3)
+## 2. BT3_PC — інтеграція того самого renderer
 
-### А. Таблиці символів PS2
-У каталозі `examples/nfs-mw-recopilations/symbols/PS2/` розташовані файли метаданих, отримані з DWARF/отладочних збірок:
-- **`PS2_functions.nothpp` (8,42 МБ)**:
-  - Містить сигнатури, деманглені імена функцій, класи, розміри блоків та розподіл регістрів MIPS.
-  - Формат заголовка: `/* <hex_addr> <hex_size> */ <return_type> <ClassName>::<MethodName>(<args>) { ... }`
-  - Приклад: `/* 00100000 0000064c */ AITrafficManager* AITrafficManager::AITrafficManager(Sim::Param params)`
-- **`config/SLUS-21351/symbols.txt` (15 994 символи)**:
-  - Манглені та деманглені експорти для PS2 версії Black Edition.
-- **`PS2_globals.hpp` (527 КБ)**:
-  - Точні глобальні екземпляри та їх адреси в пам'яті `.data` / `.bss` (наприклад `TheOneCopManager` за адресою `0x005da0ac`, `AITrafficManager::mTrafficMinSpawnDist` за `0x005d9fc4`).
-- **`PS2_types.nothpp` (4,31 МБ)**:
-  - Повні описи структур класів EA EAGL: `IVehicleCache`, `Attrib::Gen`, `bTree`, `TrackStreamer`, `Sim::Param`.
+[README c1b3r0s/BT3_PC](https://github.com/c1b3r0s/BT3_PC/blob/main/README.md), розділ experimental paraLLEl-GS: автор подає той самий GIF stream у exclusive backend і використовує fenced readback ring для Vulkan→CPU→OpenGL. Заявлені 0,06 мс readback та одна frame latency стосуються його обладнання/сцен; це не прогноз для MW. У документі також є окремі Windows/software-Vulkan обмеження — actual device слід фіксувати явно.
 
-### Б. Співпадіння адрес з нашим бінарником SLES-53857
-Нижче наведено приклади зіставлення адрес із довідковою картою `SLUS-21351`. Вони не доводять повну тотожність PAL/NTSC: roadmap фіксує piecewise-зсуви й часткове покриття символами. Перед заміною функції перевіряти інструкції, ABI, виклики та побічні ефекти саме `SLES_538.57`.
+**Для нас:** практичний проміжний крок R7 — обмежена черга slots з fences/ID/field/stride, замість `wait_idle()` на кожному кадрі. Не переносити PS2X-прапорці BT3 у NFSMW: це інший CLI. Не приймати zero-readback benchmark за показ у вікні.
 
-| Гостьова адреса | Наша назва у `funcmap.csv` | Реальне ім'я з декомпіляції | Підсистема рушія |
-|---|---|---|---|
-| `0x00100000` | `sub_00100000` | `AITrafficManager::AITrafficManager` | AI трафіку |
-| `0x00100650` | `sub_00100650` | `AITrafficManager::~AITrafficManager` | AI трафіку |
-| `0x001008AC` | `sub_001008AC` | `AITrafficManager::Construct` | Фабрика об'єктів |
-| `0x00100920` | `sub_00100920` | `AITrafficManager::OnQueryVehicleCache` | Кеш машин |
-| `0x00100A80` | `sub_00100A80` | `AITrafficManager::OnAttached` | Об'єктна модель COM/EAGL |
-| `0x00100BE8` | `sub_00100BE8` | `AITrafficManager::NextSpawn` | Спавн трафіку |
-| `0x00100E38` | `sub_00100E38` | `AITrafficManager::GetAvailableTrafficVehicle` | Пул трафіку |
+## 3. PCSX2 — еталонний workflow та особливості Most Wanted
 
-**Висновки для впровадження**:
-Збагачена карта вже існує окремо у `config/funcmap_symbols.csv` та `symbols_database.json`; межі функцій визначає `funcmap.csv`. Наступне покращення — показувати джерело й упевненість назви у запиті адреси, зберігати конфлікти, а не автоматично приймати перенесену назву за факт.
+[GS Dump Runner](https://pcsx2.net/docs/advanced/gsdumprunner/) програє дампи й формує зображення відмінностей. Це спосіб відокремити renderer від EE/VU, а не replay всієї гри. Наш NFSMW capture не є PCSX2 dump без адаптера. Native 1×, explicit renderer/gamefixes/deinterlacing і обидва PAL fields — обов'язкові дані порівняння.
 
----
+У [GameIndex.yaml, SLES-53857](https://github.com/PCSX2/pcsx2/blob/master/bin/resources/GameIndex.yaml) (текст, прочитаний 04.12, L24965–24974) наведено:
 
-## 3. Детальний аналіз: `god-of-war-recomp` (Еталон PS2Recomp)
-
-Проєкт `god-of-war-recomp` має найбільшу архітектурну спорідненість з нашим портом: він також використовує середовище PS2Recomp, CMake, Ninja, MSVC та рендерер Raylib/OpenGL.
-
-### А. Читання диска та файлова підсистема (.disc_layout)
-- **Проблема**: Гра викликає низькорівневі виклики PS2 `sceCdRead(lbn, sectors, buf, &mode)` для читання файлів за номерами секторів LBA на DVD.
-- **Рішення в GoW**:
-  - Інструмент `tools/iso_extract.py --layout` аналізує образ ISO9660 і генерує:
-    1. Текстовий маніфест `.disc_layout` (шлях файлу, початковий LBA сектор, розмір).
-    2. Файл метаданих `.disc_meta` (сектори таблиць директорій, дескрипторів томів PVD/SVD).
-  - Рантайм PS2Recomp підхоплює `.disc_layout` і під час виклику `sceCdRead` віддає дані прямо з розпакованих файлів на диску ПК без необхідності монтувати 4-гігабайтний ISO-файл.
-
-### Б. Мікрокод векторних процесорів VU1 (vu1n_gen.py)
-- **Проблема**: Графіка PS2 базується на завантаженні мікропрограм у VU1 (`.vutext` та оверлеї). Виконання їх в інтерпретаторі створює колосальні просідання FPS (до 5–10 кадрів/с).
-- **Рішення в GoW**:
-  - Скрипт `tools/vu1/vu1n_gen.py` розбиває бінарний мікрокод VU1 на базові блоки інструкцій і генерує прямолінійний C++ код (`vu1n_part*.cpp`).
-  - Використовується список відомих адрес входу `vu1n_heads.txt`.
-  - Інтерпретатор залишається лише як фолбек для невідомих блоків.
-
-### В. Пакет введення контролера DualShock 2 (gow_pad2_packet.h)
-- Введення контролера PS2 реалізується через пряме заповнення структури `libpad2`:
-  - 18 байт корисного навантаження: бітова маска кнопок, осі стіків `RX`, `RY`, `LX`, `LY`, а також 12 байтів аналогової чутливості до натискання кожної кнопки.
-  - Це дозволяє підключити XInput / SDL2 / клавіатуру напряму до пам'яті PS2 без складної емуляції чіпа SIO2.
-
----
-
-## 4. Детальний аналіз: `nfsu1-recompiled` та `nfsu2-recompiled` (EAGL Engine)
-
-Обидва проєкти рекомпілюють ігри серії *Need for Speed*, що працюють на тій же кодовій базі EAGL (Electronic Arts Game Library).
-
-### А. Робота з архівами та хешами
-- Всі ресурси гри упаковані в архіви `.bun` та `.bin` з індексним файлом `zdir`.
-- EA використовує швидке хешування імен рядків (32-бітний хеш bTree). В обох проєктах наведено реалізацію хешування та парсингу чанків (BChunk ID: геометрія, текстури, колізії, звуки).
-
-### Б. Синхронізація кадрів (Audio Frame Pacing)
-- У PC-портах обмежувач частоти раніше засинав, утримуючи доступ до гостьової машини. Реалізація зберігає контекст потоку і відпускає машину до дедлайну, щоб аудіо, стрімінг і мережа могли працювати. Для MW PS2 це аргумент перевірити, які очікування блокують `EeScheduler`, і зіставити їх із часом обробки кадру. Зв’язок кроку фізики з виведенням кадру слід виміряти окремо на `SLES_538.57`. [Локальний звіт NFSU2](../../examples/nfsu2-recompiled/docs/AUDIO_FRAME_PACING.md)
-
----
-
-## 5. Історична матриця адаптації для NFS MW
-
-Матриця описує ранній стан порту. Поточні виміри та порядок реалізації наведено в [STATUS.md](STATUS.md) і [ROADMAP.md](ROADMAP.md).
-
-| Підсистема | Поточний стан у `nfs-mw-pc` | Заплановане рішення на базі прикладів |
+| Налаштування PCSX2 | Для якої поведінки наведене | Наш тест |
 |---|---|---|
-| **Символи функцій** | 16 969 безіменних `sub_00XXXXXX` | Python-скрипт злиття `symbols/PS2/PS2_functions.nothpp` -> `funcmap.csv` |
-| **Файлова система** | Заглушки `sceCd*` повертають успіх, але реальні бандли не читаються | Впровадження `.disc_layout` або прямого мапінгу файлів `NFS/ZZDATA*.BIN` |
-| **Графіка GS** | Вікно Raylib/OpenGL відкрито, GIF-пакети не розбираються | Кастомний OpenGL-транслятор GIF/DMA пакетів та завантажувач текстур |
-| **Мікрокод VU1** | Секція `.vutext` та 9 блоків `.DVP.overlay` не задіяні | Адаптація генератора C++ блоків `vu1n_gen.py` |
-| **Керування** | Заглушка, введення відсутнє | Пакет `libpad2` на базі XInput / Raylib за зразком `gow_pad2_packet.h` |
-| **Звук** | Miniaudio ініціалізовано, стрімінг не підключено | Відтворення аудіострімів `IRX281*.BUN` та SPU2 голосів |
+| `bilinearUpscale: 2` | sun glare textures | Спершу native 1×, потім sampling/масштаб |
+| `halfPixelOffset: 5` | розмиття | координати sprite/viewport; не додавати magic offset без trace |
+| `nativeScaling: 2` | post effects | render-target dimensions/feedback |
+| `cpuCLUTRender: 1` | final colour LUT | `RenderMWVisualLook`, CLUT generation і sampling |
+| `gpuTargetCLUT: 1` | сонце під мостами | depth→palette/target dependencies, occlusion |
+| `drawBuffering: 1` | менше draw calls | batching тільки після correctness, з hazard boundaries |
 
-## 6. Що застосувати до 50 FPS і текстур
+Це hardware-renderer policy PCSX2, **не значення для копіювання в paraLLEl-GS**. GameIndex у web індексі не є зафіксованим commit еталонного запуску: під час R2 зберегти точну версію реально використаної збірки.
 
-### Локальні приклади
+[GSState.cpp](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp) та [GSClut.cpp](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSClut.cpp) — наступні точки порівняння transfer/CLD semantics. Повний line-by-line аудит цих двох файлів у цій сесії не виконано.
 
-- **God of War, вимірювання.** `scripts/probar_rendimiento.ps1` вимикає дампи і вибирає режими VU1/GS, а `GOW_PERF_FRAME_PC=0x001837B8` фіксує вхід у `vid::Flip` цієї версії гри. Звіти зіставляють виклики flip із презентацією. README фіксує близько 53–56 `vid::Flip`/с для нерухомої камери на кораблі та обмеження у важких сценах. Для MW потрібен аналогічний профіль зі своїм flip `0x002088A8` і підтвердженням готовності кадру GS. [Локальний профіль GoW](../../examples/god-of-war-recomp/scripts/probar_rendimiento.ps1) · [README GoW](https://github.com/KIexster/god-of-war-recomp#readme)
-- **God of War, швидкий VU1.** `vu1n_gen.py` будує прямолінійні C++ блоки зі знімків 16 КіБ мікропам’яті й прив’язує їх до PC та слів мікрокоду. Непідтримані блоки виконує точний інтерпретатор. У звіті GoW вимкнення очікувань залежностей змінило понад 80% пікселів контрольного кадру. Для MW переносити підхід до генерації й порівняння блоків, зберігши цикли, затримки записів і порядок `XGKICK` поточного рантайму. [Генератор](../../examples/god-of-war-recomp/tools/vu1/vu1n_gen.py) · [Виміри й експерименти VU1](../../examples/god-of-war-recomp/docs/RENDIMIENTO.md)
-- **God of War, контроль графіки.** Експеримент з оригінальним GS PCSX2 зберігає залишок неповної quadword для кожного PATH і має керовані тести CLUT/FOG/пікселів та маршрутизації PATH1–PATH3. Документація показує, що native packed/IMAGE шляхи теж мають передавати дані дзеркалу. Для MW спочатку відтворити коротку сцену або синтетичний потік через обидва рендерери. Час дзеркала та readback вимірювати поза профілем гри. [Експеримент PCSX2 GS](../../examples/god-of-war-recomp/docs/PCSX2_GS.md) · [Локальні синтетичні контролі](../../examples/god-of-war-recomp/tools/render/pcsx2_probe/README.md)
-- **NFS MW, шлях від пакета до текстури.** PS2-символи містять `TexturePack::AttachTextureTable`, `AttachTextureInfo` і `GetLoadedTexture`. `TextureInfoPlat.hpp` оголошує `SetImage`, `eSwizzle8bitPalette` і `eUnSwizzle8bitPalette`. Локальний `TextureInfoPlat.cpp` порожній. Це орієнтири, де в нашому ELF фіксувати ідентифікатор ресурсу й метадані до DMA. Адресу й поведінку перевіряти за `SLES_538.57` перед встановленням оверрайду. [Таблиця PS2-символів](../../examples/nfs-mw-recopilations/symbols/PS2/PS2_functions.nothpp) · [PS2 TextureInfoPlat](../../examples/nfs-mw-recopilations/src/Speed/PSX2/Src/Ecstasy/TextureInfoPlat.hpp)
-- **NFS Underground 1/2, профілювання PC-порту.** В обох графіка проходить через D3D9. У NFSU2 `d3d9_trace.c` вимірює `Present`, створення і використання ресурсів. Для MW корисні лічильники викликів, ресурси й контрольований сценарій кадру. Семантику GIF, GS VRAM і CLUT звіряти з PS2-реалізаціями. [NFSU1 README](../../examples/nfsu1-recompiled/README.md) · [NFSU2 D3D9-профіль](../../examples/nfsu2-recompiled/docs/D3D9_USAGE.md)
+## 4. God of War PS2 recomp — VU1 і вимір гри
 
-### Відкриті реалізації та документація
+[KIexster/god-of-war-recomp](https://github.com/KIexster/god-of-war-recomp) повідомляє про native VU1 для блоків сцени на кораблі, окремий облік `vid::Flip` і ще не досягнуту стабільну ціль 60 у важких сценах. Автор наводить близько 53–56 flip/s для нерухомої камери; це не гарантовані показані кадри MW.
 
-- **PCSX2, відтворення й точність GS.** Офіційний GS Dump Runner програє запис без виконання гри і порівнює результати двох збірок чи рендерерів. `GSState.cpp` дає еталон обробки GIF і передач, `GSClut.cpp` — умов завантаження палітри за `CLD` і режимів CLUT. Для MW це спосіб відокремити різницю в потоці гри від різниці в декодуванні і знайти першу помилку. [PCSX2 GS Dump Runner](https://pcsx2.net/docs/advanced/gsdumprunner/) · [GSState](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp) · [GSClut](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSClut.cpp)
-- **PCSX2, швидкий VU.** `microVU` має пошук уже скомпільованого мікрокоду та запуск з PC і бюджетом циклів. Для MW почати з AOT-блоків для виміряної програми меню й перевірити, скільки виконання реально покрито. [PCSX2 microVU](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/x86/microVU.h)
-- **paraLLEl-GS, Vulkan compute.** Реалізація обліковує перетин текстур, CLUT і render targets у VRAM за блоками та масками й робить unswizzle у GPU. Порт `BT3_PC` описує робочий варіант підключення такого бекенду з власними замірами, прив’язаними до сцени та обладнання. Для MW перевірити коректність на тому самому захопленні, потім порівняти CPU/GPU-час і копіювання за нативної роздільності 1×. [Опис автора paraLLEl-GS](https://themaister.net/blog/2024/07/03/playstation-2-gs-emulation-the-final-frontier-of-vulkan-compute-emulation/) · [Інтеграція BT3_PC](https://github.com/c1b3r0s/BT3_PC/blob/main/README.md)
+**Для нас:** сценозалежне покриття VU, контрольований input і вимір критичного шляху. `0x002088A8` у MW — інша функція й інший ABI, потрібні власні readiness/ID докази. Локальні матеріали: [PCSX2 GS integration](../../examples/god-of-war-recomp/docs/PCSX2_GS.md), [probe](../../examples/god-of-war-recomp/tools/render/pcsx2_probe/README.md), [performance](../../examples/god-of-war-recomp/docs/RENDIMIENTO.md). Це орієнтири для наступного code comparison, не доказ, що їхні patches уже інтегровано.
 
-Порядок робіт і файли для змін наведено в [плані графіки](ROADMAP.md#план-відновлення-текстур-і-правильного-кадру) та [плані 50 FPS](ROADMAP.md#план-стабільних-50-fps).
+## 5. microVU і апаратні ISA-тести
 
+[PCSX2 microVU](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/x86/microVU.h) — орієнтир для програми/стану/бюджету VU; локальний AOT треба валідовувати з microcode generation, pipeline states і invalidation після MPG. Сам відсоток скомпільованих blocks не показує частку часу без interpreter.
+
+[unknownbrackets/ps2autotests](https://github.com/unknownbrackets/ps2autotests) надає тести з результатами на PS2. Для нас це незалежний контроль ISA, на відміну від AOT-versus-interpreter, які можуть ділити одну помилку. Вибрати релевантні EE/VU ELF і expected outputs; IOP IRX потребують окремої інфраструктури. Адаптацію ще не виконано.
 
 ## Відомі проблеми PS2Recomp та PCSX2
 
-Джерела переглянуто під час дослідження 2026-12-01. Це звіти авторів інших портів і офіційні матеріали PCSX2. Наявність цих дефектів у поточному MW runtime цим оглядом не перевірялася. Перед зміною зіставити ревізію upstream, локальні патчі та реально викликаний шлях. Статус issue/PR може змінитися; жодне посилання нижче саме по собі не підтверджує merged fix.
+Перед scheduler/core fix перевіряти історію й локальний affected path.
 
-| Джерело / випадок | Що описано автором | Перевірка для MW |
+| Зовнішнє джерело | Що повідомлено | Застосовність / крок |
 |---|---|---|
-| [PS2Recomp #370](https://github.com/ran-j/PS2Recomp/issues/370), FIFA Street 2 | Delay slot за межею функції замінювався синтетичним NOP; губилося завантаження аргументу й падав віртуальний виклик | Аудит меж разом із фактичним результатом трансляції: слово після останньої гілки має зберігати семантику ELF. Зовнішня карта не гарантує коректності. |
-| [#258](https://github.com/ran-j/PS2Recomp/issues/258), Ridge Racer V | Асинхронний стек починався там само, де стек перерваного потоку; handler затирав RA | Перевірити неперетин діапазонів SetupThread/CreateThread/callback і вкладених викликів; розрізняти base і top. Збільшення RAM не є доказом виправлення. |
-| [#361](https://github.com/ran-j/PS2Recomp/issues/361), ICO PAL | HLE sceVu0MulMatrix множив джерела у зворотному порядку; перевірка з identity цього не ловила | Спочатку перевірити, чи MW викликає цей HLE. Порівняти з PAL-функцією на некомутативних матрицях, наприклад rotation + translation. |
-| [#362](https://github.com/ran-j/PS2Recomp/issues/362), ICO PAL | Спільні ребра трикутників отримували подвійне покриття й повторний blend | Порахувати покриття контрольного quad/strip; звірити правило включення граничних пікселів із незалежним еталоном. Автор не заявляє перевірки точного tie-break реального GS. |
-| [#360](https://github.com/ran-j/PS2Recomp/issues/360), ICO PAL | EE sceCdStatus постійно повертав READ після init, гра чекала PAUSE | Перевірити відповідність status/sync/callback реальному стану операції. Константа PAUSE придатна лише до відповідної синхронної моделі, не як загальний async-fix. |
+| [PS2Recomp PR #396](https://github.com/ran-j/PS2Recomp/pull/396), прочитано 04.12 | Набір FIFA Street 2 fixes: resume entries не мають перекривати entries функцій; unwinding після checkpoint; PAL/VIF/PATH ordering | Не брати весь PR механічно. Звірити translator/runtime і тести; особливо native waits та wrapper resume у R8. |
+| [PS2Recomp #423](https://github.com/ran-j/PS2Recomp/issues/423), прочитано 04.12 | На `e563698` порядок timer/VBlank залежав від host wake time; у автора 37 запусків давали різні traces | Локальний HEAD той самий, `waitForEvent` містить host-deadline comparison. Потрібен synthetic guest-order test і game trace; причинність для MW не доведена. |
+| [#370](https://github.com/ran-j/PS2Recomp/issues/370), історичний каталог | Втрата delay slot на межі функції | Перевіряти translated instruction, не лише funcmap. Цей issue повторно детально не перевірено 04.12. |
+| [#258](https://github.com/ran-j/PS2Recomp/issues/258), історичний каталог | Перетин async stack і RA corruption | Аудит реальних base/top і nesting, RAM expansion не лікує доказово. |
+| [#361](https://github.com/ran-j/PS2Recomp/issues/361), історичний каталог | Порядок матриць у HLE ICO PAL | Встановити досяжність HLE у MW; тест rotation×translation. |
+| [#362](https://github.com/ran-j/PS2Recomp/issues/362), історичний каталог | Подвійне покриття спільних ребер | Synthetic quad/strip + alpha; не вважати новий renderer точним без тесту. |
+| [#360](https://github.com/ran-j/PS2Recomp/issues/360), історичний каталог | CD status READ/PAUSE | Status/sync/callback мають відповідати завершенню; не hardcode PAUSE для async. |
+| [PCSX2 #10756](https://github.com/PCSX2/pcsx2/issues/10756), історичний каталог | GT4 PAL/480p timing | Клас ризику фізика/відеорежим, не підтверджена помилка MW. |
 
-### NFS Most Wanted: графічні сценарії
+Історичні рядки збережено як кандидати, а не видано за новий ресьорч/перевірені локальні причини.
 
-У [GameIndex PCSX2](https://github.com/PCSX2/pcsx2/blob/master/bin/resources/GameIndex.yaml) для `SLES-53857` (PAL-M3 Black Edition) записані:
+## Інші локальні аналоги й межі використання
 
-| Налаштування PCSX2 | Пояснення в джерелі |
-|---|---|
-| `cpuCLUTRender: 1` | Фінальна корекція кольору через LUT |
-| `gpuTargetCLUT: 1` | Сонце не просвічує крізь мости разом із спеціальним half-pixel режимом |
-| `nativeScaling: 2` | Виправлення постефектів |
-| `halfPixelOffset: 5` | Виправлення розмитості |
-| `bilinearUpscale: 2` | Сонячне сяйво при масштабуванні наближене до native |
-| `drawBuffering: 1` | Зменшення кількості draw і покращення продуктивності |
-
-Такі самі записи є для `SLUS-21351`. Висновок для тестування: перевіряти палітри та LUT, залежні від результату рендерингу, сонячні ефекти, координати семплу й постобробку. Це не доказ причини відсутнього матеріалу BMW і не набір констант для копіювання в GSCpuBackend. Порівнювати з масштабом 1× і записаними налаштуваннями PCSX2.
-
-### PAL, еталони й повторне виконання
-
-- [PCSX2 Counters.cpp](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/Counters.cpp) — режими відеосигналу, таймери й поведінка поля. Вимірювати cadence конкретної сцени, не прирівнювати present до нового кадру.
-- [PCSX2 #10756](https://github.com/PCSX2/pcsx2/issues/10756) — GT4 PAL із 480p-патчем: автор описує розходження очікувань фізики 50 Гц та режиму 59,94 Гц. Приклад класу ризику, не підтверджений баг MW.
-- [GS Dump Runner](https://pcsx2.net/docs/advanced/gsdumprunner/) — повтор і порівняння GS-дампів із зображеннями відмінностей. Не відтворює весь EE/VU, потрібна ідентичність початкового GS-стану й потоку.
-- [ps2autotests](https://github.com/unknownbrackets/ps2autotests) — тести з `.expected`, отриманими на PS2. ELF-тести призначені для EE, IRX — для IOP; адаптація до нашого pipeline ще запланована.
-
-Специфікація локальних інструментів, критерії приймання та межі доказів — у [INVESTIGATION_GUIDE.md](INVESTIGATION_GUIDE.md). Загальні скарги користувачів на низький FPS не використані як доказ конкретної першопричини.
+- [NFS MW decompilation](../../examples/nfs-mw-recopilations/README.md): `config/SLUS-21351/symbols.txt`, `symbols/PS2/PS2_functions.nothpp`, `PS2_globals.hpp`, `PS2_types.nothpp` — назви й структури. PAL piecewise mapping не дозволяє сліпо переносити адреси/ABI.
+- [NFSU1](../../examples/nfsu1-recompiled/README.md) і [NFSU2 D3D9 usage](../../examples/nfsu2-recompiled/docs/D3D9_USAGE.md): x86/D3D9, споріднені ресурси/engine і pacing. Не є еталоном PS2 GIF/CLUT/VU або ціною GS кадру.
+- Найближчий архітектурний аналог для **наступної конкретної зміни** — BT3 fenced readback; для **точності** — PCSX2/paraLLEl-GS dump workflow; для **CPU bottleneck** — VU state-aware compilation. Кожен напрям залежить від R0/R1 provenance та вимірів.
