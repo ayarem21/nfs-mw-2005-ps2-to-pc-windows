@@ -1,0 +1,48 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -16,8 +16,6 @@
+ 
+ static constexpr uint32_t kGsReplayMagic = 0x47535250u; // "GSRP"
+ 
+-extern "C" void nfsmwGsReplayHistBoundary(const char *tag, uint32_t b,
+-                                          uint64_t flipId, int field);
+ 
+ struct GsReplayPrivRegs {
+   uint64_t pmode = 0, smode2 = 0, dispfb1 = 0, display1 = 0, dispfb2 = 0,
+@@ -1100,8 +1098,6 @@
+           m_backend->SnapshotClut(clutSnap);
+         s_gsReplayRecorder.writeU32(static_cast<uint32_t>(clutSnap.size()));
+         s_gsReplayRecorder.writeBytes(clutSnap.data(), clutSnap.size());
+-        nfsmwGsReplayHistBoundary("capture_start", 0u, displayFlipId(),
+-                                  m_latchedPresentation.field);
+         s_gsReplayRecorder.active = true;
+         s_gsReplayRecorder.boundaries = 0u;
+         s_gsReplayRecorder.events = 0u;
+@@ -1145,8 +1141,6 @@
+         s_gsReplayRecorder.writeU64(h);
+       }
+       ++s_gsReplayRecorder.events;
+-      nfsmwGsReplayHistBoundary("capture", s_gsReplayRecorder.boundaries,
+-                                displayFlipId(), m_latchedPresentation.field);
+       ++s_gsReplayRecorder.boundaries;
+       if (s_gsReplayRecorder.boundaries >= 4u) {
+         std::fclose(s_gsReplayRecorder.fp);
+@@ -2635,8 +2629,6 @@
+   uint64_t evIdx = 0u;
+   std::vector<uint8_t> buf;
+   uint8_t evType = 0u;
+-  nfsmwGsReplayHistBoundary("replay_start", 0u, displayFlipId(),
+-                            m_latchedPresentation.field);
+   while (std::fread(&evType, 1, 1, fp) == 1) {
+     if (evType == 1u || evType == 2u) {
+       uint32_t sz = 0u;
+@@ -2711,8 +2703,6 @@
+       drainAsyncQueue(AsyncFenceReason::ReplayBoundary);
+       applyPrivRegs(r);
+       latchHostPresentationFrame();
+-      nfsmwGsReplayHistBoundary("replay", outBoundariesChecked, displayFlipId(),
+-                                static_cast<int>(expField));
+ 
+       std::vector<uint8_t> gotPix;
+       uint32_t gotW = 0, gotH = 0, gotDFbp = 0, gotSFbp = 0;

@@ -7,11 +7,19 @@
 | Частина | Підтверджено | Не підтверджено |
 |---|---|---|
 | Boot / ресурси / ввід | Збережені прогони доходять до `MainMenu.fng`; попередні boot/input проблеми усунено | Повний заїзд, career, save/load і звук |
-| GS | CPU GS і локально інтегрований Vulkan paraLLEl-GS; 1×; кадр проходить GPU→CPU→OpenGL | Правильність PAL scanout, матеріалів і UI щодо незалежного еталона |
+| GS | GPU-only кандидат `5e5ee1cc…` показує меню після виправлення snapshot; 1×; GPU→CPU→OpenGL | PAL scanout, матеріали й UI щодо незалежного еталона; видимі артефакти |
 | VU1 | Інтерпретатор, manual blocks, opt-in AOT із EFU/recovery; обмежений replay меню | Повна точність ISA, покриття інших сцен і гарантований приріст |
 | Продуктивність | Поточний EXE: три чисті GPU записи 4,390–4,785 нових ID/с | Cadence оригіналу; стабільний парний CPU/GPU результат цього EXE |
 | Тести | Наявні final logs: **452/462**, 10 відмов в обох режимах AOT | Чиста test suite; тотожність тестового EXE поточним sources за повним provenance |
-| Відтворюваність | Є робочий локальний EXE і історична перевірка патчів | Поточний Vulkan/AOT не відтворюється доведеним чистим pipeline |
+| Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
+
+## [2026-12-06] Підготовка скілу та MCP для Antigravity
+
+**Тип доказу: перевірка конфігурації та синтетична MCP-перевірка.** Створено стан `../../PS2_PROJECT_STATE.md` за шаблоном скілу, з посиланнями на чинні документи й правилами цього проєкту. Код порту, конфігурацію гри та збірку не змінювали; гру й тести порту не запускали.
+
+GhydraMCP `e944495e2b8a9c9252c821fcef8a04cf751328e4` зібрано під Ghidra 12.2 після локальної зміни стороннього `tools/GhydraMCP/.../StructService.java`: API `remove(struct, monitor)` замінено на наявний у 12.2 `remove(struct)`. Збірка Maven пройшла з `-DskipTests`; розширення розпаковано до `nfsport/ghidra-tools/ghidra_12.2_PUBLIC/Ghidra/Extensions/Ghydra`. У власному Python venv `mcp==1.6.0` потребував `pydantic==2.12.5`. Окремий MCP-клієнт виконав initialize/list_tools: 68 інструментів Ghydra та 30 PCSX2-MCP (готовий пакет v1.0.0). Це **не** перевірка живого з'єднання з Ghidra чи PCSX2 і не перевірка в Antigravity.
+
+За явним дозволом користувача порожній `C:/Users/ayare/.gemini/antigravity/mcp_config.json` заповнено двома мостами; підготовлена копія в `nfsport/temp/antigravity-mcp-config.prepared.json`. Потрібні перезапуск Antigravity, активація/перевірка плагіна у відкритому CodeBrowser з PAL ELF і окремий запуск PCSX2 DebugServer для наскрізної перевірки.
 
 Новий план замінює стару безумовну ціль «50 нових кадрів/с»: спочатку виміряти ритм конкретної PAL-сцени. Лічильник present, pixel changes і кількість полів не є FPS гри.
 
@@ -77,6 +85,78 @@
 
 Перевірено 11 активних MD (README, 9 docs, patches README): відсутніх локальних цілей і внутрішніх anchors — 0; git diff --check пройшов. Історичний STATUS машинно звірено з baseline: увесь попередній текст збережено, змінені лише відносні links і додане попередження архіву. Обсяг 9 активних docs скоротився приблизно на 76% (історія враховується окремо). Обов'язкові точки входу AGENTS збережені; додатковий великий план-файл не створювався.
 
+## [2026-12-04] Виконання R0: відтворювана ізольована збірка Vulkan + AOT
+
+**Зміни:**
+- [common.ps1](../scripts/common.ps1): оновлено `$PS2RecompCommit = e5636981a1c9de368f6b71e819c3dc188dfedbf4`, додано `$ParallelGSCommit = cc6184af7e0c03da603045ca371ffa5dae9b0655`, `Get-NativeGit`, `Get-ParallelGSDir`; `Enter-VsEnvironment` переведено на чистий PowerShell без `cmd.exe` і без COM, `TEMP/TMP` перенаправлено в `nfsport/temp/build-tmp`.
+- [patches/](../patches/README.md): актуалізовано `ps2recomp-vu1-aot-menu.patch` (№19), додано `ps2recomp-vif1-direct-profile.patch` (№20) та `ps2recomp-gs-parallel-backend.patch` (№21) із конфігурованими `NFSMW_PARALLEL_GS_ROOT` / `NFSMW_PARALLEL_GS_BUILD_DIR` замість абсолютних шляхів у CMake.
+- [compilar.ps1](../scripts/compilar.ps1): додано перевірку `git rev-parse HEAD == $PS2RecompCommit`, явний порядок 21 патча (з маркером `.nfsmw_applied_patches`), автоматичну генерацію `ps2_vu1_aot_menu.inc` через `compile_vu1.py` та `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` (`/Z7`).
+- [ejecutar.ps1](../scripts/ejecutar.ps1): додано `-ExePath`, перевірку існування й SHA-256 та вимогу однозначного кандидата без `-ExePath` (збережено з UTF-8 BOM для PowerShell 5.1).
+
+**Перевірка (ізольована збірка з нуля в `nfsport/temp/r0-verify`):**
+- Зібрано `ps2EntryRunner.exe` (`f7a56532c8a8716100a38ba681286316179f923d13439557f1c296f963ecd5b6`) з чистого `PS2Recomp` `e5636981` + 21 патч + `parallel-gs` (`build-md`).
+- Тести `ps2x_tests.exe` (з директорії `ps2xTest`, `NFSMW_VU1_AOT=1`): **452 Passed / 462 / 10 Failed** — ідентично попереднім final logs.
+- Контрольний прогін [20261204T094340Z-c864c359](../logs/runs/20261204T094340Z-c864c359/summary.md) (25 с, Vulkan `paraLLEl-GS`, `AOT=1`, `HOT_BLOCKS=1`): меню готове на рядку 717 stdout; за 11 вікон (11.025 с) — 39 нових ID (3.537 ID/с, 0 пропущених, 0 без ID).
+
 ## [2026-12-04] Рішення GPU-only і план очищення
 
 За прямою вказівкою користувача CPU GS більше не є підтримуваною ціллю. ROADMAP доповнено R0a: видалення CPU backend/fallback/патчів/специфічних тестів, перенесення спільних перевірок, єдина структура build/runtime/artifacts та перевірене очищення дублікатів. Майбутні A/B — GPU baseline/candidate; незалежний еталон — зовнішній PCSX2/dumps. Старі CPU цифри лишаються історичними доказами. Тип зміни: план/документація; фізичного видалення або нової збірки не виконано.
+
+## [2026-12-04] Перевірка свіжого upstream PS2Recomp
+
+Тип доказу: live GitHub API + локальний аналіз коду, без pull/merge/build/game run. API compare `e5636981...ccc1655f` повернув ahead=1, 90 files; main HEAD `ccc1655f4fe015b1615eb1a5d63e15acf6d69561`, 24.11.2026. Кешована web commits page відставала, тому висновок спирається на прямий API. Наш common.ps1 тепер pin `e5636981…`; нові записи R0 в CURRENT_ISSUE враховано.
+
+- [Merged #359](https://github.com/ran-j/PS2Recomp/pull/359): великий пакет IOP/SDK, presentation snapshots, discovery/resume/delay slots, audio й CPU GS optimizations. Для GPU-only потрібне вибіркове зіставлення з нашими patches; один squash не означає малу зміну. Сумісність 90 файлів із нашим patch chain ще не перевірена.
+- [Open #446](https://github.com/ran-j/PS2Recomp/pull/446): автор повідомляє MSVC build failure нового main через GCC attributes у GS source, пропонує portable macros. Навіть без CPU renderer перевірити спільний ps2_gs_memory.cpp. Це зовнішній звіт, локально новий main не збирали.
+- [Open #411](https://github.com/ran-j/PS2Recomp/pull/411): unmasked FINISH/SIGNAL → scheduler → EE INTC cause 0; пріоритетний кандидат для R8. У дослідженому локальному GS header/scheduler немає setInterruptCallback/GsInterrupt. Адаптувати до GPU command ordering/completion, не копіювати CPU writeRegister hook сліпо.
+- [Open #437](https://github.com/ran-j/PS2Recomp/pull/437): wrap MPG по micro memory; локальний VIF0 MPG на рядках 180+ обрізає копію на кінці пам'яті. Кандидат R6 з перевіркою VU0/VU1 та markCodeModified/AOT invalidation.
+- [Open #445](https://github.com/ran-j/PS2Recomp/pull/445): MOVZ/MOVN low64 зі збереженням upper64, special_translator.cpp; кандидат незалежного ISA тесту і наступної регенерації EE, не доведена причина поточного артефакту MW.
+- [Open #418](https://github.com/ran-j/PS2Recomp/pull/418): JR/JALR current VI; у нас уже є такий runtime fix у ps2recomp-vu1-lower-jr-hazard.patch. PR також виправляє старе очікування тесту JR — перевірити його замість повторного внесення того самого runtime fix.
+
+Рекомендація: залишити робочий pin до ізольованого compatibility audit; спочатку розглянути #411/#437/#445, узгодити JR test із #418. Звичайний pull main не включає відкриті PR і не є готовим виправленням Vulkan/FPS. Жодної заяви про виграш на грі без локального тесту.
+
+## [2026-12-04] R0a: перевірка незавершеного GPU-only кандидата
+
+**Аналіз коду та перевірка застосування патчів.** У наявному незакоміченому стані `ps2recomp-gs-cpu-opt.patch` вилучено з диска і списку, а `ps2recomp-gs-parallel-backend.patch` змінено. Підготовлено незалежне дерево `nfsport/temp/r0a-source-audit` через `git archive` з `e5636981a1c9de368f6b71e819c3dc188dfedbf4`; усі **20** патчів із поточного ordered list послідовно застосувалися з `git apply --ignore-whitespace`. Це не перевірка збірки, правильності виконання або повноти втраченої спільної логіки.
+
+У підготовленому дереві CPU source і `ps2xTest/gs_cache` залишаються, хоча основний `ps2_runtime` більше не компілює `gs_cpu_backend.cpp`, а CMake не підключає `gs_cache`. Frontend зберігає гілки `m_backend`; є перевірка типу Vulkan CPU device. Потрібні класифікація спільних тестів, перевірка поведінки, очищення й відтворювана збірка до визнання R0a завершеним. Історичні 21 патч / 452 із 462 / `f7a56532…` не характеризують поточний кандидат.
+
+**Спроба збірки:** ізольований CMake configure з локальними залежностями в `nfsport/temp/r0a-build-audit` не завершився та був перерваний; компіляцію, тестування та гру не запускали. Local `git clone` невдало викликав MSYS `sh` із помилкою `NtCreateDirectoryObject`; безпечним обхідним способом читання вихідного стану був `git archive`. `nfsport/clean-recomp-check` має недоступне посилання на Git worktree metadata, тому його dirty state не перевірено через Git; нічого з нього не видалено.
+
+**Захист від застарілих патчів:** `compilar.ps1` тепер записує ім'я та SHA-256 кожного патча і зупиняється при зміненому вмісті, вилученому патчі або старому маркері лише з іменами. Для старого підготовленого дерева потрібне нове ізольоване дерево; маркер із SHA сам по собі не доводить відсутності сторонніх змін runtime. Синтетично перевірено парсер PowerShell, прийняття коректного маркера і відхилення старого та вилученого запису; повний pipeline не запускався. `git diff --check` вказав trailing whitespace у раніше зміненому `ps2recomp-vu1-aot-menu.patch`.
+
+## [2026-12-04] Повторна спроба збірки R0a
+
+Окремий configure MSVC/Ninja із локальними FetchContent sources повторно дійшов до завершення повідомлень libdwarf (Install prefix), але не завершився; перервано. Кеш не створено, компіляцію і RecordRun не виконано. Артефакти: `nfsport/temp/r0a-source-audit` і `nfsport/temp/r0a-build-audit`. Наступна діагностика — CMake trace після libdwarf/FetchContent rabbitizer; попередній EXE не видавати за поточну збірку.
+
+## [2026-12-04] CMake/Ninja та заборона cmd.exe
+
+Аналіз згенерованого файлу `nfsport/temp/r0a-build-audit/CMakeFiles/CMakeScratch/TryCompile-1e3o36/CMakeFiles/rules.ninja` показав, що правило C_EXECUTABLE_LINKER викликає `C:\WINDOWS\system32\cmd.exe /C`. Раніше запуск CMake/Ninja міг неявно викликати cmd.exe, попри PowerShell-команди агента; процес зупинено після виявлення. Самі cl і ninja відповідають на version/help. Подальшу збірку через цей generator зупинено до реалізації і перевірки конвеєра без cmd.exe; завершення configure, build і прогону не підтверджено.
+
+## [2026-12-04] Спроба збірки GPU-only кандидата
+
+Користувач дозволив внутрішній виклик cmd.exe інструментами CMake/Ninja; зовнішні команди запускаються через PowerShell. Попередні конфігурації були перервані передчасно: завершена конфігурація в `nfsport/temp/r0a-build-z7` тривала близько 66 с. Один окремий запуск виявив MSVC C1902; наступний configure з /Z7 пройшов. Залежності FetchContent взято з попередньої збірки. FFmpeg zip із попереднього дерева, SHA-256 `b985887dbca8c0a9a4c47f9d2bac7ec3ab994335b1b7fe7000bdb1dcd772ac68`, повторно використано через URL_HASH лише в ізольованому CMakeLists; це не перевірка повністю автономного pipeline. Код гри скопійовано з попереднього підготовленого runner, не регенеровано.
+
+Компіляція ps2_runtime пройшла; ps2x_tests спершу зупинився на двох залишкових CPU FastMode tests, які використовували видалену PageTableZ32. Вилучено два специфічні тести з GPU-патча; перевірки Z24, depth comparison і alpha blend потрібні у GPU fixtures. Патч перевірено git apply --check --reverse на підготовленому дереві. Обидві цілі збираються повторно; результат і прогін ще не підтверджені. В ізольоване дерево вручну додано include path для runner, як у compilar.ps1. Історичний GPU frame dump: поточний gs_parallel_backend.cpp має NFSMW_GPU_FRAME_DUMP_DIR для BMP; потрібні фактичний прогін і перевірка збереження.
+
+Для BMP у поточному коді потрібно одночасно задати `NFSMW_GPU_UPLOAD_DIAG=1` і `NFSMW_GPU_FRAME_DUMP_DIR`; capture має запускатися окремо від заміру продуктивності. Наявність коду ще не є перевіркою запису файлу.
+
+Побажання користувача: надалі підтримувати одне активне дерево та одну збірку і використовувати вже підготовлені напрацювання. Поточну перевірку завершити, унікальні зміни й докази зберегти перед об'єднанням і видаленням дублікатів за правилами R0a.
+
+### Результат першого кандидата R0a
+
+Ізольовано скомпоновано `ps2EntryRunner.exe` SHA-256 `2fa7ebe8d4067b71c9bee10ae8cd90897228a1bd63e842028aad97450d0e15bb` і `ps2x_tests.exe`. Для компонування видалено лише CPU histogram callbacks із GS frontend окремим `ps2recomp-gs-remove-cpu-hist.patch`; обидва актуальні GS patches пройшли reverse apply check. Попередні 20 патчів і новий патч окремо перевірено, повний pipeline після змін ще не запущено.
+
+Тест AOT=1 (`nfsport/temp/r0a-gpu-tests.log`) перервано після тривалого очікування на GS T4HL; до того є численні failures, включно з тестами, що читають CPU shadow, і помилкою cwd. Повний підсумок невідомий; CPU shadow не вважати GPU VRAM oracle.
+
+[35-секундний прогін](../logs/runs/20261204T143605Z-a55b6897/summary.md) і [90-секундний із GPU upload діагностикою](../logs/runs/20261204T143655Z-60d96fa4/summary.md): меню не підтверджене, окремі ранні BMP збережено у `nfsport/artifacts/r0a-gpu-frames`; кадр 004 чорний. В обох періодах RTX 4060, завершення за лімітом. 90-секундний лог: loading_boot L229–233, StoreRaceList DONE L1366, vault L1368; останні профільні PC 0x00153680 / 0x002B3E58. Старий baseline `20261204T094340Z-c864c359` має ту ж межу race/vault L257–259 та Loading.fng L267, menu L717. Причина і перша невірна подія не встановлені.
+
+**Важливе уточнення:** у цього кандидата `PS2X_ENABLE_RUNTIME_LOGS=ON`, тоді як у baseline OFF. Це можливий фактор швидкості, тому 90 секунд не доводять регресію GPU-only. Запущено перезбірку в тому ж дереві з усіма трьома log flags OFF; порівняти після завершення. Діагностичний BMP capture не використовувати як тест продуктивності.
+
+### GPU-only: усунення чорного кадру
+
+**Доказ і виправлення:** із flags OFF EXE `5655124382bdfe16d6479757fb8b8b96086efcc68f4a0b6272aeb4b6cacdbec1` досяг MainMenu у [151645-fca67d0a](../logs/runs/20261204T151645Z-fca67d0a/summary.md), але 0 pixel changes. У [capture 151743-b4a3fbac](../logs/runs/20261204T151743Z-b4a3fbac/stdout.log) L846 menu ready, L891/L1166 GPU readback: tick=0, SMODE2=0, 640x224; BMP `nfsport/artifacts/r0a-gpu-frames-release/gpu_readback_360_t0000000000.bmp` чорний. Аналіз коду: `submitDisplayFlipImpl` заповнював presentation request лише за наявності `m_backend`, який у GPU-only null. `ps2recomp-gs-presentation-request.patch` формує snapshot для обох backend; reverse apply check пройшов.
+
+Після інкрементальної збірки EXE `5e5ee1cc085fd0ee6c29552800359451748aaf4902ed83d67c295ab0d7774ae3` [151930-bd0e85f9](../logs/runs/20261204T151930Z-bd0e85f9/summary.md) дійшов до меню L852; GPU diag L891/L1122: tick 265/281, SMODE2=1, 512x448; BMP `nfsport/artifacts/r0a-gpu-frames-snapshot/gpu_readback_360_t0000000281.bmp` показує меню й артефакти. Це доказ виправлення порожнього snapshot, не доказ точності PAL. Без діагностичного capture [152023-53ddf57a](../logs/runs/20261204T152023Z-53ddf57a/summary.md) — меню L713, 134 ID / 33.010 с = 4.059 ID/с, 67 змін пікселів; це один вимір, не acceptance performance. Повна відповідність patch chain і перенесення CPU tests потребують роботи.
+
+Повтор suite після виправлення у cwd `nfsport/temp/r0a-source-audit/ps2xTest` (`nfsport/temp/r0a-snapshot-tests.log`, AOT=1) знову зупинився без нового виводу після назви GS T4HL upload; через понад хвилину перервано. Завершеного підсумку немає, а точне місце зависання в тесті не трасовано. Це окремий blocker, а не доказ що сам GPU upload у грі несправний.

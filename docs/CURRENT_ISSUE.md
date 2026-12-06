@@ -7,8 +7,7 @@
 
 | Пріоритет | Блокер | Доказ і наступна дія |
 |---|---|---|
-| R0 | Поточний Vulkan/AOT не відтворюється з наявного pipeline | Pin у common.ps1 не збігається з RT HEAD; AOT patch поза ordered list; Vulkan files untracked, абсолютні `.lib`. Пакувати актуальні тематичні патчі й перевіряти ізольовану збірку. |
-| R0–R1 | Запуск і вимір можуть обирати різну поведінку | ejecutar шукає інше дерево EXE; PERF керує committed flip. Додати exact EXE selection і відокремити instrumentation від semantics. |
+| R0a | Незавершений перехід GPU-only і дубльовані дерева | Кандидат `5e5ee1cc…` із flags OFF доходить до меню й відображає зображення після виправлення порожнього snapshot. Повний набір тестів не завершено; CPU source/fixtures і гілки `m_backend` залишаються, покриття Z24/alpha не перенесено. Чистий pipeline й міграція єдиного дерева не підтверджені. |
 | R1/R7 | Unsafe deferred guest callback в opt-in async | `applyDisplay [&]` → `flipApply` → GS worker; потрібен owned snapshot і виконання guest update на EE-потоці. Новіші baseline runs не мали async, тому причинність їхнім дефектам не приписується. |
 | R2–R4 | Візуальна регресія Vulkan, неправильні/відсутні матеріали й UI | Симптом повідомлено; немає незалежного matching PAL capture з першою розбіжністю. Перевірити raw PCRTC, field, CT16/CT32, progressive/anti-blur, CLUT/feedback. |
 | R2 | GPU capture не доведено повним | Fast packed GPU return обходить recorder. Виправити common recording і перевірити початкову GPU VRAM. |
@@ -18,7 +17,7 @@
 
 ## Наступний практичний крок
 
-Виконати **R0 → R1 → R2**. Потім одна заставка/один UI-елемент через однаковий потік CPU/GPU/PCSX2. Не починати зі зміни роздільності, вимкнення постобробки, повторної реалізації вже наявного ERLENG/MFP або «підняття VBlank до 60».
+Виконати **R0a → R1 → R2**. Потім одна заставка/один UI-елемент через однаковий потік CPU/GPU/PCSX2. Не починати зі зміни роздільності, вимкнення постобробки, повторної реалізації вже наявного ERLENG/MFP або «підняття VBlank до 60».
 
 ## Що вже не є блокером
 

@@ -1,0 +1,66 @@
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index 68f9636..8791160 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -482,6 +482,15 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         }
+         else if (opcode == VIF_DIRECT || opcode == VIF_DIRECTHL)
+         {
++            static const bool s_directProf = []() {
++                const char *v = std::getenv("NFSMW_VU1_PROFILE");
++                return v != nullptr && v[0] == '1';
++            }();
++            using Clock = std::chrono::steady_clock;
++            const auto dirT0 = s_directProf ? Clock::now() : Clock::time_point{};
++            uint64_t dirGsNs = 0u;
++            uint32_t dirBytes = 0u;
++
+             uint32_t qwCount = imm;
+             if (qwCount == 0)
+                 qwCount = 65536;
+@@ -510,10 +519,44 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                                 << std::dec << std::endl);
+                     ++s_vif1DirectDiag;
+                 }
+-                submitGifPacket(GifPathId::Path2, data + pos, qwCount * 16, true, directHl);
++                dirBytes = qwCount * 16u;
++                const auto gsT0 = s_directProf ? Clock::now() : Clock::time_point{};
++                submitGifPacket(GifPathId::Path2, data + pos, dirBytes, true, directHl);
++                if (s_directProf)
++                {
++                    dirGsNs = static_cast<uint64_t>(
++                        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - gsT0).count());
++                }
+             }
+ 
+             pos += qwCount * 16;
++            if (s_directProf)
++            {
++                const auto dirT1 = Clock::now();
++                const uint64_t dirTotNs = static_cast<uint64_t>(
++                    std::chrono::duration_cast<std::chrono::nanoseconds>(dirT1 - dirT0).count());
++                static uint64_t s_calls = 0u, s_bytes = 0u, s_totNs = 0u, s_gsNs = 0u;
++                static auto s_win = dirT1;
++                ++s_calls;
++                s_bytes += dirBytes;
++                s_totNs += dirTotNs;
++                s_gsNs += dirGsNs;
++                const double sec = std::chrono::duration<double>(dirT1 - s_win).count();
++                if (sec >= 1.0)
++                {
++                    const uint64_t cmdNs = (s_totNs > s_gsNs) ? (s_totNs - s_gsNs) : 0u;
++                    std::printf("[profile:vif1-direct] %.3fs calls=%llu kb=%llu total_ms=%.2f gs_ms=%.2f cmd_ms=%.2f\n",
++                                sec,
++                                static_cast<unsigned long long>(s_calls),
++                                static_cast<unsigned long long>(s_bytes / 1024u),
++                                static_cast<double>(s_totNs) * 1e-6,
++                                static_cast<double>(s_gsNs) * 1e-6,
++                                static_cast<double>(cmdNs) * 1e-6);
++                    std::fflush(stdout);
++                    s_calls = s_bytes = s_totNs = s_gsNs = 0u;
++                    s_win = dirT1;
++                }
++            }
+             if (truncated)
+             {
+                 pos = sizeBytes;

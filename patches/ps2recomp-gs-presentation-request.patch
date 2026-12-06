@@ -1,0 +1,14 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -849,8 +849,8 @@
+       m_flipDisplayRegisters = {enabled, m_privRegs->dispfb1,
+                                 m_privRegs->dispfb2};
+       shouldCapture = true;
+-      if (m_backend)
+-        request = buildPresentationRequestUnlocked();
++      // NFSMW-Port: Snapshot display registers for every active GS backend.
++      request = buildPresentationRequestUnlocked();
+     }
+     if (!shouldCapture && s_gsReplayRecorder.active && !s_gsReplayRecorder.done) {
+       std::lock_guard<std::mutex> rl(s_gsReplayRecorder.mutex);

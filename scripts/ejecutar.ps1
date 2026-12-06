@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Need for Speed: Most Wanted — Запуск скомпільованого порту
 # ==============================================================================
 param(
@@ -7,23 +7,37 @@ param(
     [string[]]$ArgsAdicionales,
     [switch]$RecordRun,
     [switch]$MainMenuBenchmark,
-    [switch]$Vu1Capture
+    [switch]$Vu1Capture,
+    [string]$ExePath
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $work = Get-NfsWorkDir
-$bld  = Join-Path $work 'PS2Recomp\out\build'
-$exe  = Get-ChildItem $bld -Recurse -Filter 'ps2EntryRunner.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-
-if (-not $exe -or -not (Test-Path $exe.FullName)) {
-    throw "Не знайдено скомпільований ps2EntryRunner.exe. Спочатку виконайте збірку через scripts\compilar.ps1"
+if ($ExePath) {
+    if (-not (Test-Path -LiteralPath $ExePath)) {
+        throw "Вказаний -ExePath не існує: $ExePath"
+    }
+    $exe = Get-Item -LiteralPath (Resolve-Path -LiteralPath $ExePath).Path
+} else {
+    $bld = Join-Path $work 'PS2Recomp\out\build'
+    $candidates = @(Get-ChildItem $bld -Recurse -Filter 'ps2EntryRunner.exe' -ErrorAction SilentlyContinue)
+    if ($candidates.Count -eq 0) {
+        throw "Не знайдено скомпільований ps2EntryRunner.exe у $bld. Спочатку виконайте збірку через scripts\compilar.ps1 або передайте -ExePath."
+    }
+    if ($candidates.Count -gt 1) {
+        $list = ($candidates | ForEach-Object { "  $($_.FullName)" }) -join "`n"
+        throw "Знайдено кілька кандидатів ps2EntryRunner.exe. Вкажіть точний -ExePath:`n$list"
+    }
+    $exe = $candidates[0]
 }
 
+$exeSha = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $elf     = Get-NfsElf
 $gamedir = Get-NfsGameDir
 Write-Host "=== Запуск Need for Speed Most Wanted PC Port ===" -ForegroundColor Cyan
 Write-Host "Бінарник: $($exe.FullName)"
+Write-Host "EXE SHA:  $exeSha"
 Write-Host "ELF:      $elf"
 Write-Host "Ресурси:  $gamedir"
 

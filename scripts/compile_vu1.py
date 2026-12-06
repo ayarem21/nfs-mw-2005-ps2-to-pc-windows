@@ -110,6 +110,43 @@ def analyze_cfg(code: bytes, active_end: int) -> Tuple[List[dict], Set[int]]:
     return pairs, block_starts
 
 
+def add_recovery_splits(code: bytes, pairs: List[dict], block_starts: Set[int], active_end: int) -> Set[int]:
+    """Split around unsupported pairs and repeated XGKICKs without breaking delay pairs."""
+    code_size = len(code)
+    by_pc = {m["pc"]: m for m in pairs}
+    starts = set(block_starts)
+    boundaries = sorted(block_starts | {active_end})
+    for range_index, begin in enumerate(boundaries[:-1]):
+        end = boundaries[range_index + 1]
+        block_pairs = [by_pc[pc] for pc in range(begin, end, 8) if pc in by_pc]
+        segment_xg = 0
+        for index, meta in enumerate(block_pairs):
+            pc = meta["pc"]
+            upper = {"kind": "nop"} if meta["upper_nop"] else decode_upper_full(meta["hi"])
+            if meta["i_bit"] or meta["lower_nop"]:
+                lower = {"kind": "nop"}
+            else:
+                lower = decode_lower_full(meta["lo"], pc, code_size)
+            if upper is None or lower is None or meta["d_bit"] or meta["t_bit"]:
+                if index > 0 and block_pairs[index - 1]["branch_kind"] is not None:
+                    continue
+                if pc > begin:
+                    starts.add(pc)
+                resume = pc + (16 if meta["branch_kind"] is not None else 8)
+                if resume < end:
+                    starts.add(resume)
+                continue
+            if lower["kind"] == "XGKICK":
+                segment_xg += 1
+                if segment_xg > 1:
+                    split_index = index - 1 if index > 0 and block_pairs[index - 1]["branch_kind"] is not None else index
+                    split_pc = block_pairs[split_index]["pc"]
+                    if split_pc > begin:
+                        starts.add(split_pc)
+                    segment_xg = 1
+    return starts
+
+
 def decode_upper_full(hi: int) -> Optional[dict]:
     """Full static decode for supported upper instructions."""
     op = hi & 0x3F
@@ -371,6 +408,15 @@ def decode_lower_full(lo: int, pc: int, code_size: int) -> Optional[dict]:
                 return {"kind": "ISWR", "vit": vit, "vis": vis, "dest": dest,
                         "reads_vf": [], "reads_vi": reads_vi, "reads_flags": False, "delays_branch": False,
                         "is_branch": False, "write_vf": (0, 0), "write_vi": 0}
+            if sp == 0x64:  # MFP
+                return {"kind": "MFP", "ft": ft, "dest": dest, "reads_p": True,
+                        "reads_vf": [], "reads_vi": [], "reads_flags": False, "delays_branch": False,
+                        "is_branch": False, "write_vf": (ft, dest), "write_vi": 0}
+            if sp == 0x73:  # ERLENG
+                if fs != 0: reads_vf.append((fs, 0xE))
+                return {"kind": "ERLENG", "fs": fs, "reads_vf": reads_vf, "reads_vi": [],
+                        "reads_flags": False, "delays_branch": False, "is_branch": False,
+                        "write_vf": (0, 0), "write_vi": 0, "uses_efu": True, "efu_latency": 24}
             if sp in (0x40, 0x41):  # RNEXT / RGET
                 return {"kind": "RNEXT" if sp == 0x40 else "RGET", "ft": ft, "dest": dest,
                         "reads_vf": [], "reads_vi": [], "reads_flags": False, "delays_branch": False,
@@ -431,6 +477,9 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
     pending_flags: List[Tuple[int, str]] = []          # (ready_t, var_prefix)
     pending_clip: List[Tuple[int, str]] = []           # (ready_t, var)
     pending_q: Optional[Tuple[int, str, str]] = None   # (ready_t, val_var, di_var)
+    pending_p: List[Tuple[int, str]] = []              # (ready_t, val_var)
+    efu_resource_ready = 0
+    had_efu = False
 
     body: List[str] = []
     # Check if block ever writes flags/vf
@@ -448,6 +497,8 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
         if l.get("uses_fdiv") or l.get("wait_q"):
             if q_ready > req_t:
                 req_t = q_ready
+        if l.get("uses_efu") and efu_resource_ready > req_t:
+            req_t = efu_resource_ready
         t = req_t
 
         # 2. Commit all pending VF / VI / Flags / Clip / Q writes ready at <= t
@@ -488,6 +539,18 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             _, qv, qdi = pending_q
             body.append(f"    m_state.q = {qv}; m_state.status = (m_state.status & 0xFCFu) | {qdi} | ({qdi} << 6);")
             pending_q = None
+
+        still_p = []
+        for rt, pvar in pending_p:
+            if rt <= t:
+                body.append(f"    m_state.p = {pvar};")
+            else:
+                still_p.append((rt, pvar))
+        pending_p = still_p
+        if l.get("uses_efu") and pending_p:
+            # Refuse overlapping EFU results until this scheduler models the
+            # interpreter's multi-entry P pipeline and issue ordering exactly.
+            return None
 
         # 3. Execute upper & lower into local temporaries (reading committed m_state)
         u_reg, u_lanes = u["write_vf"]
@@ -671,6 +734,18 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotSqrt(m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
         elif lk == "RSQRT":
             body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotRsqrt(m_state.vf[{l['fs']}][{l['fsf']}], m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
+        elif lk == "ERLENG":
+            fs = l["fs"]
+            pvar = f"lp_{idx}"
+            body.append(f"    const float ex_{idx} = vuNormalizeOperand(m_state.vf[{fs}][0]); const float ey_{idx} = vuNormalizeOperand(m_state.vf[{fs}][1]); const float ez_{idx} = vuNormalizeOperand(m_state.vf[{fs}][2]);")
+            body.append(f"    const float el_{idx} = std::sqrt(ex_{idx} * ex_{idx} + ey_{idx} * ey_{idx} + ez_{idx} * ez_{idx});")
+            body.append(f"    float {pvar} = el_{idx} != 0.0f ? 1.0f / el_{idx} : el_{idx}; uint32_t ignoredPFlags_{idx} = 0u; {pvar} = normalizeResult({pvar}, ignoredPFlags_{idx});")
+            pending_p.append((t + l["efu_latency"], pvar))
+            efu_resource_ready = t + l["efu_latency"] - 1
+            had_efu = True
+        elif lk == "MFP":
+            if has_eff_l_vf:
+                body.append(f"    lvf_{idx}[0] = m_state.p; lvf_{idx}[1] = m_state.p; lvf_{idx}[2] = m_state.p; lvf_{idx}[3] = m_state.p;")
         elif lk == "RNEXT":
             body.append(f"    {{ const uint32_t x = (m_state.r >> 4) & 1u; const uint32_t y = (m_state.r >> 22) & 1u; m_state.r = (((m_state.r << 1) ^ x ^ y) & 0x007FFFFFu) | 0x3F800000u; }}")
             if has_eff_l_vf:
@@ -846,6 +921,15 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             lines_out.append(f"    m_state.q = {qv}; m_state.status = (m_state.status & 0xFCFu) | {qdi} | ({qdi} << 6);")
         else:
             lines_out.append(f"    queueQ({qv}, {rem}u, {qdi});")
+    # Do not specialize blocks that leave an EFU result pending: the generated
+    # function boundary does not yet preserve every private P-pipeline detail.
+    if any(rt > t for rt, _ in pending_p):
+        return None
+    for rt, pvar in pending_p:
+        rem = rt - t
+        lines_out.append(f"    m_state.p = {pvar}; m_efuResourceReady = m_cycle;")
+    if had_efu and not pending_p:
+        lines_out.append("    m_efuResourceReady = m_cycle;")
     # If the last pair set delaysNextBranchRead and next block might start with branch, recordViWriteForBranch!
     last_m, last_u, last_l = decoded_pairs[-1]
     if last_l["delays_branch"] and last_l["write_vi"] != 0:
@@ -858,8 +942,10 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
     return (fn_name, lines_out, t, has_xg)
 
 
-def generate_cpp(code: bytes, active_end: int, out_path: str) -> None:
+def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bool = True) -> None:
     pairs, block_starts = analyze_cfg(code, active_end)
+    if split_recovery:
+        block_starts = add_recovery_splits(code, pairs, block_starts, active_end)
     code_hash = hashlib.sha256(code).hexdigest()
     words = [struct.unpack_from("<I", code, i)[0] for i in range(0, active_end, 4)]
 
@@ -1034,13 +1120,24 @@ def generate_cpp(code: bytes, active_end: int, out_path: str) -> None:
     lines.append("        auto recordCompiledMiss = [&](uint32_t maxCyc) {")
     lines.append("            if (!vu1Prof) return;")
     lines.append("            ++s_vu1Prof.aotMissPcHits[(m_state.pc >> 3) & 2047u];")
-    lines.append("            if (m_state.branchPending || m_state.ebit || m_state.haltAfterDelaySlot) { ++s_vu1Prof.aotMissBranch; return; }")
-    lines.append("            if (m_fdiv.valid || m_activeEfuCount != 0u) { ++s_vu1Prof.aotMissFdivEfu; return; }")
+    lines.append("            const bool sampleGuard = s_vu1Prof.missSamplingEnabled && ((s_vu1Prof.missDispatchSequence & 63u) == 0u);")
+    lines.append("            auto &sample = s_vu1Prof.aotMissSamples[(m_state.pc >> 3) & 2047u];")
+    lines.append("            auto recordReady = [&](uint64_t ready) { const uint64_t delta = ready > m_cycle ? ready - m_cycle : 0u; sample.pendingReadyMin = std::min(sample.pendingReadyMin, delta); sample.pendingReadyMax = std::max(sample.pendingReadyMax, delta); };")
+    lines.append("            if (m_state.branchPending || m_state.ebit || m_state.haltAfterDelaySlot) { ++s_vu1Prof.aotMissBranch; if (sampleGuard) ++sample.guardBranchSamples; return; }")
+    lines.append("            if (m_fdiv.valid || m_activeEfuCount != 0u) { ++s_vu1Prof.aotMissFdivEfu; if (sampleGuard) { ++sample.guardFdivSamples; if (m_fdiv.valid) { sample.pendingKindMask |= 32u; recordReady(m_fdiv.readyCycle); } if (m_activeEfuCount) sample.pendingKindMask |= 64u; } return; }")
     lines.append("            const bool otherPipe = (m_activeFlagCount | m_activeStoreCount | m_activeVfWriteCount | m_activeViWriteCount | m_activeAccWriteCount) != 0u;")
-    lines.append("            if (m_xgkick.active && otherPipe) { ++s_vu1Prof.aotMissBothXgPipe; return; }")
-    lines.append("            if (m_xgkick.active) { ++s_vu1Prof.aotMissXgkickOnly; return; }")
-    lines.append("            if (otherPipe) { ++s_vu1Prof.aotMissPipeOnly; return; }")
-    lines.append("            if (m_cycle + maxCyc > budgetEnd) { ++s_vu1Prof.aotMissBudget; return; }")
+    lines.append("            if (m_xgkick.active && otherPipe) { ++s_vu1Prof.aotMissBothXgPipe; if (sampleGuard) { ++sample.guardBothSamples; sample.pendingKindMask |= 128u; } }")
+    lines.append("            else if (m_xgkick.active) { ++s_vu1Prof.aotMissXgkickOnly; if (sampleGuard) { ++sample.guardXgSamples; sample.pendingKindMask |= 128u; } }")
+    lines.append("            else if (otherPipe) { ++s_vu1Prof.aotMissPipeOnly; if (sampleGuard) ++sample.guardPipeSamples; }")
+    lines.append("            else if (m_cycle + maxCyc > budgetEnd) { ++s_vu1Prof.aotMissBudget; if (sampleGuard) ++sample.guardBudgetSamples; }")
+    lines.append("            else return;")
+    lines.append("            if (sampleGuard && otherPipe) {")
+    lines.append("                for (const PendingVfWrite &w : m_vfWritePipeline) if (w.valid) { sample.pendingVfLaneMask[w.reg] |= w.laneMask; sample.pendingKindMask |= 1u; recordReady(w.readyCycle); }")
+    lines.append("                for (const PendingViWrite &w : m_viWritePipeline) if (w.valid) { sample.pendingViMask |= (1u << w.reg); sample.pendingKindMask |= 2u; recordReady(w.readyCycle); }")
+    lines.append("                for (const FlagPipelineEntry &w : m_flagPipeline) if (w.valid) { sample.pendingKindMask |= 4u; recordReady(w.readyCycle); }")
+    lines.append("                for (const PendingStore &w : m_storePipeline) if (w.valid) { sample.pendingKindMask |= 8u; recordReady(w.readyCycle); }")
+    lines.append("                for (const PendingAccWrite &w : m_accWritePipeline) if (w.valid) { sample.pendingKindMask |= 16u; recordReady(w.readyCycle); }")
+    lines.append("            }")
     lines.append("        };")
     lines.append("        const bool entryNoXgClean = ((m_activeFlagCount | m_activeStoreCount | m_activeVfWriteCount | m_activeViWriteCount | m_activeAccWriteCount) == 0u) && !m_fdiv.valid && m_activeEfuCount == 0u && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot;")
     lines.append("        switch (m_state.pc)")
@@ -1063,6 +1160,10 @@ def generate_cpp(code: bytes, active_end: int, out_path: str) -> None:
     with open(out_path, "wb") as f:
         f.write(("\n".join(lines)).encode("utf-8"))
     print(f"Generated {out_path} ({len(lines)} lines, {len(static_blocks)}/{len(sorted_starts)} static blocks)")
+    target_block = static_blocks.get(0x0220)
+    if target_block is not None:
+        _, target_cycles, target_pairs, _ = target_block
+        print(f"Static target 0x0220: {target_pairs} pairs, {target_cycles} cycles, end=0x03D0 expected")
 
 
 def main() -> None:
@@ -1070,10 +1171,11 @@ def main() -> None:
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--active-end", type=lambda x: int(x, 0), default=0x39F8)
+    parser.add_argument("--no-recovery-splits", action="store_true", help="Generate the pre-split baseline for controlled comparisons")
     args = parser.parse_args()
     with open(args.input, "rb") as f:
         code = f.read()
-    generate_cpp(code, args.active_end, args.output)
+    generate_cpp(code, args.active_end, args.output, split_recovery=not args.no_recovery_splits)
 
 
 if __name__ == "__main__":

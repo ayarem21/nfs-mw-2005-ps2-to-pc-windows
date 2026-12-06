@@ -1,28 +1,35 @@
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index d2bc4d4..704af6d 100644
+index d2bc4d4..bdfaeed 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-@@ -137,6 +137,14 @@ namespace
+@@ -136,7 +136,18 @@ namespace
+     };
  
      thread_local uint64_t s_profXgkickNs = 0u;
++    thread_local uint64_t s_profXgkickNsLifetime = 0u;
      thread_local uint64_t s_profXgkickCount = 0u;
 +    thread_local uint64_t g_vu1AotBlockHits = 0u;
 +    thread_local uint64_t g_vu1Hot0F90Hits = 0u;
++    thread_local uint64_t g_vu1Hot1778Hits = 0u;
 +} // namespace
 +
 +uint64_t ps2Vu1GetAotBlockHits() { return g_vu1AotBlockHits; }
 +uint64_t ps2Vu1GetHot0F90Hits() { return g_vu1Hot0F90Hits; }
++uint64_t ps2Vu1GetHot1778Hits() { return g_vu1Hot1778Hits; }
 +
 +namespace {
  
      struct Vu1ProfileState
      {
-@@ -150,7 +158,89 @@ namespace
+@@ -150,7 +161,123 @@ namespace
          uint64_t interpPairs = 0u;
          uint64_t interpCycles = 0u;
          uint64_t runCalls = 0u;
 +        uint64_t aotHits = 0u;
 +        uint64_t aotPairs = 0u;
++        uint64_t aotHostNs = 0u;
++        uint64_t aotXgkickNs = 0u;
++        uint64_t aotCycles = 0u;
 +        uint64_t aotMissXgkickOnly = 0u;
 +        uint64_t aotMissPipeOnly = 0u;
 +        uint64_t aotMissBothXgPipe = 0u;
@@ -30,6 +37,37 @@ index d2bc4d4..704af6d 100644
 +        uint64_t aotMissBranch = 0u;
 +        uint64_t aotMissBudget = 0u;
 +        uint64_t aotMissNotCompiled = 0u;
++        struct AotMissSample
++        {
++            uint64_t dispatchMisses = 0u;
++            uint64_t guardMisses = 0u;
++            uint64_t uncompiledMisses = 0u;
++            uint64_t guardSamples = 0u;
++            uint64_t guardSampleNs = 0u;
++            uint64_t uncompiledSamples = 0u;
++            uint64_t uncompiledSampleNs = 0u;
++            uint64_t episodes = 0u;
++            uint64_t sampledEpisodes = 0u;
++            uint64_t interpreterNs = 0u;
++            uint64_t interpreterPairs = 0u;
++            uint64_t guardBranchSamples = 0u, guardFdivSamples = 0u, guardBothSamples = 0u;
++            uint64_t guardXgSamples = 0u, guardPipeSamples = 0u, guardBudgetSamples = 0u;
++            uint32_t pendingVfLaneMask[32]{};
++            uint32_t pendingViMask = 0u;
++            uint32_t pendingKindMask = 0u;
++            uint64_t pendingReadyMin = UINT64_MAX, pendingReadyMax = 0u;
++        };
++        std::array<AotMissSample, 2048> aotMissSamples{};
++        bool missSamplingEnabled = false;
++        uint64_t missDispatchSequence = 0u;
++        bool missEpisodeActive = false;
++        bool missEpisodeSampled = false;
++        uint16_t missEpisodePc = 0u;
++        uint64_t missEpisodeNs = 0u;
++        uint64_t missEpisodePairs = 0u;
++        Clock::time_point missSegmentStart{};
++        uint64_t missSegmentXg0 = 0u;
++        uint64_t missSegmentPairs0 = 0u;
          std::array<uint64_t, 2048> interpPcHits{};
 +        std::array<uint64_t, 2048> aotMissPcHits{};
 +        struct Prof0F90Sig
@@ -107,25 +145,131 @@ index d2bc4d4..704af6d 100644
          std::array<Vu1HotBlockStats, 7> blocks{{
              {"22D0", 0x22D0u},
              {"1F50", 0x1F50u},
-@@ -177,6 +267,8 @@ namespace
+@@ -161,6 +288,10 @@ namespace
+             {"14A0", 0x14A0u},
+         }};
+         Clock::time_point windowStart{};
++        uint64_t flushCalls = 0u;
++        uint64_t flushTotalNs = 0u;
++        uint64_t flushXgNs = 0u;
++        uint64_t flushCycles = 0u;
+ 
+         void ensureInit()
+         {
+@@ -171,12 +302,58 @@ namespace
+             enabled = (pv && pv[0] == '1');
+             const char *hv = std::getenv("NFSMW_VU1_HOT_BLOCKS");
+             hotBlocksEnv = (!hv || hv[0] != '0');
++            const char *mv = std::getenv("NFSMW_VU1_AOT_MISS_SAMPLE");
++            missSamplingEnabled = (mv && mv[0] == '1');
+             windowStart = Clock::now();
+         }
+ 
++        void closeMissEpisodeSegment(Clock::time_point t1, uint64_t xg1, uint64_t pairs1)
++        {
++            if (!missEpisodeActive || !missEpisodeSampled)
++                return;
++            const uint64_t hostNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - missSegmentStart).count());
++            const uint64_t xgNs = xg1 >= missSegmentXg0 ? xg1 - missSegmentXg0 : 0u;
++            const uint64_t exclNs = hostNs > xgNs ? hostNs - xgNs : 0u;
++            const uint64_t pairs = pairs1 >= missSegmentPairs0 ? pairs1 - missSegmentPairs0 : 0u;
++            auto &stats = aotMissSamples[(missEpisodePc >> 3) & 2047u];
++            stats.interpreterNs += exclNs;
++            stats.interpreterPairs += pairs;
++            missEpisodeNs += exclNs;
++            missEpisodePairs += pairs;
++        }
++
++        void finishMissEpisode()
++        {
++            missEpisodeActive = false;
++            missEpisodeSampled = false;
++            missEpisodeNs = missEpisodePairs = 0u;
++        }
++
++        void startMissEpisode(uint16_t pc, bool sampled, Clock::time_point t0, uint64_t xg0, uint64_t pairs0)
++        {
++            missEpisodeActive = true;
++            missEpisodeSampled = sampled;
++            missEpisodePc = pc;
++            missEpisodeNs = missEpisodePairs = 0u;
++            auto &stats = aotMissSamples[(pc >> 3) & 2047u];
++            ++stats.episodes;
++            if (sampled)
++                ++stats.sampledEpisodes;
++            missSegmentStart = t0;
++            missSegmentXg0 = xg0;
++            missSegmentPairs0 = pairs0;
++        }
++
          void recordHit(size_t idx, Clock::time_point t0, uint64_t xg0)
          {
++            if (missEpisodeActive)
++            {
++                closeMissEpisodeSegment(t0, s_profXgkickNsLifetime, interpPairs);
++                finishMissEpisode();
++            }
              const auto t1 = Clock::now();
 +            if (active0F90)
 +                close0F90At(t0, xg0, active0F90Cyc0 + active0F90Pairs);
              blocks[idx].hits += 1u;
              blocks[idx].hostNs += static_cast<uint64_t>(
                  std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
-@@ -185,6 +277,8 @@ namespace
+@@ -185,6 +362,13 @@ namespace
  
          void recordRunEnd(Clock::time_point t0, uint64_t xg0, Clock::time_point now)
          {
++            if (missEpisodeActive)
++            {
++                closeMissEpisodeSegment(now, s_profXgkickNsLifetime, interpPairs);
++                finishMissEpisode();
++            }
 +            if (active0F90)
 +                close0F90At(now, s_profXgkickNs, active0F90Cyc0 + active0F90Pairs);
              totalRunNs += static_cast<uint64_t>(
                  std::chrono::duration_cast<std::chrono::nanoseconds>(now - t0).count());
              totalXgkickNs += (s_profXgkickNs - xg0);
-@@ -263,12 +357,79 @@ namespace
+@@ -206,6 +390,12 @@ namespace
+             const uint64_t interpXgNs = (totalXgkickNs > hotXgNs) ? (totalXgkickNs - hotXgNs) : 0u;
+             const uint64_t interpExclNs = (interpInclNs > interpXgNs) ? (interpInclNs - interpXgNs) : 0u;
+             const uint64_t vuExclNs = (totalRunNs > totalXgkickNs) ? (totalRunNs - totalXgkickNs) : 0u;
++            uint64_t manualExclNs = 0u;
++            for (const auto &b : blocks)
++                manualExclNs += (b.hostNs > b.xgkickNs) ? (b.hostNs - b.xgkickNs) : 0u;
++            const uint64_t aotExclNs = aotHostNs > aotXgkickNs ? aotHostNs - aotXgkickNs : 0u;
++            const uint64_t residualNs = vuExclNs > manualExclNs + aotExclNs ? vuExclNs - manualExclNs - aotExclNs : 0u;
++            const uint64_t attributedNs = manualExclNs + aotExclNs + residualNs;
+             const double nsPerPair = interpPairs ? (static_cast<double>(interpExclNs) / static_cast<double>(interpPairs)) : 0.0;
+ 
+             std::printf("[profile:vu1] %.3fs runs=%llu total_ms=%.2f xgkick_ms=%.2f (%llu calls) vu_excl_ms=%.2f interp_excl_ms=%.2f interp_pairs=%llu interp_cyc=%llu ns/pair=%.1f\n",
+@@ -219,6 +409,26 @@ namespace
+                         static_cast<unsigned long long>(interpPairs),
+                         static_cast<unsigned long long>(interpCycles),
+                         nsPerPair);
++            std::printf("[profile:vu1-split] manual_excl_ms=%.2f aot_excl_ms=%.2f residual_including_dispatch_ms=%.2f xgkick_nested_ms=%.2f total_excl_ms=%.2f sum_ms=%.2f aot_hits=%llu aot_pairs=%llu aot_cyc=%llu interp_pairs=%llu\n",
++                        static_cast<double>(manualExclNs) * 1e-6,
++                        static_cast<double>(aotExclNs) * 1e-6,
++                        static_cast<double>(residualNs) * 1e-6,
++                        static_cast<double>(totalXgkickNs) * 1e-6,
++                        static_cast<double>(vuExclNs) * 1e-6,
++                        static_cast<double>(attributedNs) * 1e-6,
++                        static_cast<unsigned long long>(aotHits),
++                        static_cast<unsigned long long>(aotPairs),
++                        static_cast<unsigned long long>(aotCycles),
++                        static_cast<unsigned long long>(interpPairs));
++            {
++                const uint64_t flushExclNs = (flushTotalNs > flushXgNs) ? (flushTotalNs - flushXgNs) : 0u;
++                std::printf("  [vu1-flush] calls=%llu total_ms=%.2f xgkick_ms=%.2f excl_ms=%.2f cycles=%llu\n",
++                            static_cast<unsigned long long>(flushCalls),
++                            static_cast<double>(flushTotalNs) * 1e-6,
++                            static_cast<double>(flushXgNs) * 1e-6,
++                            static_cast<double>(flushExclNs) * 1e-6,
++                            static_cast<unsigned long long>(flushCycles));
++            }
+             for (const auto &b : blocks)
+             {
+                 const uint64_t exclNs = (b.hostNs > b.xgkickNs) ? (b.hostNs - b.xgkickNs) : 0u;
+@@ -263,12 +473,159 @@ namespace
                  }
                  std::printf("\n");
              }
@@ -168,6 +312,84 @@ index d2bc4d4..704af6d 100644
 +                    std::printf("\n");
 +                }
 +            }
++            if (missSamplingEnabled)
++            {
++                std::array<size_t, 2048> rank{};
++                for (size_t i = 0; i < rank.size(); ++i) rank[i] = i;
++                auto estimate = [](uint64_t measured, uint64_t samples, uint64_t population) -> long double {
++                    return samples ? (static_cast<long double>(measured) * population / samples) : 0.0L;
++                };
++                std::sort(rank.begin(), rank.end(), [&](size_t a, size_t b) {
++                    const auto &x = aotMissSamples[a];
++                    const auto &y = aotMissSamples[b];
++                    const long double xe = estimate(x.guardSampleNs, x.guardSamples, x.guardMisses) +
++                                            estimate(x.uncompiledSampleNs, x.uncompiledSamples, x.uncompiledMisses) +
++                                            estimate(x.interpreterNs, x.sampledEpisodes, x.episodes);
++                    const long double ye = estimate(y.guardSampleNs, y.guardSamples, y.guardMisses) +
++                                            estimate(y.uncompiledSampleNs, y.uncompiledSamples, y.uncompiledMisses) +
++                                            estimate(y.interpreterNs, y.sampledEpisodes, y.episodes);
++                    return xe > ye;
++                });
++                uint64_t guardNs = 0u, guardSamples = 0u, guardMisses = 0u;
++                uint64_t absentNs = 0u, absentSamples = 0u, absentMisses = 0u;
++                uint64_t interpNs = 0u, interpSamples = 0u, episodes = 0u, interpPairsSampled = 0u;
++                long double guardEstimate = 0.0L, absentEstimate = 0.0L, interpEstimate = 0.0L;
++                for (const auto &m : aotMissSamples)
++                {
++                    guardNs += m.guardSampleNs; guardSamples += m.guardSamples; guardMisses += m.guardMisses;
++                    absentNs += m.uncompiledSampleNs; absentSamples += m.uncompiledSamples; absentMisses += m.uncompiledMisses;
++                    interpNs += m.interpreterNs; interpSamples += m.sampledEpisodes; episodes += m.episodes;
++                    interpPairsSampled += m.interpreterPairs;
++                    guardEstimate += estimate(m.guardSampleNs, m.guardSamples, m.guardMisses);
++                    absentEstimate += estimate(m.uncompiledSampleNs, m.uncompiledSamples, m.uncompiledMisses);
++                    interpEstimate += estimate(m.interpreterNs, m.sampledEpisodes, m.episodes);
++                }
++                std::printf("[profile:vu1-aot-miss-sample] interval=64_dispatches nonoverlap_episode=first_miss_until_success_or_run_end guard_miss=%llu guard_sample=%llu guard_measured_ms=%.3f guard_est_ms=%.3f uncompiled_miss=%llu uncompiled_sample=%llu uncompiled_measured_ms=%.3f uncompiled_est_ms=%.3f interp_episode=%llu interp_sample=%llu interp_measured_ms=%.3f interp_est_ms=%.3f interp_pairs_sampled=%llu\n",
++                            static_cast<unsigned long long>(guardMisses), static_cast<unsigned long long>(guardSamples),
++                            static_cast<double>(guardNs) * 1e-6, static_cast<double>(guardEstimate) * 1e-6,
++                            static_cast<unsigned long long>(absentMisses), static_cast<unsigned long long>(absentSamples),
++                            static_cast<double>(absentNs) * 1e-6, static_cast<double>(absentEstimate) * 1e-6,
++                            static_cast<unsigned long long>(episodes), static_cast<unsigned long long>(interpSamples),
++                            static_cast<double>(interpNs) * 1e-6, static_cast<double>(interpEstimate) * 1e-6,
++                            static_cast<unsigned long long>(interpPairsSampled));
++                size_t printed = 0u;
++                for (size_t index : rank)
++                {
++                    const auto &m = aotMissSamples[index];
++                    if (m.dispatchMisses == 0u && m.episodes == 0u) continue;
++                    const long double g = estimate(m.guardSampleNs, m.guardSamples, m.guardMisses);
++                    const long double u = estimate(m.uncompiledSampleNs, m.uncompiledSamples, m.uncompiledMisses);
++                    const long double it = estimate(m.interpreterNs, m.sampledEpisodes, m.episodes);
++                    std::printf("  [aot-miss-pc:%04X] miss=%llu guard=%llu guard_samples=%llu guard_measured_ms=%.3f guard_est_ms=%.3f uncompiled=%llu uncompiled_samples=%llu uncompiled_measured_ms=%.3f uncompiled_est_ms=%.3f episodes=%llu episode_samples=%llu interp_measured_ms=%.3f interp_est_ms=%.3f interp_pairs=%llu\n",
++                                static_cast<unsigned>(index << 3), static_cast<unsigned long long>(m.dispatchMisses),
++                                static_cast<unsigned long long>(m.guardMisses), static_cast<unsigned long long>(m.guardSamples),
++                                static_cast<double>(m.guardSampleNs) * 1e-6, static_cast<double>(g) * 1e-6,
++                                static_cast<unsigned long long>(m.uncompiledMisses), static_cast<unsigned long long>(m.uncompiledSamples),
++                                static_cast<double>(m.uncompiledSampleNs) * 1e-6, static_cast<double>(u) * 1e-6,
++                                static_cast<unsigned long long>(m.episodes), static_cast<unsigned long long>(m.sampledEpisodes),
++                                static_cast<double>(m.interpreterNs) * 1e-6, static_cast<double>(it) * 1e-6,
++                                static_cast<unsigned long long>(m.interpreterPairs));
++                    if (++printed == 8u) break;
++                }
++                printed = 0u;
++                for (size_t index : rank)
++                {
++                    const auto &m = aotMissSamples[index];
++                    if (m.guardSamples == 0u) continue;
++                    std::printf("  [aot-guard-pc:%04X] samples=%llu reason(branch=%llu fdiv=%llu both=%llu xg=%llu pipe=%llu budget=%llu) vi=%04X kinds=%X ready=%llu..%llu",
++                                static_cast<unsigned>(index << 3), static_cast<unsigned long long>(m.guardSamples),
++                                static_cast<unsigned long long>(m.guardBranchSamples), static_cast<unsigned long long>(m.guardFdivSamples),
++                                static_cast<unsigned long long>(m.guardBothSamples), static_cast<unsigned long long>(m.guardXgSamples),
++                                static_cast<unsigned long long>(m.guardPipeSamples), static_cast<unsigned long long>(m.guardBudgetSamples),
++                                static_cast<unsigned>(m.pendingViMask), static_cast<unsigned>(m.pendingKindMask),
++                                static_cast<unsigned long long>(m.pendingReadyMin == UINT64_MAX ? 0u : m.pendingReadyMin),
++                                static_cast<unsigned long long>(m.pendingReadyMax));
++                    for (size_t reg = 1u; reg < 32u; ++reg)
++                        if (m.pendingVfLaneMask[reg] != 0u) std::printf(" vf%zu=%X", reg, static_cast<unsigned>(m.pendingVfLaneMask[reg]));
++                    std::printf("\n");
++                    if (++printed == 16u) break;
++                }
++            }
 +            uint64_t total0F90Count = 0u, total0F90Pairs = 0u, total0F90Cyc = 0u, total0F90Ns = 0u, total0F90Seg = 0u;
 +            for (const auto &s : prof0F90)
 +            {
@@ -196,7 +418,9 @@ index d2bc4d4..704af6d 100644
              std::fflush(stdout);
  
              totalRunNs = totalXgkickNs = totalXgkickCount = interpPairs = interpCycles = runCalls = 0u;
++            flushCalls = flushTotalNs = flushXgNs = flushCycles = 0u;
 +            aotHits = aotPairs = aotMissXgkickOnly = aotMissPipeOnly = aotMissBothXgPipe = aotMissFdivEfu = aotMissBranch = aotMissBudget = aotMissNotCompiled = 0u;
++            aotHostNs = aotXgkickNs = aotCycles = 0u;
              s_profXgkickNs = 0u;
              s_profXgkickCount = 0u;
              interpPcHits.fill(0u);
@@ -205,7 +429,19 @@ index d2bc4d4..704af6d 100644
              for (auto &b : blocks)
              {
                  b.hits = b.missMismatch = b.missBudget = b.missPipe = b.missXgkick = b.missBranch = b.hostNs = b.xgkickNs = 0u;
-@@ -2703,11 +2864,18 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1505,8 +1862,10 @@ void VU1Interpreter::finishXgkick()
+     if (s_vu1Prof.enabled) [[unlikely]]
+     {
+         const auto xgT1 = std::chrono::steady_clock::now();
+-        s_profXgkickNs += static_cast<uint64_t>(
++        const uint64_t elapsed = static_cast<uint64_t>(
+             std::chrono::duration_cast<std::chrono::nanoseconds>(xgT1 - xgT0).count());
++        s_profXgkickNs += elapsed;
++        s_profXgkickNsLifetime += elapsed;
+         ++s_profXgkickCount;
+     }
+     if (switchedRound)
+@@ -2703,11 +3062,22 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      static thread_local Clock::duration advanceTime{};
      s_vu1Prof.ensureInit();
      const bool vu1Prof = s_vu1Prof.enabled && (m_unit == Unit::VU1);
@@ -217,16 +453,97 @@ index d2bc4d4..704af6d 100644
 +        const char *v = std::getenv("NFSMW_VU1_AOT");
 +        return v && v[0] == '1';
 +    }();
++    static const bool hotBlocksEnabled = [] {
++        const char *v = std::getenv("NFSMW_VU1_HOT_BLOCKS");
++        return v == nullptr || v[0] != '0';
++    }();
 +    #include "ps2_vu1_aot_menu.inc"
 +    while (!programEnded && m_cycle < budgetEnd && !m_stopRequested)
      {
 -        if (m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs)
-+        const bool hotEnabled = m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;
++        const bool hotEnabled = hotBlocksEnabled && m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;
 +        if (hotEnabled)
          {
              const auto hotT0 = vu1Prof ? Clock::now() : Clock::time_point{};
              const uint64_t hotXg0 = vu1Prof ? s_profXgkickNs : 0u;
-@@ -3697,20 +3865,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3357,13 +3727,47 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                     }
+                 }
+             }
++            uint32_t entryStall1778 = 0u;
++            bool entryVfSafe1778 = true;
++            bool entryFlagsSafe1778 = true;
++            if (m_state.pc == 0x1778u)
++            {
++                for (const PendingVfWrite &w : m_vfWritePipeline)
++                {
++                    if (!w.valid) continue;
++                    if (w.reg != 4u && w.reg != 5u && w.reg != 6u) { entryVfSafe1778 = false; break; }
++                    if (w.reg == 4u && w.readyCycle > m_cycle)
++                        entryStall1778 = std::max<uint32_t>(entryStall1778, static_cast<uint32_t>(w.readyCycle - m_cycle));
++                }
++                // Only the VF4 first-use stall may shift the block. A later VF5/VF6
++                // dependency that would need its own stall stays on the interpreter.
++                if (entryVfSafe1778)
++                {
++                    for (const PendingVfWrite &w : m_vfWritePipeline)
++                    {
++                        if (!w.valid || w.reg == 4u) continue;
++                        const uint64_t firstRead = m_cycle + entryStall1778 + (w.reg == 5u ? 1u : 2u);
++                        if (w.readyCycle > firstRead) { entryVfSafe1778 = false; break; }
++                    }
++                }
++                // The block first commits its own MAC/status result at issue offset +4;
++                // earlier instructions do not read those flags. Preserve that order.
++                for (const FlagPipelineEntry &entry : m_flagPipeline)
++                {
++                    if (!entry.valid) continue;
++                    if (entry.writesClip) { entryFlagsSafe1778 = false; break; }
++                    const uint64_t firstFlagsWriteCycle = m_cycle + entryStall1778 + 4u;
++                    if (entry.readyCycle > firstFlagsWriteCycle) { entryFlagsSafe1778 = false; break; }
++                }
++            }
+             if (m_state.pc == 0x1778u &&
+                 !m_fdiv.valid && !m_xgkick.active &&
+                 m_activeEfuCount == 0u && m_activeStoreCount == 0u &&
+                 m_activeViWriteCount == 0u && m_activeAccWriteCount == 0u &&
+                 m_activeVfWriteCount <= 3u &&
++                entryVfSafe1778 && entryFlagsSafe1778 &&
+                 !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot &&
+-                m_cycle + 52u <= budgetEnd &&
++                m_cycle + entryStall1778 + 52u <= budgetEnd &&
+                 vuData != nullptr && dataSize >= 16u && (dataSize & (dataSize - 1u)) == 0u &&
+                 codeSize >= 0x1918u)
+             {
+@@ -3388,14 +3792,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                         s_cached1778Match = matched1778;
+                     }
+                 }
+-                bool vfOk1778 = matched1778;
++                bool vfOk1778 = matched1778 && entryVfSafe1778 && entryFlagsSafe1778;
++                if (vfOk1778 && entryStall1778 != 0u)
++                    advanceTo(m_cycle + entryStall1778);
+                 if (vfOk1778 && m_activeVfWriteCount != 0u)
+                 {
+                     for (const PendingVfWrite &w : m_vfWritePipeline)
+                     {
+                         if (!w.valid)
+                             continue;
+-                        if ((w.reg != 4u && w.reg != 5u && w.reg != 6u) || w.readyCycle > m_cycle + 2u)
++                        const uint64_t firstRead = (w.reg == 4u) ? 0u : ((w.reg == 5u) ? 1u : ((w.reg == 6u) ? 2u : UINT64_MAX));
++                        if (firstRead == UINT64_MAX || w.readyCycle > m_cycle + firstRead)
+                         {
+                             vfOk1778 = false;
+                             break;
+@@ -3422,6 +3829,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                 }
+                 if (vfOk1778)
+                 {
++                    ++g_vu1Hot1778Hits;
+                     if (m_activeFlagCount != 0u)
+                     {
+                         for (FlagPipelineEntry &entry : m_flagPipeline)
+@@ -3697,20 +4105,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                      }
                  }
                  bool vfOk0F90 = matched0F90;
@@ -257,7 +574,7 @@ index d2bc4d4..704af6d 100644
                          for (PendingVfWrite &w : m_vfWritePipeline)
                          {
                              if (!w.valid)
-@@ -3730,6 +3907,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3730,6 +4147,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                  }
                  if (vfOk0F90)
                  {
@@ -265,17 +582,62 @@ index d2bc4d4..704af6d 100644
                      if (m_activeFlagCount != 0u)
                      {
                          for (FlagPipelineEntry &entry : m_flagPipeline)
-@@ -4248,11 +4426,43 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4248,11 +4666,88 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                  }
              }
          }
 +        const uint16_t aotEntryPc = static_cast<uint16_t>(m_state.pc);
-+        if (aotMatched && tryRunStaticAotBlock())
++        const bool sampledDispatch = vu1Prof && s_vu1Prof.missSamplingEnabled && aotMatched &&
++                                     ((++s_vu1Prof.missDispatchSequence & 63u) == 0u);
++        const bool sampledEpisode = vu1Prof && s_vu1Prof.missEpisodeActive && s_vu1Prof.missEpisodeSampled;
++        const bool timeDispatch = sampledDispatch || sampledEpisode;
++        const auto aotT0 = vu1Prof && aotMatched ? Clock::now() : Clock::time_point{};
++        const uint64_t aotXg0 = vu1Prof && aotMatched ? s_profXgkickNs : 0u;
++        if (sampledEpisode)
++            s_vu1Prof.closeMissEpisodeSegment(aotT0, s_profXgkickNsLifetime, s_vu1Prof.interpPairs);
++        const uint64_t aotCycle0 = m_cycle;
++        const uint64_t missesUncompiled0 = s_vu1Prof.aotMissNotCompiled;
++        const bool autoAotHit = aotMatched && tryRunStaticAotBlock();
++        const auto aotT1 = timeDispatch ? Clock::now() : Clock::time_point{};
++        if (timeDispatch && sampledEpisode)
 +        {
++            s_vu1Prof.missSegmentStart = aotT1;
++            s_vu1Prof.missSegmentXg0 = s_profXgkickNsLifetime;
++            s_vu1Prof.missSegmentPairs0 = s_vu1Prof.interpPairs;
++        }
++        if (vu1Prof && autoAotHit) [[unlikely]]
++        {
++            const auto aotEnd = timeDispatch ? aotT1 : Clock::now();
++            s_vu1Prof.aotHostNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(aotEnd - aotT0).count());
++            s_vu1Prof.aotXgkickNs += s_profXgkickNs - aotXg0;
++            s_vu1Prof.aotCycles += m_cycle - aotCycle0;
++        }
++        if (autoAotHit)
++        {
++            if (s_vu1Prof.missEpisodeActive)
++                s_vu1Prof.finishMissEpisode();
 +            if (vu1Prof && s_vu1Prof.active0F90)
 +                s_vu1Prof.close0F90At(Vu1ProfileState::Clock::now(), s_profXgkickNs, m_cycle);
 +            prevExecPc = aotEntryPc;
 +            continue;
++        }
++        if (vu1Prof && s_vu1Prof.missSamplingEnabled && aotMatched)
++        {
++            auto &miss = s_vu1Prof.aotMissSamples[(aotEntryPc >> 3) & 2047u];
++            ++miss.dispatchMisses;
++            const bool uncompiled = s_vu1Prof.aotMissNotCompiled != missesUncompiled0;
++            if (uncompiled)
++                ++miss.uncompiledMisses;
++            else
++                ++miss.guardMisses;
++            if (sampledDispatch)
++            {
++                const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(aotT1 - aotT0).count());
++                if (uncompiled) { ++miss.uncompiledSamples; miss.uncompiledSampleNs += ns; }
++                else { ++miss.guardSamples; miss.guardSampleNs += ns; }
++            }
++            if (!s_vu1Prof.missEpisodeActive)
++                s_vu1Prof.startMissEpisode(aotEntryPc, sampledDispatch, timeDispatch ? aotT1 : Clock::now(), s_profXgkickNsLifetime, s_vu1Prof.interpPairs);
 +        }
 +        if (vu1Prof && m_state.pc == 0x0F90u && !s_vu1Prof.active0F90)
 +        {
@@ -309,14 +671,280 @@ index d2bc4d4..704af6d 100644
          }
          const bool sample = profilePairs && m_unit == Unit::VU1 && (++sampleSequence % 1021u) == 0u;
          const auto start = sample ? Clock::now() : Clock::time_point{};
+@@ -4479,7 +4974,22 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+ 
+     if (programEnded)
+     {
+-        flushPipelines();
++        if (vu1Prof) [[unlikely]]
++        {
++            const auto flT0 = Clock::now();
++            const uint64_t flXg0 = s_profXgkickNs;
++            const uint64_t flCyc0 = m_cycle;
++            flushPipelines();
++            s_vu1Prof.flushCalls += 1u;
++            s_vu1Prof.flushTotalNs += static_cast<uint64_t>(
++                std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - flT0).count());
++            s_vu1Prof.flushXgNs += (s_profXgkickNs - flXg0);
++            s_vu1Prof.flushCycles += (m_cycle - flCyc0);
++        }
++        else
++        {
++            flushPipelines();
++        }
+         m_state.ebit = false;
+         m_state.haltAfterDelaySlot = false;
+         m_pendingHaltD = false;
 diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
-index 1947c92..c8ff72e 100644
+index 1947c92..52b1e50 100644
 --- a/ps2xTest/src/ps2_vu1_tests.cpp
 +++ b/ps2xTest/src/ps2_vu1_tests.cpp
-@@ -2559,5 +2559,178 @@ void register_ps2_vu1_tests()
+@@ -842,6 +842,72 @@ void register_ps2_vu1_tests()
+             }
+         });
+ 
++        tc.Run("ERLENG MFP observes P only when the 24-cycle result is ready", [](TestCase &t)
++        {
++            Vu1Fixture fx;
++            t.IsTrue(fx.initialize(), "VU1 fixture should initialize");
++
++            // Fixed instruction stream: ERLENG at cycle 0, then MFP at cycles 23, 24, 25.
++            // ERLENG(3,4,0) produces 0.2; the initial P value is deliberately distinct.
++            for (uint32_t pc = 0u; pc <= 32u * 8u; pc += 8u)
++                writeVuInstructionPair(fx.code, pc, 0u, kVuUpperNop);
++            writeVuInstructionPair(fx.code, 0u,
++                                   makeVuLowerSpecial(0x73u, 1u), kVuUpperNop);
++            writeVuInstructionPair(fx.code, 23u * 8u,
++                                   makeVuLowerSpecial(0x64u, 0u, 2u, 0u, 0x8u),
++                                   kVuUpperNop); // MFP.x vf2, P
++            writeVuInstructionPair(fx.code, 24u * 8u,
++                                   makeVuLowerSpecial(0x64u, 0u, 3u, 0u, 0x8u),
++                                   kVuUpperNop); // MFP.x vf3, P
++            writeVuInstructionPair(fx.code, 25u * 8u,
++                                   makeVuLowerSpecial(0x64u, 0u, 4u, 0u, 0x8u),
++                                   kVuUpperNop); // MFP.x vf4, P
++
++            VU1Interpreter vu1;
++            vu1.state().p = 7.0f;
++            vu1.state().vf[1][0] = 3.0f;
++            vu1.state().vf[1][1] = 4.0f;
++            vu1.state().vf[2][0] = -1.0f;
++            vu1.state().vf[3][0] = -1.0f;
++            vu1.state().vf[4][0] = -1.0f;
++            vu1.execute(fx.code, PS2_VU1_CODE_SIZE,
++                        fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem,
++                        0u, 0u, 0u, 24u);
++            t.Equals(vu1.state().cycles, static_cast<uint64_t>(24u),
++                     "short budget should stop exactly at ERLENG's 24-cycle boundary");
++            t.Equals(vu1.state().pc, 24u * 8u,
++                     "short budget should leave execution at the boundary MFP");
++            t.Equals(vu1.state().vf[2][0], -1.0f,
++                     "pre-ready MFP result should remain hidden before its four-cycle VF writeback");
++            vu1.resume(fx.code, PS2_VU1_CODE_SIZE,
++                       fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
++            t.Equals(vu1.state().cycles, static_cast<uint64_t>(25u), "resume should advance one cycle");
++            t.Equals(vu1.state().vf[2][0], -1.0f, "old-P MFP is still pending at cycle 25");
++            t.Equals(vu1.state().vf[3][0], -1.0f, "boundary MFP is still pending at cycle 25");
++            vu1.resume(fx.code, PS2_VU1_CODE_SIZE,
++                       fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
++            t.Equals(vu1.state().cycles, static_cast<uint64_t>(26u), "resume should advance one cycle");
++            t.Equals(vu1.state().vf[2][0], -1.0f, "old-P MFP must remain delayed through cycle 26");
++            t.Equals(vu1.state().vf[3][0], -1.0f, "new-P MFP must remain delayed through cycle 26");
++            t.Equals(vu1.state().vf[4][0], -1.0f, "post-boundary MFP must remain delayed through cycle 26");
++            vu1.resume(fx.code, PS2_VU1_CODE_SIZE,
++                       fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
++            t.Equals(vu1.state().cycles, static_cast<uint64_t>(27u), "resume should reach the first VF writeback");
++            t.Equals(vu1.state().vf[2][0], 7.0f, "pre-ready MFP must commit the old P value at cycle 27");
++            t.Equals(vu1.state().vf[3][0], -1.0f, "boundary MFP must not commit before cycle 28");
++            vu1.resume(fx.code, PS2_VU1_CODE_SIZE,
++                       fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
++            t.Equals(vu1.state().cycles, static_cast<uint64_t>(28u), "resume should reach the boundary writeback");
++            t.IsTrue(std::fabs(vu1.state().vf[3][0] - 0.2f) < 0.0001f,
++                     "MFP at cycle 24 must observe the new P value and commit at cycle 28");
++            t.Equals(vu1.state().vf[4][0], -1.0f, "post-boundary MFP remains pending at cycle 28");
++            vu1.resume(fx.code, PS2_VU1_CODE_SIZE,
++                       fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
++            t.Equals(vu1.state().cycles, static_cast<uint64_t>(29u), "resume should reach the final writeback");
++            t.IsTrue(std::fabs(vu1.state().vf[4][0] - 0.2f) < 0.0001f,
++                     "MFP after readiness must also observe the new P value");
++        });
++
+         tc.Run("E and enabled D/T stop with their architectural delay rules", [](TestCase &t)
+         {
+             Vu1Fixture fx;
+@@ -2146,6 +2212,7 @@ void register_ps2_vu1_tests()
+ 
+         tc.Run("hot block 0x1778..0x1910 matches interpreter state and data memory 1:1", [](TestCase &t)
+         {
++            extern uint64_t ps2Vu1GetHot1778Hits();
+             static constexpr uint32_t kHotBlock1778Words[104] = {
+                 0x03E827FDu, 0x01F70844u, 0x03E82FFEu, 0x01F71085u, 0x03E837FFu, 0x01F718C6u,
+                 0x8000033Cu, 0x000002FFu, 0x81F4233Cu, 0x01E40ABEu, 0x81F52B3Cu, 0x01E40ABDu,
+@@ -2167,12 +2234,20 @@ void register_ps2_vu1_tests()
+                 0x81E6A37Du, 0x000002FFu
+             };
+ 
+-            auto runCase = [&](int32_t initialVi11, uint32_t maxCycles, const char *label) {
++            auto runCase = [&](int32_t initialVi11, uint32_t maxCycles, const char *label, bool pendingEntry) {
+                 Vu1Fixture fxRef;
+                 Vu1Fixture fxFast;
+                 t.IsTrue(fxRef.initialize() && fxFast.initialize(), "VU1 fixtures should initialize");
+ 
+                 std::memcpy(fxRef.code + 0x1778u, kHotBlock1778Words, sizeof(kHotBlock1778Words));
++                if (pendingEntry)
++                {
++                    // Three preceding VADDs leave VF6/VF4/VF5 writes pending at entry
++                    // with first-use offsets 2/0/1. The branch delay pair lands at 0x1778.
++                    writeVuInstructionPair(fxRef.code, 0x1760u, 0x8000033Cu, 0x01E20980u); // VADD -> VF6
++                    writeVuInstructionPair(fxRef.code, 0x1768u, 0x40000001u, 0x01E20900u); // VADD -> VF4; B 0x1778
++                    writeVuInstructionPair(fxRef.code, 0x1770u, 0x8000033Cu, 0x01E20940u); // delay: VADD -> VF5
++                }
+                 writeVuInstructionPair(fxRef.code, 0x1918u, 0x8000033Cu, 0x400002FFu); // NOP [E]
+                 writeVuInstructionPair(fxRef.code, 0x1920u, 0x8000033Cu, kVuUpperNop);
+                 std::memcpy(fxFast.code, fxRef.code, PS2_VU1_CODE_SIZE);
+@@ -2217,10 +2292,15 @@ void register_ps2_vu1_tests()
+                 seedState(refVu1.state());
+                 seedState(fastVu1.state());
+ 
++                const uint32_t startPc = pendingEntry ? 0x1760u : 0x1778u;
+                 refVu1.execute(fxRef.code, PS2_VU1_CODE_SIZE, fxRef.data, PS2_VU1_DATA_SIZE,
+-                               fxRef.gs, &fxRef.mem, 0x1778u, 0u, 0u, maxCycles);
++                               fxRef.gs, &fxRef.mem, startPc, 0u, 0u, maxCycles);
++                const uint64_t hotBefore = ps2Vu1GetHot1778Hits();
+                 fastVu1.execute(fxFast.code, PS2_VU1_CODE_SIZE, fxFast.data, PS2_VU1_DATA_SIZE,
+-                                fxFast.gs, &fxFast.mem, 0x1778u, 0u, 0u, maxCycles);
++                                fxFast.gs, &fxFast.mem, startPc, 0u, 0u, maxCycles);
++                const uint64_t hotAfter = ps2Vu1GetHot1778Hits();
++                if (pendingEntry)
++                    t.IsTrue(hotAfter > hotBefore, "pending entry should execute hot 0x1778 path");
+ 
+                 const VU1State &r = refVu1.state();
+                 const VU1State &f = fastVu1.state();
+@@ -2246,9 +2326,10 @@ void register_ps2_vu1_tests()
+                 t.Equals(std::memcmp(fxFast.data, fxRef.data, PS2_VU1_DATA_SIZE), 0, label);
+             };
+ 
+-            runCase(4, 4096u, "1778 single iteration vi11=4");
+-            runCase(16, 4096u, "1778 multi-iteration vi11=16");
+-            runCase(16, 80u, "1778 budget fallback mid-loop maxCycles=80");
++            runCase(4, 4096u, "1778 single iteration vi11=4", false);
++            runCase(16, 4096u, "1778 multi-iteration vi11=16", false);
++            runCase(16, 80u, "1778 budget fallback mid-loop maxCycles=80", false);
++            runCase(4, 4096u, "1778 pending VF4-6 and flag entry stall", true);
+         });
+ 
+         tc.Run("hot block 0x0F90..0x0FF8 matches interpreter state and data memory 1:1", [](TestCase &t)
+@@ -2473,6 +2554,9 @@ void register_ps2_vu1_tests()
+             }
+             uint32_t sampleCount = 0u;
+             uint32_t checkedSamples = 0u;
++            bool targetBlockDifferentialRan = false;
++            const char *aotEnv = std::getenv("NFSMW_VU1_AOT");
++            const bool aotRequested = aotEnv && aotEnv[0] == '1';
+             while (true)
+             {
+                 uint32_t hdr[8]{};
+@@ -2497,6 +2581,93 @@ void register_ps2_vu1_tests()
+                     std::fread(expOutData.data(), 1u, dataSize, fp) != dataSize)
+                     break;
+ 
++                if (!targetBlockDifferentialRan && codeSize > 0x3D8u)
++                {
++                    uint32_t erlengWord = 0u;
++                    uint32_t mfpWord = 0u;
++                    std::memcpy(&erlengWord, inCode.data() + 0x02E0u, sizeof(erlengWord));
++                    std::memcpy(&mfpWord, inCode.data() + 0x03B0u, sizeof(mfpWord));
++                    if (erlengWord == 0x81C0273Fu && mfpWord == 0x8024067Cu)
++                    {
++                        // Use the captured menu microprogram so the generated AOT table
++                        // sees its real instruction stream and block signature.
++                        auto runTarget = [&](uint32_t budget, VU1State &out,
++                                             std::vector<uint8_t> &outData, uint64_t &hitsAtEntry)
++                        {
++                            extern uint64_t ps2Vu1GetAotBlockHits();
++                            Vu1Fixture targetFx;
++                            if (!targetFx.initialize())
++                                return false;
++                            std::memcpy(targetFx.code, inCode.data(), codeSize);
++                            std::memcpy(targetFx.data, inData.data(), dataSize);
++                            VU1Interpreter targetVu1;
++                            targetVu1.setHotBlockEnabled(false);
++                            targetVu1.state() = inState;
++                            targetVu1.state().pc = 0x0220u;
++                            targetVu1.state().cycles = 0u;
++                            targetVu1.state().branchPending = false;
++                            targetVu1.state().ebit = false;
++                            targetVu1.state().haltAfterDelaySlot = false;
++                            const uint64_t hitsBefore = ps2Vu1GetAotBlockHits();
++                            targetVu1.execute(targetFx.code, codeSize, targetFx.data, dataSize,
++                                              targetFx.gs, &targetFx.mem, 0x0220u, top, itop, budget);
++                            out = targetVu1.state();
++                            outData.assign(targetFx.data, targetFx.data + dataSize);
++                            hitsAtEntry = ps2Vu1GetAotBlockHits() - hitsBefore;
++                            return true;
++                        };
++                        auto emitTargetResult = [&](uint32_t budget)
++                        {
++                            VU1State result{};
++                            std::vector<uint8_t> resultData;
++                            uint64_t hits = 0u;
++                            const bool ok = runTarget(budget, result, resultData, hits);
++                            t.IsTrue(ok, "captured target block fixture should initialize");
++                            if (!ok)
++                                return;
++                            if (budget == 61u)
++                            {
++                                t.Equals(result.cycles, uint64_t(61), "full target budget should consume 61 cycles");
++                                // The captured pair at 0x03C8 is IBEQ vi1, vi0, 0x0440;
++                                // 0x03D0 is its delay slot, so the full run exits at the branch target.
++                                t.Equals(result.pc, uint32_t(0x0440), "full target budget should take the 0x03C8 branch after its 0x03D0 delay slot");
++                                t.Equals(hits, aotRequested ? uint64_t(1) : uint64_t(0),
++                                         "exact 61-cycle budget should run exactly the target block in AOT mode");
++                            }
++                            else if (budget == 60u)
++                            {
++                                t.Equals(result.cycles, uint64_t(60), "short target budget should consume 60 cycles");
++                                t.Equals(hits, uint64_t(0),
++                                         "short budget must reject the 61-cycle static block and use fallback");
++                            }
++                            else if (budget == 65u && aotRequested)
++                            {
++                                t.IsTrue(hits > 0u, "AOT=1 drain run must hit the compiled target block");
++                            }
++                            uint64_t hash = 14695981039346656037ull;
++                            auto hashBytes = [&](const uint8_t *bytes, size_t size)
++                            {
++                                for (size_t i = 0; i < size; ++i)
++                                {
++                                    hash ^= bytes[i];
++                                    hash *= 1099511628211ull;
++                                }
++                            };
++                            hashBytes(reinterpret_cast<const uint8_t *>(&result), sizeof(result));
++                            hashBytes(resultData.data(), resultData.size());
++                            std::printf("  [replay:vu1:aot-target] budget=%u entry=0220 exit=%04X cycles=%llu hits=%llu state_data_hash=%016llX AOT=%d\n",
++                                        budget, result.pc,
++                                        static_cast<unsigned long long>(result.cycles),
++                                        static_cast<unsigned long long>(hits),
++                                        static_cast<unsigned long long>(hash), aotRequested ? 1 : 0);
++                        };
++                        emitTargetResult(60u);
++                        emitTargetResult(61u);
++                        emitTargetResult(65u);
++                        targetBlockDifferentialRan = true;
++                    }
++                }
++
+                 uint32_t gifCount = 0u;
+                 if (std::fread(&gifCount, 4u, 1u, fp) != 1u)
+                     break;
+@@ -2558,6 +2729,181 @@ void register_ps2_vu1_tests()
+             std::printf("  [replay:vu1] processed %u/%u MainMenu.fng samples (hotBlocks off/on; see test result for equivalence)\n",
                          checkedSamples, sampleCount);
              t.IsTrue(checkedSamples >= 16u, "expected at least 16 replay samples");
-         });
++            t.IsTrue(targetBlockDifferentialRan,
++                     "replay capture should include the real ERLENG/MFP block at 0x0220..0x03D0");
++        });
 +
 +        tc.Run("AOT handles active XGKICK entry on non-XGKICK block 1:1", [](TestCase &t)
 +        {
@@ -489,6 +1117,6 @@ index 1947c92..c8ff72e 100644
 +                t.Equals(std::memcmp(gh.acc, gr.acc, sizeof(gh.acc)), 0, "0F90 stall acc");
 +                t.Equals(std::memcmp(fxHot.data, fxRef.data, PS2_VU1_DATA_SIZE), 0, "0F90 stall data");
 +            }
-+        });
+         });
      });
  }

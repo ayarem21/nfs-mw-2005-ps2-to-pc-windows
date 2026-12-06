@@ -23,10 +23,7 @@ $overrides = Join-Path $RepoRoot 'src\nfs_overrides.cpp'
 
 $cmake = Get-NativeCMake
 $ninja = Get-NativeNinja
-if (Test-Path 'D:\IDP\dependencies\Git\cmd') {
-    $env:PATH = "D:\IDP\dependencies\Git\cmd;$env:PATH"
-}
-$git = if (Test-Path 'D:\IDP\dependencies\Git\cmd\git.exe') { 'D:\IDP\dependencies\Git\cmd\git.exe' } else { 'git' }
+$git   = Get-NativeGit
 
 function Run([string]$exe, [string[]]$a) {
     Write-Host ">> $exe $($a -join ' ')" -ForegroundColor DarkGray
@@ -54,6 +51,16 @@ if (-not (Test-Path -LiteralPath (Join-Path $rec 'CMakeLists.txt'))) {
     }
 }
 
+$recHead = (& $git -C $rec rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $recHead) {
+    throw "Failed to determine PS2Recomp git HEAD in $rec"
+}
+$recHead = $recHead.Trim()
+if ($recHead -ne $PS2RecompCommit) {
+    throw "PS2Recomp HEAD mismatch: expected $PS2RecompCommit, got $recHead in $rec"
+}
+Write-Host "PS2Recomp HEAD verified: $recHead" -ForegroundColor Green
+
 Push-Location $rec
 $patchesDir = Join-Path $RepoRoot 'patches'
 if (Test-Path $patchesDir) {
@@ -70,12 +77,16 @@ if (Test-Path $patchesDir) {
         'ps2recomp-sparse-function-table.patch',
         'ps2recomp-video-standard-vblank.patch',
         'ps2recomp-window-present-profile.patch',
-        'ps2recomp-gs-cpu-opt.patch',
         'ps2recomp-gs-committed-frame-packet.patch',
         'ps2recomp-vu1-lower-jr-hazard.patch',
         'ps2recomp-vu1-interpreter-base.patch',
         'ps2recomp-vu1-hot-blocks-menu.patch',
-        'ps2recomp-dma-perf-profile.patch'
+        'ps2recomp-dma-perf-profile.patch',
+        'ps2recomp-vu1-aot-menu.patch',
+        'ps2recomp-vif1-direct-profile.patch',
+        'ps2recomp-gs-parallel-backend.patch',
+        'ps2recomp-gs-remove-cpu-hist.patch',
+        'ps2recomp-gs-presentation-request.patch'
     )
     $patches = $orderedPatchNames | ForEach-Object {
         $p = Join-Path $patchesDir $_
@@ -91,12 +102,40 @@ if (Test-Path $patchesDir) {
         throw "Unordered patch(es) in patches/: $names. Add them explicitly to compilar.ps1."
     }
 
+    $appliedMarker = Join-Path $rec '.nfsmw_applied_patches'
+    $appliedSet = @{}
+    if (Test-Path -LiteralPath $appliedMarker) {
+        Get-Content -LiteralPath $appliedMarker | ForEach-Object {
+            if ($_ -and $_.Trim()) {
+                $entry = $_.Trim() -split '\s+', 2
+                if ($entry.Count -ne 2 -or $entry[1] -notmatch '^[0-9a-fA-F]{64}$') {
+                    throw "Legacy or invalid patch marker in $appliedMarker. Use a fresh isolated PS2Recomp tree; patch names alone do not prove which content was applied."
+                }
+                $appliedSet[$entry[0]] = $entry[1].ToLowerInvariant()
+            }
+        }
+    }
+    $obsoleteMarkers = @($appliedSet.Keys | Where-Object { $_ -notin $orderedPatchNames })
+    if ($obsoleteMarkers.Count -gt 0) {
+        throw "Prepared tree records patches no longer in the pipeline: $($obsoleteMarkers -join ', '). Use a fresh isolated PS2Recomp tree."
+    }
+
     $oldPref = $ErrorActionPreference
     $ErrorActionPreference = 'SilentlyContinue'
     foreach ($patch in $patches) {
+        $patchHash = (Get-FileHash -LiteralPath $patch.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($appliedSet.ContainsKey($patch.Name)) {
+            if ($appliedSet[$patch.Name] -ne $patchHash) {
+                throw "Patch content changed since it was recorded: $($patch.Name). Use a fresh isolated PS2Recomp tree."
+            }
+            Write-Host "Patch already applied (recorded): $($patch.Name)"
+            continue
+        }
+
         $revOut = & $git apply --check --reverse --ignore-whitespace $patch.FullName 2>&1
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Patch already applied: $($patch.Name)"
+            Add-Content -LiteralPath $appliedMarker -Value "$($patch.Name) $patchHash"
             continue
         }
 
@@ -108,6 +147,7 @@ if (Test-Path $patchesDir) {
                 $ErrorActionPreference = $oldPref
                 throw "Failed to apply $($patch.Name) (exit $LASTEXITCODE)"
             }
+            Add-Content -LiteralPath $appliedMarker -Value "$($patch.Name) $patchHash"
         } else {
             $ErrorActionPreference = $oldPref
             $fwdDiag = ($fwdOut | Select-Object -First 8) -join "`n"
@@ -139,6 +179,25 @@ if (Test-Path -LiteralPath $rm) {
     if ($t2 -ne $t) { Set-Content -LiteralPath $rm -Value $t2 -NoNewline; Write-Host 'ReleaseMode.cmake: LTCG/GL disabled' -ForegroundColor Green }
 }
 
+$parallelGsRoot  = Get-ParallelGSDir
+$parallelGsBuild = Join-Path $parallelGsRoot 'build-md'
+if (-not (Test-Path -LiteralPath (Join-Path $parallelGsBuild 'gs\parallel-gs.lib'))) {
+    if (Test-Path -LiteralPath (Join-Path $parallelGsRoot 'CMakeLists.txt')) {
+        Step 'Building paraLLEl-GS dependency (/MD, standalone)'
+        $pgsHead = (& $git -C $parallelGsRoot rev-parse HEAD 2>$null)
+        if ($pgsHead) {
+            Write-Host "paraLLEl-GS HEAD: $($pgsHead.Trim()) (pinned: $ParallelGSCommit)"
+        }
+        Run $cmake @('-S', $parallelGsRoot, '-B', $parallelGsBuild, '-G', 'Ninja',
+                     '-DCMAKE_BUILD_TYPE=Release',
+                     '-DPARALLEL_GS_STANDALONE=ON',
+                     '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>DLL')
+        Run $cmake @('--build', $parallelGsBuild, '--target', 'parallel-gs')
+    } else {
+        throw "paraLLEl-GS not found at $parallelGsRoot and no build-md\gs\parallel-gs.lib present."
+    }
+}
+
 Step 'CMake Configuration'
 $cacheFile = Join-Path $bld 'CMakeCache.txt'
 if (Test-Path -LiteralPath $cacheFile) {
@@ -165,6 +224,10 @@ if ($needConfigure) {
     Run $cmake @('-S', $rec, '-B', $bld, '-G', 'Ninja',
                   '-DCMAKE_BUILD_TYPE=Release',
                   '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF',
+                  '-DCMAKE_POLICY_DEFAULT_CMP0141=NEW',
+                  '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded',
+                  "-DNFSMW_PARALLEL_GS_ROOT=$($parallelGsRoot -replace '\\', '/')",
+                  "-DNFSMW_PARALLEL_GS_BUILD_DIR=$($parallelGsBuild -replace '\\', '/')",
                   "-DPS2X_ENABLE_RUNTIME_LOGS=$logsEnabled",
                   "-DPS2X_ENABLE_AGRESSIVE_LOGS=$logsEnabled",
                   "-DPS2X_ENABLE_IOP_RPC_TRACE=$logsEnabled",
@@ -260,6 +323,28 @@ foreach ($cleanFile in @('sub_00161210_0x161210.cpp', 'sub_0015A760_0x15a760.cpp
             Copy-Item $srcPath $dstPath -Force
         }
     }
+}
+
+Step 'Preparing VU1 AOT menu include'
+$aotInc = Join-Path $rec 'ps2xRuntime\src\lib\vu\ps2_vu1_aot_menu.inc'
+$aotBinCandidates = @(
+    (Join-Path $work 'compiler-temp\program-1-menu.bin'),
+    (Join-Path $work 'artifacts\program-1-menu.bin'),
+    (Join-Path $RepoRoot 'config\program-1-menu.bin')
+)
+$aotBin = $aotBinCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($aotBin) {
+    $compileVu1 = Join-Path $PSScriptRoot 'compile_vu1.py'
+    $needsAotGen = $ForceRebuild -or (-not (Test-Path -LiteralPath $aotInc)) -or `
+                   ((Get-Item -LiteralPath $compileVu1).LastWriteTimeUtc -gt (Get-Item -LiteralPath $aotInc).LastWriteTimeUtc) -or `
+                   ((Get-Item -LiteralPath $aotBin).LastWriteTimeUtc -gt (Get-Item -LiteralPath $aotInc).LastWriteTimeUtc)
+    if ($needsAotGen) {
+        Run 'python' @('-B', $compileVu1, '--input', $aotBin, '--output', $aotInc)
+    } else {
+        Write-Host 'ps2_vu1_aot_menu.inc is up-to-date.' -ForegroundColor Green
+    }
+} elseif (-not (Test-Path -LiteralPath $aotInc)) {
+    throw "Missing ps2_vu1_aot_menu.inc and no program-1-menu.bin found to generate it."
 }
 
 Step 'Compiling native PC executable'

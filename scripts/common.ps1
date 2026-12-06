@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 # Need for Speed: Most Wanted — Common Paths & PowerShell Helpers
 # Dot-sourced via: . (Join-Path $PSScriptRoot 'common.ps1')
 # ==============================================================================
@@ -9,14 +9,30 @@ $LogsDir       = Join-Path $RepoRoot 'logs'
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 
 # PS2Recomp source repository
-$LocalPS2Recomp   = Join-Path $WorkspaceRoot 'PS2Recomp'
-$PS2RecompUrl     = 'https://github.com/ran-j/PS2Recomp.git'
-$PS2RecompCommit  = 'c5a9d02573410a2085a4b4b831b0b68ba3515440'
+$LocalPS2Recomp    = Join-Path $WorkspaceRoot 'PS2Recomp'
+$PS2RecompUrl      = 'https://github.com/ran-j/PS2Recomp.git'
+$PS2RecompCommit   = 'e5636981a1c9de368f6b71e819c3dc188dfedbf4'
+$ParallelGSUrl     = 'https://github.com/Themaister/parallel-gs.git'
+$ParallelGSCommit  = 'cc6184af7e0c03da603045ca371ffa5dae9b0655'
+
+function Get-NativeGit {
+    if (Test-Path -LiteralPath 'D:\IDP\dependencies\Git\cmd\git.exe') {
+        return 'D:\IDP\dependencies\Git\cmd\git.exe'
+    }
+    $cmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return 'git'
+}
 
 # Working directory for build artifacts located strictly inside workspace session folder
 function Get-NfsWorkDir {
     if ($env:NFSMW_WORK) { return $env:NFSMW_WORK }
     return Join-Path $WorkspaceRoot 'nfsport'
+}
+
+function Get-ParallelGSDir {
+    if ($env:NFSMW_PARALLEL_GS_ROOT) { return $env:NFSMW_PARALLEL_GS_ROOT }
+    return Join-Path (Get-NfsWorkDir) 'parallel-gs'
 }
 
 # Locate SLES_538.57 ELF binary
@@ -87,44 +103,89 @@ function Get-NativeNinja {
     return 'ninja'
 }
 
-# Pure PowerShell Visual Studio Environment Loader
+# Pure PowerShell Visual Studio Environment Loader (no cmd.exe / no COM)
 function Enter-VsEnvironment {
     [CmdletBinding()]
     param()
 
+    $buildTmp = Join-Path (Get-NfsWorkDir) 'temp\build-tmp'
+    New-Item -ItemType Directory -Force -Path $buildTmp | Out-Null
+    $env:TEMP = $buildTmp
+    $env:TMP  = $buildTmp
+
     $cmakeBin = Split-Path -Parent (Get-NativeCMake)
     $ninjaBin = Split-Path -Parent (Get-NativeNinja)
-    if ($cmakeBin -and -not ($env:PATH -split ';' -contains $cmakeBin)) {
-        $env:PATH = "$cmakeBin;$ninjaBin;$env:PATH"
-    }
+    $prependPaths = @()
+    if ($cmakeBin) { $prependPaths += $cmakeBin }
+    if ($ninjaBin) { $prependPaths += $ninjaBin }
 
-    if (Get-Command cl -ErrorAction SilentlyContinue) {
-        return
-    }
-
-    $vsVars = Get-VsVarsPath
-    if (-not $vsVars) {
-        throw "Could not find Visual Studio vcvars64.bat! Please verify your Visual Studio installation."
-    }
-
-    Write-Host "[PS] Initializing Visual Studio environment from: $vsVars" -ForegroundColor DarkGray
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = "cmd.exe"
-    $psi.Arguments = "/c `"`"$vsVars`" >nul 2>&1 && set`""
-    $psi.RedirectStandardOutput = $true
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $output = $p.StandardOutput.ReadToEnd()
-    $p.WaitForExit()
-
-    foreach ($line in ($output -split "`r?`n")) {
-        if ($line -match '^([^=]+)=(.*)$') {
-            [System.Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+    if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
+        $vsRoots = @(
+            'E:\recompile\ide\VisualStudio',
+            'C:\Program Files\Microsoft Visual Studio\2022\Community',
+            'C:\Program Files\Microsoft Visual Studio\2022\BuildTools'
+        )
+        $vcToolsDir = $null
+        foreach ($r in $vsRoots) {
+            $msvcBase = Join-Path $r 'VC\Tools\MSVC'
+            if (Test-Path -LiteralPath $msvcBase) {
+                $latest = Get-ChildItem -LiteralPath $msvcBase -Directory | Sort-Object Name -Descending | Select-Object -First 1
+                if ($latest) { $vcToolsDir = $latest.FullName; break }
+            }
         }
+        if (-not $vcToolsDir) {
+            throw "Could not find MSVC toolchain under VC\Tools\MSVC."
+        }
+
+        $sdkRoots = @(
+            'E:\Windows Kits\10',
+            'C:\Program Files (x86)\Windows Kits\10'
+        )
+        $sdkRoot = $null
+        $sdkVer  = $null
+        foreach ($sr in $sdkRoots) {
+            $incBase = Join-Path $sr 'Include'
+            if (Test-Path -LiteralPath $incBase) {
+                $latestSdk = Get-ChildItem -LiteralPath $incBase -Directory | Where-Object { $_.Name -match '^\d+\.' } | Sort-Object Name -Descending | Select-Object -First 1
+                if ($latestSdk) {
+                    $sdkRoot = $sr
+                    $sdkVer  = $latestSdk.Name
+                    break
+                }
+            }
+        }
+        if (-not $sdkRoot) {
+            throw "Could not find Windows 10/11 SDK."
+        }
+
+        $vcBin  = Join-Path $vcToolsDir 'bin\Hostx64\x64'
+        $sdkBin = Join-Path $sdkRoot "bin\$sdkVer\x64"
+        $prependPaths = @($vcBin, $sdkBin) + $prependPaths
+
+        $incDirs = @(
+            (Join-Path $vcToolsDir 'include'),
+            (Join-Path $vcToolsDir 'atlmfc\include'),
+            (Join-Path $sdkRoot "Include\$sdkVer\ucrt"),
+            (Join-Path $sdkRoot "Include\$sdkVer\shared"),
+            (Join-Path $sdkRoot "Include\$sdkVer\um"),
+            (Join-Path $sdkRoot "Include\$sdkVer\winrt"),
+            (Join-Path $sdkRoot "Include\$sdkVer\cppwinrt")
+        ) | Where-Object { Test-Path -LiteralPath $_ }
+
+        $libDirs = @(
+            (Join-Path $vcToolsDir 'lib\x64'),
+            (Join-Path $vcToolsDir 'atlmfc\lib\x64'),
+            (Join-Path $sdkRoot "Lib\$sdkVer\ucrt\x64"),
+            (Join-Path $sdkRoot "Lib\$sdkVer\um\x64")
+        ) | Where-Object { Test-Path -LiteralPath $_ }
+
+        $env:INCLUDE = ($incDirs -join ';') + ($(if ($env:INCLUDE) { ';' + $env:INCLUDE } else { '' }))
+        $env:LIB     = ($libDirs -join ';') + ($(if ($env:LIB)     { ';' + $env:LIB     } else { '' }))
     }
 
-    # Ensure native CMake and Ninja are at front of PATH
-    $env:PATH = "$cmakeBin;$ninjaBin;$env:PATH"
+    $currentPathParts = $env:PATH -split ';'
+    $toAdd = $prependPaths | Where-Object { $_ -and ($currentPathParts -notcontains $_) }
+    if ($toAdd) {
+        $env:PATH = ($toAdd -join ';') + ';' + $env:PATH
+    }
 }
