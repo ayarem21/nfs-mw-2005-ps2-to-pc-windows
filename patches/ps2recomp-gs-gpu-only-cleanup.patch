@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 4d7c71f..0115ce5 100644
+index 4d7c71f..790e49d 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 @@ -382,7 +382,8 @@ void GS::asyncWorkerLoop() {
@@ -486,16 +486,61 @@ index 4d7c71f..0115ce5 100644
      return false;
  
    if (m_pendingImageBytes > 0u)
-@@ -1490,7 +1471,7 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
+@@ -1490,39 +1471,6 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
    if (!validatePackedGifPacket(data, sizeBytes))
      return false;
  
 -  if (!m_backend && m_parallelBackend) {
-+  if (m_parallelBackend) {
-     m_parallelBackend->gifTransfer(data, sizeBytes);
-     ++m_nativePackedGIFPacketCount;
-     return true;
-@@ -1540,7 +1521,7 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
+-    m_parallelBackend->gifTransfer(data, sizeBytes);
+-    ++m_nativePackedGIFPacketCount;
+-    return true;
+-  }
+-
+-  const bool processed =
+-      visitPackedGifPacket(data, sizeBytes, [&](const PackedGifPacketTag &tag) {
+-        m_curQ = 1.0f;
+-
+-        recordGifTagDebugEventUnlocked(sizeBytes, tag.nloop, GIF_FMT_PACKED,
+-                                       tag.nreg);
+-
+-        const bool pre = ((tag.lo >> 46u) & 1u) != 0u;
+-        if (pre)
+-          writeRegisterUnlocked(GS_REG_PRIM, (tag.lo >> 47u) & 0x7FFu);
+-
+-        uint32_t offset = tag.payloadOffset;
+-        for (uint32_t loop = 0u; loop < tag.nloop; ++loop) {
+-          for (uint32_t r = 0u; r < tag.nreg; ++r) {
+-            const uint64_t lo = loadLE64(data + offset);
+-            const uint64_t hi = loadLE64(data + offset + 8u);
+-            offset += 16u;
+-            writeRegisterPacked(tag.regs[r], lo, hi);
+-          }
+-        }
+-
+-        return true;
+-      });
+-
+-  if (!processed)
+-    return false;
+-
+   if (s_gsReplayRecorder.active && !s_gsReplayRecorder.done) {
+     std::lock_guard<std::mutex> rl(s_gsReplayRecorder.mutex);
+     if (s_gsReplayRecorder.fp) {
+@@ -1533,6 +1481,13 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
+     }
+   }
+ 
++  m_parallelBackend->gifTransfer(data, sizeBytes);
++  for (uint32_t ci = 0u; ci < 2u; ++ci) {
++    const uint32_t fbp = m_parallelBackend->getFrameFbp(ci);
++    const uint32_t psm = m_parallelBackend->getFramePsm(ci);
++    if (fbp < m_knownFramePsmByFbp.size() && psm != 0xFFu)
++      m_knownFramePsmByFbp[fbp] = static_cast<uint8_t>(psm);
++  }
+   ++m_nativePackedGIFPacketCount;
+   return true;
+ }
+@@ -1540,7 +1495,7 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
  void GS::uploadImageNative(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg,
                             uint64_t trxdir, const uint8_t *data,
                             uint32_t sizeBytes) {
@@ -504,7 +549,7 @@ index 4d7c71f..0115ce5 100644
      return;
    if (m_asyncEnabled) {
      AsyncCmd cmd{};
-@@ -1574,7 +1555,7 @@ void GS::uploadImageNativeImpl(uint64_t bitbltbuf, uint64_t trxpos,
+@@ -1574,7 +1529,7 @@ void GS::uploadImageNativeImpl(uint64_t bitbltbuf, uint64_t trxpos,
        ++s_gsReplayRecorder.events;
      }
    }
@@ -513,7 +558,7 @@ index 4d7c71f..0115ce5 100644
      m_parallelBackend->uploadImageNative(bitbltbuf, trxpos, trxreg, trxdir,
                                           data, sizeBytes);
      return;
-@@ -1585,7 +1566,7 @@ void GS::uploadImageNativeImpl(uint64_t bitbltbuf, uint64_t trxpos,
+@@ -1585,7 +1540,7 @@ void GS::uploadImageNativeImpl(uint64_t bitbltbuf, uint64_t trxpos,
  void GS::uploadImageNativeUnlocked(uint64_t bitbltbuf, uint64_t trxpos,
                                     uint64_t trxreg, uint64_t trxdir,
                                     const uint8_t *data, uint32_t sizeBytes) {
@@ -522,7 +567,7 @@ index 4d7c71f..0115ce5 100644
      return;
  
    writeRegisterUnlocked(GS_REG_BITBLTBUF, bitbltbuf);
-@@ -1867,13 +1848,32 @@ void GS::writeRegisterImpl(uint8_t regAddr, uint64_t value) {
+@@ -1867,13 +1822,32 @@ void GS::writeRegisterImpl(uint8_t regAddr, uint64_t value) {
        ++s_gsReplayRecorder.events;
      }
    }
@@ -556,7 +601,7 @@ index 4d7c71f..0115ce5 100644
      }
      return;
    }
-@@ -2019,7 +2019,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+@@ -2019,7 +1993,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
      t.csm = static_cast<uint8_t>((value >> 55) & 0x1);
      t.csa = static_cast<uint8_t>((value >> 56) & 0x1F);
      t.cld = static_cast<uint8_t>((value >> 61) & 0x7);
@@ -564,7 +609,7 @@ index 4d7c71f..0115ce5 100644
      break;
    }
    case GS_REG_CLAMP_1:
-@@ -2047,7 +2046,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+@@ -2047,7 +2020,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
      t.csm = static_cast<uint8_t>((value >> 55) & 0x1);
      t.csa = static_cast<uint8_t>((value >> 56) & 0x1F);
      t.cld = static_cast<uint8_t>((value >> 61) & 0x7);
@@ -572,7 +617,7 @@ index 4d7c71f..0115ce5 100644
      break;
    }
    case GS_REG_XYOFFSET_1:
-@@ -2146,15 +2144,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+@@ -2146,15 +2118,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
    }
    case GS_REG_TRXDIR: {
      m_trxdir = static_cast<uint32_t>(value & 0x3);
@@ -588,7 +633,7 @@ index 4d7c71f..0115ce5 100644
      recordTransferDebugEventUnlocked();
      break;
    }
-@@ -2173,8 +2162,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+@@ -2173,8 +2136,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
      m_fogB = static_cast<uint8_t>((value >> 16) & 0xFFu);
      break;
    case GS_REG_TEXFLUSH:
@@ -597,7 +642,7 @@ index 4d7c71f..0115ce5 100644
      break;
    case GS_REG_SCANMSK:
      m_scanmsk = value;
-@@ -2230,10 +2217,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+@@ -2230,10 +2191,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
      break;
    }
    case GS_REG_FINISH: {
@@ -609,7 +654,7 @@ index 4d7c71f..0115ce5 100644
        m_parallelBackend->flush();
      }
      if (m_privRegs)
-@@ -2324,14 +2308,13 @@ void GS::vertexKick(bool drawing) {
+@@ -2324,14 +2282,13 @@ void GS::vertexKick(bool drawing) {
    if (m_vtxCount < needed)
      return;
  
@@ -625,7 +670,7 @@ index 4d7c71f..0115ce5 100644
      recordDrawDebugEventUnlocked(needed);
    }
  
-@@ -2362,58 +2345,35 @@ void GS::vertexKick(bool drawing) {
+@@ -2362,58 +2319,35 @@ void GS::vertexKick(bool drawing) {
  }
  
  void GS::processImageData(const uint8_t *data, uint32_t sizeBytes) {
@@ -695,7 +740,7 @@ index 4d7c71f..0115ce5 100644
    return m_parallelBackend ? m_parallelBackend->readVram(psm, base, bw, x, y) : 0u;
  }
  
-@@ -2421,9 +2381,7 @@ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x,
+@@ -2421,9 +2355,7 @@ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x,
                     uint32_t y, uint32_t value) {
    drainAsyncQueue(AsyncFenceReason::Reset);
    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -706,7 +751,7 @@ index 4d7c71f..0115ce5 100644
      m_parallelBackend->writeVram(psm, base, bw, x, y, value);
  }
  
-@@ -2573,11 +2531,7 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
+@@ -2573,11 +2505,7 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
  
    {
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -719,7 +764,7 @@ index 4d7c71f..0115ce5 100644
        m_parallelBackend->reset(m_localMemoryStorage, m_localMemorySize);
      }
      applyPrivRegs(pr);
-@@ -2728,9 +2682,7 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
+@@ -2728,9 +2656,7 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
          outErrors.emplace_back(msg);
        }
        std::vector<uint8_t> gotVram;

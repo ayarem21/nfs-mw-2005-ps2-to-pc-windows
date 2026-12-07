@@ -30,6 +30,21 @@ PATTERNS = {
 MAIN_MENU_FLAGS = ("NFSMW_DIAG", "NFSMW_DIAG_MEM", "NFSMW_DUMP_FRAMES", "NFSMW_VU1_VERIFY_TRACE")
 
 
+GS_PARALLEL_RE = re.compile(r"\[gs-parallel\]\s+Initialized paraLLEl-GS on\s+(.+)")
+STDERR_LEVEL_RE = re.compile(r"^\[(ERROR|WARN|INFO)\]:", re.I)
+
+
+def percentile(values, q):
+    if not values:
+        return None
+    s = sorted(values)
+    pos = (len(s) - 1) * q
+    lo = int(pos)
+    hi = min(lo + 1, len(s) - 1)
+    frac = pos - lo
+    return round(s[lo] + (s[hi] - s[lo]) * frac, 3)
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -51,6 +66,8 @@ def parse_run(stdout, stderr, limit):
     tags = Counter()
     failures = []
     renderer = None
+    gs_backend = None
+    vulkan_device = None
     menu_line, exit_line, next_scene = None, None, None
     first_window = {}
     windows = {name: [] for name in PATTERNS}
@@ -61,6 +78,11 @@ def parse_run(stdout, stderr, limit):
             failures.append({"line": number, "text": line.strip()[:240]})
         if renderer is None and "> Renderer:" in line:
             renderer = line.split("> Renderer:", 1)[1].strip()
+        if vulkan_device is None:
+            gs_m = GS_PARALLEL_RE.search(line)
+            if gs_m:
+                gs_backend = "GSParallelBackend"
+                vulkan_device = gs_m.group(1).strip()
         if menu_line is None:
             if MENU in line:
                 menu_line = number
@@ -104,21 +126,73 @@ def parse_run(stdout, stderr, limit):
         result["windows"][name] = {
             "count": len(samples), "first_line": samples[0][0], "last_line": samples[-1][0], **totals,
         }
+        if name == "present" and len(samples) >= 2 and all(v[3] is not None and v[0] > 0 for _, v in samples):
+            rates = [v[3] / v[0] for _, v in samples]
+            result["windows"][name]["new_id_rate_percentiles"] = {
+                "p50": percentile(rates, 0.50),
+                "p95": percentile(rates, 0.95),
+                "p99": percentile(rates, 0.99),
+            }
+        elif name == "vu1" and len(samples) >= 2 and all(v[1] > 0 for _, v in samples):
+            rates = [v[0] / v[1] for _, v in samples]
+            result["windows"][name]["ms_per_sec_percentiles"] = {
+                "p50": percentile(rates, 0.50),
+                "p95": percentile(rates, 0.95),
+                "p99": percentile(rates, 0.99),
+            }
+        elif name == "ee_frame" and len(samples) >= 2 and all(v[1] > 0 for _, v in samples):
+            rates = [v[0] / v[1] for _, v in samples]
+            result["windows"][name]["iter_per_sec_percentiles"] = {
+                "p50": percentile(rates, 0.50),
+                "p95": percentile(rates, 0.95),
+                "p99": percentile(rates, 0.99),
+            }
+
+    common_range = None
+    if len(result["windows"]) >= 2:
+        c_start = max(w["first_line"] for w in result["windows"].values())
+        c_end = min(w["last_line"] for w in result["windows"].values())
+        if c_start <= c_end:
+            common_range = {"start_line": c_start, "end_line": c_end}
+
+    unreliable_attribution = False
+    p_win = result["windows"].get("present")
+    v_win = result["windows"].get("vu1")
+    if completed_frames is None or not p_win or p_win["count"] < 2:
+        unreliable_attribution = True
+    elif v_win and p_win["seconds"] > 0:
+        if abs(v_win["seconds"] - p_win["seconds"]) / p_win["seconds"] > 0.15:
+            unreliable_attribution = True
 
     stderr_lines, stderr_samples = None, []
+    stderr_severity = {"error": 0, "warn": 0, "info": 0, "other": 0}
     if stderr is not None:
         stderr_lines = 0
         for number, line in read_lines(stderr):
-            if line.strip():
+            stripped = line.strip()
+            if stripped:
                 stderr_lines += 1
+                lvl = STDERR_LEVEL_RE.match(stripped)
+                if lvl:
+                    stderr_severity[lvl.group(1).lower()] += 1
+                elif "fatal" in stripped.lower() or "error" in stripped.lower():
+                    stderr_severity["error"] += 1
+                else:
+                    stderr_severity["other"] += 1
                 if len(stderr_samples) < 8:
-                    stderr_samples.append({"line": number, "text": line.strip()[:240]})
+                    stderr_samples.append({"line": number, "text": stripped[:240]})
     return {
         "scene": "MainMenu.fng", "menu_ready_line": menu_line, "scene_boundary_line": exit_line,
-        "next_open_screen": next_scene, "renderer": renderer, "first_window_omitted": first_window,
+        "next_open_screen": next_scene, "renderer": renderer,
+        "gs_backend": gs_backend, "vulkan_device": vulkan_device,
+        "first_window_omitted": first_window,
+        "common_range": common_range,
+        "unreliable_attribution": unreliable_attribution,
         "requested_present_windows": limit,
         "completed_game_frames": completed_frames,
-        "stderr_nonempty_lines": stderr_lines, "stderr_samples": stderr_samples,
+        "stderr_nonempty_lines": stderr_lines,
+        "stderr_severity": stderr_severity if stderr is not None else None,
+        "stderr_samples": stderr_samples,
         "notable_stdout": failures, "top_tags": dict(tags.most_common(12)), **result,
     }
 
@@ -178,8 +252,20 @@ def write_report(out, stdout, stderr, limit, manifest=None):
         lines.append("Профілі мають окремі межі вікон. Час VU1, GS та EE може перекриватися.")
     if report["renderer"]:
         lines.append(f'Рендерер — {report["renderer"]}.')
+    if report.get("gs_backend") or report.get("vulkan_device"):
+        lines.append(f'GS backend — {report.get("gs_backend") or "невідомо"} ({report.get("vulkan_device") or "невідомо"}).')
+    if present and "new_id_rate_percentiles" in present:
+        pct = present["new_id_rate_percentiles"]
+        lines.append(f'ID/с по вікнах — p50={pct["p50"]}, p95={pct["p95"]}, p99={pct["p99"]}.')
+    if report.get("common_range"):
+        cr = report["common_range"]
+        lines.append(f'Спільний діапазон рядків — {cr["start_line"]}..{cr["end_line"]} (unreliable_attribution={report.get("unreliable_attribution")}).')
     if report["stderr_nonempty_lines"] is not None:
-        lines.append(f'Непорожніх рядків stderr — {report["stderr_nonempty_lines"]}.')
+        sev = report.get("stderr_severity") or {}
+        lines.append(
+            f'Непорожніх рядків stderr — {report["stderr_nonempty_lines"]} '
+            f'(error={sev.get("error", 0)}, warn={sev.get("warn", 0)}, info={sev.get("info", 0)}, other={sev.get("other", 0)}).'
+        )
     lines.extend(["", "Сирі логи, координати й параметри запуску наведені в report.json."])
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out / "summary.md"

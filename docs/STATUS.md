@@ -13,6 +13,14 @@
 | Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
 | Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
 
+## [2026-12-07] R1.5 / R1.6 (`run_report.py`) та R2.3 / R4.4 (`processNativePackedGIFPacketImpl`)
+
+**Тип доказу: аналіз коду та перевірка на збережених логах.**
+
+- **R2.3 / R4.4 (`gs_frontend.cpp`):** у `GS::processNativePackedGIFPacketImpl` запис у `s_gsReplayRecorder` (`evType=2u`) та оновлення `m_knownFramePsmByFbp` перенесено перед викликом `m_parallelBackend->gifTransfer`, видалено недосяжний мертвий CPU-цикл після `return true`. Патч [`ps2recomp-gs-gpu-only-cleanup.patch`](../patches/ps2recomp-gs-gpu-only-cleanup.patch) оновлено й перевірено `git apply --ignore-whitespace --check --reverse`; `ps2EntryRunner.exe` і `ps2x_tests.exe` перезібрано інкрементально.
+- **R1.5 / R1.6 ([`run_report.py`](../scripts/run_report.py)):** додано `common_range` (`start_line..end_line`), `unreliable_attribution`, перцентилі `p50`/`p95`/`p99` для внутрішніх вікон (`present`, `vu1`, `ee_frame`), визначення `gs_backend` / `vulkan_device` окремо від OpenGL `> Renderer:` та класифікацію `stderr_severity` (`error`, `warn`, `info`, `other`).
+- **Перевірка `run_report.py`:** на логах `20261207T070523Z-99ae5be3` із `--out nfsport/temp/r1-report-verify`: `GS backend — GSParallelBackend (NVIDIA GeForce RTX 4060 Laptop GPU)`, `ID/с по вікнах — p50=2.0, p95=3.0, p99=3.0`, `common_range=749..898 (unreliable_attribution=False)`, `stderr=73 (error=0, warn=32, info=41, other=0)`.
+
 ## [2026-12-07] R0a (порт GS-тестів) та R1.1 / R1.3 / R1.4 (DisplayFlip)
 
 **Тип доказу: аналіз коду, синтетичні тести й траса гри.**
