@@ -13,6 +13,13 @@
 | Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
 | Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
 
+## [2026-12-07] R4.3 (`uploadImageNative` chunking) та capture `MainMenu.fng`
+
+**Тип доказу: аналіз коду, capture гри й розбір GIF-потоку.**
+
+- **R4.3 (`gs_parallel_backend.cpp`):** прибрано маскування `qwords & 0x7FFFu` для великих `uploadImageNative` (>524 272 Б) — передача тепер розбивається на послідовні `IMAGE`-чанки по `0x7FFFu` qwords із `EOP=1` лише на останньому чанку. Збережено в патчі №26 [`ps2recomp-gs-upload-chunking.patch`](../patches/ps2recomp-gs-upload-chunking.patch).
+- **Capture `MainMenu.fng`:** у прогоні [20261207T072141Z-66b50f01](../logs/runs/20261207T072141Z-66b50f01/summary.md) (`520eb0d5…`) знято `nfsport/artifacts/r4-menu-capture.bin` (11 830 766 Б, 1205 подій, 4 boundaries). У кадрі 0 (`ev=0..160`) виявлено паси постобробки (`ev=134..152`): `FRAME_1(fbp=345, psm=10 CT16S)`, завантаження LUT у `dbp=11008` (`ev=141`), вибірка `TEX0_1(tbp=11040, psm=0 CT32)` у `fbp=128` (`ev=145–147`), а у кадрі 1 (`ev=162..485`) — великі завантаження 307 200 Б (`ev=169, 339`). У `runReplayFile` через `ps2x_tests.exe` виявлено розбіжність на `boundary=0 ev=161` (144 dirty pages), оскільки `GSParallelBackend::reset()` скидає внутрішні регістри `paraLLEl-GS` і не відновлює `m_ctx[0..1]` із `GsReplayFrontendState`.
+
 ## [2026-12-07] R3.1 / R3.2 / R3.3: `GsSetCrt` → `SMODE1` PAL та порівняння raw vs forced scanout
 
 **Тип доказу: аналіз коду, траса гри й BMP-дампи.**

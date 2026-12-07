@@ -1,0 +1,36 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+index 45ef2cb..ca2e433 100644
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -315,14 +315,23 @@ void GSParallelBackend::uploadImageNative(uint64_t bitbltbuf,
+ 
+     if (data && sizeBytes > 0u)
+     {
+-        const uint32_t qwords = (sizeBytes + 15u) / 16u;
+-        m_impl->scratch.assign(16u + size_t(qwords) * 16u, 0u);
+-        const uint64_t lo = uint64_t(qwords & 0x7FFFu) | (1ULL << 15) | (2ULL << 58);
+-        const uint64_t hi = 0;
+-        std::memcpy(m_impl->scratch.data(), &lo, 8);
+-        std::memcpy(m_impl->scratch.data() + 8, &hi, 8);
+-        std::memcpy(m_impl->scratch.data() + 16, data, sizeBytes);
+-        m_impl->iface.gif_transfer(0, m_impl->scratch.data(), m_impl->scratch.size());
++        constexpr uint32_t kMaxChunkQwords = 0x7FFFu;
++        constexpr uint32_t kMaxChunkBytes = kMaxChunkQwords * 16u;
++        uint32_t offset = 0u;
++        while (offset < sizeBytes)
++        {
++            const uint32_t chunkBytes = std::min(sizeBytes - offset, kMaxChunkBytes);
++            const uint32_t qwords = (chunkBytes + 15u) / 16u;
++            const bool isLast = (offset + chunkBytes) >= sizeBytes;
++            m_impl->scratch.assign(16u + size_t(qwords) * 16u, 0u);
++            const uint64_t lo = uint64_t(qwords & 0x7FFFu) | (isLast ? (1ULL << 15) : 0ULL) | (2ULL << 58);
++            const uint64_t hi = 0;
++            std::memcpy(m_impl->scratch.data(), &lo, 8);
++            std::memcpy(m_impl->scratch.data() + 8, &hi, 8);
++            std::memcpy(m_impl->scratch.data() + 16, data + offset, chunkBytes);
++            m_impl->iface.gif_transfer(0, m_impl->scratch.data(), m_impl->scratch.size());
++            offset += chunkBytes;
++        }
+     }
+ 
+     if (m_impl->profEnabled)

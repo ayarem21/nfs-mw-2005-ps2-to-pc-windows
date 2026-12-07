@@ -89,7 +89,8 @@ if (Test-Path $patchesDir) {
         'ps2recomp-gs-presentation-request.patch',
         'ps2recomp-gs-gpu-only-cleanup.patch',
         'ps2recomp-gs-test-shared-instance.patch',
-        'ps2recomp-gs-pal-smode1.patch'
+        'ps2recomp-gs-pal-smode1.patch',
+        'ps2recomp-gs-upload-chunking.patch'
     )
     $patches = $orderedPatchNames | ForEach-Object {
         $p = Join-Path $patchesDir $_
