@@ -1,0 +1,93 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index 4b91572..823bd0e 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -18,6 +18,17 @@ namespace ps2_syscalls
+                 ((static_cast<uint64_t>(frameMode) & 0x1ull) << 1);
+ 
+             gs.smode2 = smode2;
++            // NFSMW-Port (R3): Populate SMODE1 CMOD/LC from SetGsCrt videoMode
++            // (0x02=NTSC -> CMOD=2, 0x03=PAL -> CMOD=3, LC_ANALOG=32) so
++            // paraLLEl-GS does not fall back to NTSC for PAL games.
++            if (videoMode == 0x03)
++            {
++                gs.smode1 = (32ull << 3) | (3ull << 13);
++            }
++            else if (videoMode == 0x02)
++            {
++                gs.smode1 = (32ull << 3) | (2ull << 13);
++            }
+             // NFSMW-Port: Feed the selected CRT mode into the VBlank scheduler.
+             runtime->eeScheduler().setCrtVideoMode(videoMode);
+ 
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+index 20046a4..45ef2cb 100644
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -374,11 +374,26 @@ PresentationFrame GSParallelBackend::present(const GSPresentationRequest &reques
+     }
+     else
+     {
+-        priv.smode1.CMOD = ParallelGS::SMODE1Bits::CMOD_NTSC;
+-        priv.smode1.LC = ParallelGS::SMODE1Bits::LC_ANALOG;
++        static bool s_warnedZeroSmode1 = false;
++        if (!s_warnedZeroSmode1)
++        {
++            s_warnedZeroSmode1 = true;
++            std::fprintf(stderr, "[gs-parallel] WARNING: SMODE1 is 0 (SetGsCrt not called); keeping existing SMODE1.\n");
++        }
+     }
+ 
++    static const bool rawScanout = [] {
++        const char *v = std::getenv("NFSMW_GS_RAW_SCANOUT");
++        return v != nullptr && v[0] == '1';
++    }();
++    static const bool diagEnabled = [] {
++        const char *v = std::getenv("NFSMW_GS_UPLOAD_DIAG");
++        return v != nullptr && v[0] == '1';
++    }();
++
+     auto fixDispFb = [&](uint64_t raw) -> uint64_t {
++        if (rawScanout)
++            return raw;
+         const uint32_t fbp = static_cast<uint32_t>(raw & 0x1FFu);
+         const uint32_t psm = static_cast<uint32_t>((raw >> 15) & 0x1Fu);
+         if (psm == GS_PSM_CT16 && fbp < 512u && knownFramePsmByFbp[fbp] == GS_PSM_CT32)
+@@ -418,10 +433,35 @@ PresentationFrame GSParallelBackend::present(const GSPresentationRequest &reques
+     vsync.dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+     vsync.adapt_to_internal_horizontal_resolution = true;
+     vsync.high_resolution_scanout = false;
+-    vsync.force_progressive = true;
+-    vsync.anti_blur = true;
++    vsync.force_progressive = !rawScanout;
++    vsync.anti_blur = !rawScanout;
+ 
+     ParallelGS::ScanoutResult res = m_impl->iface.vsync(vsync);
++    if (diagEnabled)
++    {
++        static uint32_t s_scanoutLogCount = 0u;
++        if (s_scanoutLogCount < 24u)
++        {
++            std::printf(
++                "[gpu-scanout-raw] idx=%u rawScanout=%d res=%ux%u pmode=0x%llX smode1=0x%llX smode2=0x%llX csr=0x%llX "
++                "df1=0x%llX(fix=0x%llX) disp1=0x%llX df2=0x%llX(fix=0x%llX) disp2=0x%llX\n",
++                s_scanoutLogCount, rawScanout ? 1 : 0,
++                res.image ? res.image->get_width() : 0u,
++                res.image ? res.image->get_height() : 0u,
++                static_cast<unsigned long long>(request.pmode),
++                static_cast<unsigned long long>(smode1),
++                static_cast<unsigned long long>(request.smode2),
++                static_cast<unsigned long long>(csr),
++                static_cast<unsigned long long>(request.dispfb1),
++                static_cast<unsigned long long>(disp1),
++                static_cast<unsigned long long>(request.display1),
++                static_cast<unsigned long long>(request.dispfb2),
++                static_cast<unsigned long long>(disp2),
++                static_cast<unsigned long long>(request.display2));
++            std::fflush(stdout);
++            ++s_scanoutLogCount;
++        }
++    }
+     if (m_impl->profEnabled)
+     {
+         m_impl->vsyncNs += static_cast<uint64_t>(

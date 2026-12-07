@@ -13,6 +13,15 @@
 | Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
 | Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
 
+## [2026-12-07] R3.1 / R3.2 / R3.3: `GsSetCrt` → `SMODE1` PAL та порівняння raw vs forced scanout
+
+**Тип доказу: аналіз коду, траса гри й BMP-дампи.**
+
+- **Першопричина R3.2 (`System.cpp`):** `GsSetCrt` оновлював `gs.smode2` та `eeScheduler`, але залишав `gs.smode1 == 0`, через що `GSParallelBackend::present` примусово вмикав `CMOD_NTSC` (`512x448`). Додано запис `gs.smode1` (`CMOD_PAL=3`, `LC_ANALOG=32` для `0x03`; `CMOD_NTSC=2` для `0x02`) і прибрано тихий `CMOD_NTSC` fallback у `gs_parallel_backend.cpp`. Збережено у патчі №25 [`ps2recomp-gs-pal-smode1.patch`](../patches/ps2recomp-gs-pal-smode1.patch).
+- **Діагностика raw vs forced (R3.3 / R3.4):**
+  - [20261207T071728Z-03180d54](../logs/runs/20261207T071728Z-03180d54/summary.md) (`NFSMW_GS_RAW_SCANOUT=1`, `NFSMW_GPU_UPLOAD_DIAG=1`): `smode1=0x6100`, `res=512x512`, `pmode=0x8023` (обидва контури `EN1=1, EN2=1`), `df1=0x11000` (`rawPsm=2` `CT16`, `knownPsm=0` `CT32`, `ctx0=0/0`). Без `fixDispFb` (`CT16→CT32`) scanout інтерпретує 32-бітний буфер `FBP=0` як 16-бітний (вертикальні смуги, підтверджено скріншотом користувача).
+  - [20261207T071803Z-4c43c44f](../logs/runs/20261207T071803Z-4c43c44f/summary.md) (`NFSMW_GS_RAW_SCANOUT=0`, `NFSMW_GPU_UPLOAD_DIAG=1`): `gpu_readback_300_t0000000263.bmp` показує чисту заставку `MW_LS_Splash.fng` (`512x512`, легкий обріз тексту знизу по краю `DH=448`), тоді як у `MainMenu.fng` (скріншот користувача) центр екрана темний, є рожеві квадрати зліва й відсутня частина UI/3D-матеріалів BMW (блокер R4).
+
 ## [2026-12-07] R1.5 / R1.6 (`run_report.py`) та R2.3 / R4.4 (`processNativePackedGIFPacketImpl`)
 
 **Тип доказу: аналіз коду та перевірка на збережених логах.**

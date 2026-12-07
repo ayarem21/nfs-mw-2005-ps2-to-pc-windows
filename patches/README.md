@@ -27,7 +27,8 @@
 21. `ps2recomp-gs-remove-cpu-hist.patch` — прибирає виклики гістограми CPU-растеризатора зі спільного GS frontend після вилучення CPU backend; GS capture/replay залишається.
 22. `ps2recomp-gs-presentation-request.patch` — передає snapshot регістрів відображення GPU backend при фіксації кадру.
 23. `ps2recomp-gs-gpu-only-cleanup.patch` — прибирає 76 залишкових гілок `m_backend` / CPU GS із `gs_frontend.cpp` та виправляє оновлення `CSR`/`SIGLBLID` (`SIGNAL`/`FINISH`/`LABEL`) у `GS::writeRegister` для `m_parallelBackend` (без зміни `gs_frontend.h`).
-24. `ps2recomp-gs-test-shared-instance.patch` — переводить `ps2_gs_tests.cpp` на спільний екземпляр `getSharedTestGs` (усуває 56 окремих Vulkan-ініціалізацій і зависання тест-сьюту) та переводить `FBA`/`readReference*` на `gs.ReadVram`/`gs.WriteVram`.
+24. `ps2recomp-gs-test-shared-instance.patch` — переводить `ps2_gs_tests.cpp` на спільний екземпляр `getSharedTestGs` (усуває 56 окремих Vulkan-ініціалізацій і зависання тест-сьюту) та переводить `FBA`/`readReference*`/`GIF IMAGE`/`GIF FLG=3`/`GIF REGLIST`/`PSMT4 split upload` на `gs.ReadVram`/`gs.WriteVram`.
+25. `ps2recomp-gs-pal-smode1.patch` — заповнює `gs.smode1` (`CMOD_PAL=3`, `LC_ANALOG=32`) у `GsSetCrt` (`System.cpp`), прибирає тихий `CMOD_NTSC` fallback у `gs_parallel_backend.cpp`, додає `[gpu-scanout-raw]` та `NFSMW_GS_RAW_SCANOUT=1`.
 
 Перелік відповідає поточному ordered list у `compilar.ps1`; Результат `f7a56532…` і 452/462 стосується попереднього набору з 21 патчем, а не поточного GPU-only кандидата. Його видалення CPU-тестів і спільну функціональність ще потрібно перевірити.
 
