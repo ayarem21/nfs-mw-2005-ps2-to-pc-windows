@@ -11,7 +11,23 @@
 | VU1 | Інтерпретатор, manual blocks, opt-in AOT із EFU/recovery; обмежений replay меню | Повна точність ISA, покриття інших сцен і гарантований приріст |
 | Продуктивність | Поточний EXE: три чисті GPU записи 4,390–4,785 нових ID/с | Cadence оригіналу; стабільний парний CPU/GPU результат цього EXE |
 | Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
-| Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
+| Відтворюваність | 29 патчів у `compilar.ps1` перевірено `git apply --check`; локальні бінарники `c686cbfb…` | Повна чиста перезбірка з нуля (R0a merge) |
+
+## [2026-12-07] R4: Першопричина рожевих текстур (`GIF_MODE.IMT=1` + `VIF_MSKPATH3`) та чорного екрана у вікні (`A=0xFF`)
+
+**Тип доказу: аналіз коду, capture гри (`r4-3dmenu-main.bin`, `r4-3dmenu-eop2.bin`), BMP-дампи та візуальне підтвердження у вікні.**
+
+- **Діагноз рожевих артефактів і чорних квадратів на мигалках:**
+  - У `r4-3dmenu-main.bin` (прогін `20261207T074350Z-cf92b058`, 40 888 подій, `flip=341`, `r4-3dmenu-main-b0.bmp`) зафіксовано, що на початку кадру (`ev=7`) одним пакетом `2 408 896` Б завантажуються 234 текстури, які багаторазово перезаписують пул VRAM `0x3b20..0x3fff` (зокрема `0x3b22`, де небо на `ev=11923` очікувало `256x256` `T4`, але отримувало останнє завантаження `16x16`).
+  - Аналіз `0x002080B0` (`ExecuteRenderStageQueue`) показав, що гра вмикає `GIF_MODE = 4` (`IMT=1`), запускає `sceDmaSend(GIF_CHAN)` (`0x1000A000`, `2.4 МБ` текстур у `33` групах `EOP=1`) першим, а `sceDmaSend(VIF1_CHAN)` (`0x10009000`, `2.23 МБ`) другим; усередині `VIF1` є `FLUSHA` → `MSKPATH3(0)` → `160 NOP` → `MSKPATH3(1)`. `PS2Memory::flushMaskedPath3Packets()` виливав одразу весь `2.4 МБ` буфер при першому `MSKPATH3(0)`.
+- **Виправлення `IMT + MSKPATH3` (патч №28 [`ps2recomp-vif1-imt-path3-eop.patch`](../patches/ps2recomp-vif1-imt-path3-eop.patch)):**
+  - У `ps2_vif1_interpreter.cpp` (`VIF_MSKPATH3(0)`) викликається `flushMaskedPath3Packets(true)`, а в `ps2_memory.cpp` при `GIF_MODE.IMT=1` випускається рівно один `EOP=1` GIF-пакет із `m_path3MaskedFifo` за кожне розмаскування (з O(1) зсувом у `front`, без переміщення 2.4 МБ буфера). Додано юніт-тест `"VIF MSKPATH3 unmask paces one EOP=1 packet under GIF_MODE.IMT"` у `ps2_memory_tests.cpp`.
+  - Перевірено на `MW_LS_Splash.fng` ([20261207T080048Z-3d48b45e](../logs/runs/20261207T080048Z-3d48b45e/summary.md), `r4-3dmenu-eop-b0.bmp` — зникли чорні квадрати на мигалках і логотипі) та на 3D `MainMenu.fng` ([20261207T080151Z-f480687c](../logs/runs/20261207T080151Z-f480687c/summary.md), `r4-3dmenu-eop2-b0.bmp` `flip=390` — чисті матеріали BMW, гаража, диму й UI).
+- **Діагноз чорного екрана у вікні користувача:**
+  - У `r4-3dmenu-eop2.bin` центр кадрового буфера мав `RGB=(111,111,104), A=0` (ліворуч `A=72`, текст меню `A=127`). `inspect_gs_replay.py` примусово ставив `alpha=255`, тоді як `ps2_runtime.cpp:450` копіював сирий альфа-канал у `s_uploadBuffer`, а Raylib `DrawTexturePro` малював текстуру з `BLEND_ALPHA` поверх чорного фону.
+- **Виправлення хост-презентації (патч №29 [`ps2recomp-host-scanout-opaque-alpha.patch`](../patches/ps2recomp-host-scanout-opaque-alpha.patch)):**
+  - У `ps2_runtime.cpp` при копіюванні в `s_uploadBuffer` виставляється `A=0xFF` (`src32[x] | 0xFF000000u`), як на апаратному відеовиході PS2 CRTC.
+  - Контрольний прогін [20261207T080525Z-edd7e82d](../logs/runs/20261207T080525Z-edd7e82d/summary.md) (`c686cbfb…`, 45с, `MainMenuBenchmark`): `MainMenu.fng ready` на рядку 729, 50 нових ID (`1.508 ID/с`, `p50=1.967`), `stderr error=0`; користувач візуально підтвердив чистий рендер у вікні.
 
 ## [2026-12-07] R2.5: 1:1 GPU capture & replay через збереження `RegisterState`
 

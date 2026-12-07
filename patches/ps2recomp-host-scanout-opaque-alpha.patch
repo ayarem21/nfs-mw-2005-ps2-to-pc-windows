@@ -1,0 +1,19 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index ac25b74..ff045d5 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -447,8 +447,12 @@ static bool UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth,
+           dstOffset + copyRowBytes > s_uploadBuffer.size()) {
+         break;
+       }
+-      std::memcpy(s_uploadBuffer.data() + dstOffset,
+-                  s_scratch.data() + srcOffset, copyRowBytes);
++      // NFSMW-Port: PS2 CRTC scanout ignores framebuffer alpha; force opaque alpha so Raylib DrawTexturePro never hides RGB=0..255 behind A=0.
++      const uint32_t *src32 = reinterpret_cast<const uint32_t *>(s_scratch.data() + srcOffset);
++      uint32_t *dst32 = reinterpret_cast<uint32_t *>(s_uploadBuffer.data() + dstOffset);
++      for (uint32_t x = 0; x < copyWidth; ++x) {
++        dst32[x] = src32[x] | 0xFF000000u;
++      }
+     }
+     static const bool diagUpload = [] {
+       const char *v = std::getenv("NFSMW_GPU_UPLOAD_DIAG");

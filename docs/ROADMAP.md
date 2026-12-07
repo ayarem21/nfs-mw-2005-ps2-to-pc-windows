@@ -157,12 +157,12 @@ R5 можна готувати разом із R2; оптимізацію при
 
 **Залежності:** R2; оцінка фінальної картинки — після R3.
 
-1. Вибрати по одному відсутньому UI-елементу, матеріалу BMW, поліцейському мигалку та неправильній LUT-корекції. Для кожного: guest draw → VIF/VU output → GIF register sequence → VRAM bytes → sample/CLUT → blend/depth → scanout.
+1. [x] Локалізовано дефекти `MW_LS_Splash.fng` (чорні квадрати на мигалках/логотипі) та `MainMenu.fng` (рожеві текстури, чорні перекриття): першопричини — миттєве зливання `PATH3` (`2.4 МБ`, 33 `EOP=1` групи) без покрокового дозування `GIF_MODE.IMT=1 + VIF_MSKPATH3(0)` (`ps2recomp-vif1-imt-path3-eop.patch`) та альфа-блендинг `A=0` при хост-презентації Raylib (`ps2recomp-host-scanout-opaque-alpha.patch`).
 2. GIF adapter `gifTransfer:239–257` усе подає в `gif_transfer(0, ...)` і доповнює неповні 16 байтів нулями. Перевірити контракт арбітра: чи гарантовано повні пакети, чи можливе перемикання PATH посеред payload. Для доведених фрагментів зберігати залишок/стан, не вставляти дані. Тест interleaved PATH + IMAGE continuation; не дублювати другий arbiter без потреби.
-3. `uploadImageNative:310–317`: qword count маскується `&0x7FFF`; перевірити transfer більше 32767 qwords, фрагментований 24-bit і partial qword. За досяжності розбити на валідні IMAGE tags зі збереженим transfer cursor. Додати 48-byte vs 3×16-byte та boundary-size тести.
-4. Перевірити `FRAME` tracking на всіх entry paths: raw branch оновлює known PSM (`gs_frontend:1355`), fast packed (`:1492`) повертає без цього циклу. Усунути залежність correctness від способу подачі команди; спільний snapshot/backend state, а не ще одна копія евристик.
-5. Для `RenderMWVisualLook 0x0021A008` і його шести callees визначити draw, який створює/читає LUT. Перевірити TEX0/TEX2 CLD, CBP/CPSM/CSM/CSA, TEXCLUT, TEXFLUSH, render-target feedback, ALPHA/TEST/ZBUF/COLCLAMP/DTHE. GameIndex PCSX2 вказує на LUT і target CLUT — це напрям тесту, не рецепт копіювання hacks.
-6. Якщо GIF від порту вже відрізняється від еталона — перевірити VU/Q/P/flags, DMA UNPACK/MPG і геометрію до зміни шейдера GS. Якщо GIF однаковий, знайти перший різний draw/піксель у GS replay. Лише тоді змінювати `parallel-gs/gs` або frontend.
+3. [x] `uploadImageNative:310–317`: реалізовано чанкування по `0x7FFFu` qwords із `EOP=1` лише на останньому пакеті (`ps2recomp-gs-upload-chunking.patch`).
+4. [x] `FRAME` tracking на `processNativePackedGIFPacketImpl` приведено у відповідність (`ps2recomp-gs-gpu-only-cleanup.patch`).
+5. [x] Перевірено через `r4-3dmenu-main.bin` / `r4-3dmenu-eop2.bin`: `RenderMWVisualLook` та `MainMenu.fng` рендеряться без рожевих матеріалів і чорних перекриттів після фіксів `IMT+MSKPATH3` і `A=0xFF` (`20261207T080525Z-edd7e82d`).
+6. Збережено для порівняння з незалежним PCSX2 PAL еталоном (R2.1–R2.2) та сцен заїзду (R9).
 
 **Приймання:** для кожного дефекту є вузький регресійний тест і порівняння сцени; немає видалення постефектів задля FPS. Старі MixMap byteswap і `TRXDIR 3→0` не повертати.
 

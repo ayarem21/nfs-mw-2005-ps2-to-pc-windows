@@ -32,6 +32,9 @@
 26. `ps2recomp-gs-upload-chunking.patch` — розбиває великі `uploadImageNative` (>32767 qwords) на чанки з `EOP=1` лише на останньому пакеті у `gs_parallel_backend.cpp`.
 27. `ps2recomp-gs-replay-register-state.patch` — зберігає й відновлює `ParallelGS::RegisterState` у GPU replay dump (`snapshotRegisterState` / `restoreRegisterState`), забезпечуючи 1:1 відтворення без розбіжностей початкового контексту.
 
+34. `ps2recomp-vif1-imt-path3-eop.patch` — у режимі `GIF_MODE.IMT=1` (`0x4`) при розмаскуванні `VIF_MSKPATH3(0)` (`ps2_vif1_interpreter.cpp` -> `flushMaskedPath3Packets(true)` у `ps2_memory.cpp`) пропускає рівно один `EOP=1` GIF-пакет із `m_path3MaskedFifo` замість зливання усього 2.4 МБ `PATH3` DMA chain за раз (O(1) offset) + юніт-тест у `ps2_memory_tests.cpp`.
+35. `ps2recomp-host-scanout-opaque-alpha.patch` — примусово виставляє `A=0xFF` у `s_uploadBuffer` (`ps2_runtime.cpp`) під час копіювання кадру для Raylib `DrawTexturePro`, бо відеовихід PS2 CRTC ігнорує альфа-канал кадрового буфера, а області `MainMenu.fng` з `FB_ALPHA=0` перекривалися чорним.
+
 Перелік відповідає поточному ordered list у `compilar.ps1`; Результат `f7a56532…` і 452/462 стосується попереднього набору з 21 патчем, а не поточного GPU-only кандидата. Його видалення CPU-тестів і спільну функціональність ще потрібно перевірити.
 
 ## Experimental (not in default build)
