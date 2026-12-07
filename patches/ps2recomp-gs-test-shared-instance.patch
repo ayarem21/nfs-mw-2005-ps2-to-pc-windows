@@ -1,0 +1,746 @@
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 10ce022..c9292bc 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -41,6 +41,13 @@ namespace
+     constexpr uint32_t kGsCallbackGp = 0x0036A7F0u;
+     constexpr uint32_t kGsCallbackCallerSp = 0x00123450u;
+ 
++    GS &getSharedTestGs(uint8_t *vram, uint32_t vramSize, GSRegisters *regs)
++    {
++        static GS s_gs;
++        s_gs.init(vram, vramSize, regs);
++        return s_gs;
++    }
++
+     static_assert(sizeof(GsImageMem) == 12, "GsImageMem size mismatch");
+ 
+     void setRegU32(R5900Context &ctx, int reg, uint32_t value)
+@@ -314,6 +321,9 @@ namespace
+         std::memcpy(vram.data() + off, &pixel, sizeof(pixel));
+     }
+ 
++    uint32_t readReferencePSMCT32Pixel(const GS &gs, uint32_t fbp, uint32_t fbw, uint32_t x, uint32_t y) { return gs.ReadVram(GS_PSM_CT32, fbp, (fbw != 0u) ? fbw : 1u, x, y); }
++
++
+     uint32_t readReferencePSMCT32Pixel(const std::vector<uint8_t> &vram,
+                                        uint32_t fbp,
+                                        uint32_t fbw,
+@@ -341,6 +351,11 @@ namespace
+         writeReferencePSMCT32Pixel(vram, frameBaseToBlock(fbp), fbw, x, y, pixel);
+     }
+ 
++    uint32_t readReferenceFramePSMCT32Pixel(const GS &gs, uint32_t fbp, uint32_t fbw, uint32_t x, uint32_t y)
++    {
++        return gs.ReadVram(GS_PSM_CT32, frameBaseToBlock(fbp), (fbw != 0u) ? fbw : 1u, x, y);
++    }
++
+     uint32_t readReferenceFramePSMCT32Pixel(const std::vector<uint8_t> &vram,
+                                             uint32_t fbp,
+                                             uint32_t fbw,
+@@ -376,8 +391,7 @@ namespace
+         constexpr uint32_t kSourceDepth = 0x22222222u;
+ 
+         std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-        GS gs;
+-        gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++        GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+         gs.WriteVram(framePsm, kFrameBlock, 1u, 0u, 0u, initialFramebuffer);
+         gs.WriteVram(GS_PSM_Z32, kDepthBlock, 1u, 0u, 0u, initialDepth);
+@@ -710,8 +724,7 @@ void register_ps2_gs_tests()
+         tc.Run("clearFramebufferContext clears the requested context even if another context is active", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kCtx0Color = 0x11223344u;
+             constexpr uint32_t kCtx1Sentinel = 0xAABBCCDDu;
+@@ -739,8 +752,7 @@ void register_ps2_gs_tests()
+         tc.Run("XYZ3 culls a triangle strip primitive without desynchronizing the vertex queue", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kColor = 0xFF0000FFu;
+             constexpr uint64_t kFrame =
+@@ -771,9 +783,9 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_XYZ3, xyz(0u, 6u));
+             gs.writeRegister(GS_REG_XYZ2, xyz(6u, 6u));
+ 
+-            t.Equals(readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u), 0u,
++            t.Equals(readReferencePSMCT32Pixel(gs, 0u, 1u, 1u, 1u), 0u,
+                      "XYZ3 should suppress the completed ABC triangle");
+-            t.Equals(readReferencePSMCT32Pixel(vram, 0u, 1u, 4u, 4u), kColor,
++            t.Equals(readReferencePSMCT32Pixel(gs, 0u, 1u, 4u, 4u), kColor,
+                      "the next XYZ2 should draw BCD from the advanced strip queue");
+         });
+ 
+@@ -782,8 +794,7 @@ void register_ps2_gs_tests()
+             auto renderFoggedPoint = [](bool fogEnabled, uint8_t fog, uint32_t fogColor = 0u) -> uint32_t
+             {
+                 std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-                GS gs;
+-                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++                GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+                 constexpr uint64_t kFrame =
+                     (1ull << 16) |
+@@ -805,7 +816,7 @@ void register_ps2_gs_tests()
+                 gs.writeRegister(GS_REG_FOG, static_cast<uint64_t>(fog) << 56);
+                 gs.writeRegister(GS_REG_XYZ2, 0ull);
+ 
+-                return readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
++                return readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
+             };
+ 
+             t.Equals(renderFoggedPoint(false, 0x80u), 0x80FFFFFFu,
+@@ -823,8 +834,7 @@ void register_ps2_gs_tests()
+             auto renderPoint = [](bool usePrmodeAttributes) -> uint32_t
+             {
+                 std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-                GS gs;
+-                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++                GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+                 constexpr uint64_t kFrame =
+                     (1ull << 16) |
+@@ -847,7 +857,7 @@ void register_ps2_gs_tests()
+                 gs.writeRegister(GS_REG_PRIM, static_cast<uint64_t>(GS_PRIM_POINT));
+                 gs.writeRegister(GS_REG_XYZ2, 0ull);
+ 
+-                return readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
++                return readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
+             };
+ 
+             t.Equals(renderPoint(true), 0x80000000u,
+@@ -859,8 +869,7 @@ void register_ps2_gs_tests()
+         tc.Run("PABE bypasses alpha blend for low-alpha source pixels", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             gs.writeRegister(GS_REG_FRAME_1, (1ull << 16)); // FBW=1, PSMCT32, FBP=0
+             gs.writeRegister(GS_REG_ZBUF_1, (1ull << 32));
+@@ -909,8 +918,7 @@ void register_ps2_gs_tests()
+         tc.Run("FBA forces the framebuffer alpha high bit on CT32 writes", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             gs.writeRegister(GS_REG_FRAME_1, (1ull << 16));
+             gs.writeRegister(GS_REG_ZBUF_1, (1ull) << 32);
+@@ -922,20 +930,18 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_RGBAQ, 0x01112233ull);
+             gs.writeRegister(GS_REG_XYZ2, 0ull);
+ 
+-            uint32_t pixelWithoutFba = 0u;
+-            std::memcpy(&pixelWithoutFba, vram.data(), sizeof(pixelWithoutFba));
++            const uint32_t pixelWithoutFba = gs.ReadVram(GS_PSM_CT32, 0u, 1u, 0u, 0u);
+             t.Equals(pixelWithoutFba, 0x01112233u,
+                      "without FBA, CT32 writes should preserve the source alpha byte");
+ 
+-            std::memset(vram.data(), 0, sizeof(uint32_t));
++            gs.WriteVram(GS_PSM_CT32, 0u, 1u, 0u, 0u, 0u);
+ 
+             gs.writeRegister(GS_REG_PRIM, static_cast<uint64_t>(GS_PRIM_POINT));
+             gs.writeRegister(GS_REG_FBA_1, 1ull);
+             gs.writeRegister(GS_REG_RGBAQ, 0x01112233ull);
+             gs.writeRegister(GS_REG_XYZ2, 0ull);
+ 
+-            uint32_t pixelWithFba = 0u;
+-            std::memcpy(&pixelWithFba, vram.data(), sizeof(pixelWithFba));
++            const uint32_t pixelWithFba = gs.ReadVram(GS_PSM_CT32, 0u, 1u, 0u, 0u);
+             t.Equals(pixelWithFba, 0x81112233u,
+                      "with FBA enabled, CT32 writes should force the framebuffer alpha high bit");
+         });
+@@ -943,8 +949,7 @@ void register_ps2_gs_tests()
+         tc.Run("CT32 raster writes alias cleanly into later CT32 texture sampling", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint64_t kFrame1 =
+                 (0ull << 0) |
+@@ -1006,7 +1011,7 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_UV, kUvRow1);
+             gs.writeRegister(GS_REG_XYZ2, 0ull);
+ 
+-            const uint32_t dstPixel = readReferenceFramePSMCT32Pixel(vram, 150u, 1u, 0u, 0u);
++            const uint32_t dstPixel = readReferenceFramePSMCT32Pixel(gs, 150u, 1u, 0u, 0u);
+             t.Equals(dstPixel, static_cast<uint32_t>(kSourceColor),
+                      "CT32 primitives should land in the same local-memory layout that later CT32 texture sampling expects");
+         });
+@@ -1014,8 +1019,7 @@ void register_ps2_gs_tests()
+         tc.Run("FST sprite 1:1 CT32 copies preserve source texels at the right and bottom edges", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrame =
+@@ -1081,7 +1085,7 @@ void register_ps2_gs_tests()
+             {
+                 for (uint32_t x = 0u; x < 4u; ++x)
+                 {
+-                    const uint32_t pixel = readReferenceFramePSMCT32Pixel(vram, 150u, 1u, x, y);
++                    const uint32_t pixel = readReferenceFramePSMCT32Pixel(gs, 150u, 1u, x, y);
+                     t.Equals(pixel, kSourcePixels[x],
+                              "1:1 FST sprite copies should preserve each source texel without off-by-one edge skew");
+                 }
+@@ -1091,8 +1095,7 @@ void register_ps2_gs_tests()
+         tc.Run("fullscreen display copy tracks the preferred presentation source frame", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint64_t kFrame2 =
+                 150ull |
+@@ -1183,8 +1186,7 @@ void register_ps2_gs_tests()
+                 (639ull << 32) |
+                 (447ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kDisplayPixel = 0x00332211u;
+             constexpr uint32_t kSourcePixel = 0x00665544u;
+@@ -1313,8 +1315,7 @@ void register_ps2_gs_tests()
+             regs.smode2 = 1u;
+             regs.dispfb1 = (1ull << 9) | 150u;
+             regs.display1 = (63ull << 32) | (63ull << 44);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+             for (uint32_t y = 0; y < 64u; ++y)
+                 writeReferenceFramePSMCT32Pixel(vram, 150u, 1u, 0u, y, 0xFF332211u);
+ 
+@@ -1370,8 +1371,7 @@ void register_ps2_gs_tests()
+                 (63ull << 32) |
+                 (63ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kTopLeft = 0xFF332211u;
+             constexpr uint32_t kTopRight = 0xFF665544u;
+@@ -1424,8 +1424,7 @@ void register_ps2_gs_tests()
+                 (639ull << 32) |
+                 (447ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kSourceTbp0 = 64u;
+             constexpr uint32_t kSourcePixelRow1 = 0x00665544u;
+@@ -1537,8 +1536,7 @@ void register_ps2_gs_tests()
+                 (639ull << 32) |
+                 (447ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kRow1Pixel =
+                 0x44u |
+@@ -1601,8 +1599,7 @@ void register_ps2_gs_tests()
+                 (static_cast<uint64_t>(GS_PSM_CT32) << 15);
+             regs.display2 = regs.display1;
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kCircuit1Pixel =
+                 200u |
+@@ -1663,8 +1660,7 @@ void register_ps2_gs_tests()
+                 (639ull << 32) |
+                 (447ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kPixel =
+                 0x22u |
+@@ -1703,8 +1699,7 @@ void register_ps2_gs_tests()
+                 (639ull << 32) |
+                 (479ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kLastRowPixel =
+                 0x12u |
+@@ -1750,8 +1745,7 @@ void register_ps2_gs_tests()
+                 (639ull << 32) |
+                 (447ull << 44);
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             constexpr uint32_t kLine0 = 0x000000FFu;
+             constexpr uint32_t kLine1 = 0x0000FF00u;
+@@ -1799,8 +1793,7 @@ void register_ps2_gs_tests()
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+             GSRegisters regs{};
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             std::vector<uint8_t> packet;
+             appendU64(packet, makeGifTag(2u, GIF_FMT_PACKED, 1u, true));
+@@ -1823,8 +1816,7 @@ void register_ps2_gs_tests()
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+             GSRegisters regs{};
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+             std::vector<uint8_t> packet;
+             appendU64(packet, makeGifTag(2u, GIF_FMT_PACKED, 1u, true));
+@@ -1846,8 +1838,7 @@ void register_ps2_gs_tests()
+         tc.Run("reserved PSM 0x3F uses null VRAM handlers", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0xA5u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             t.Equals(gs.ReadVram(0x3Fu, 0u, 1u, 0u, 0u), 0u,
+                      "reserved PSM reads should use the null handler");
+@@ -1976,8 +1967,7 @@ void register_ps2_gs_tests()
+             for (const auto &sample : cases)
+             {
+                 std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-                GS gs;
+-                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++                GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+                 writeReferencePSMT4Texel(vram, kTexTbp, 8u, sample.x, sample.y, sample.index);
+                 const uint32_t clutOff = referenceAddrPSMCT32(kClutCbp, 1u, sample.index, 0u);
+@@ -2003,7 +1993,7 @@ void register_ps2_gs_tests()
+                 gs.writeRegister(GS_REG_ST, packSt(s, tVal));
+                 gs.writeRegister(GS_REG_XYZ2, (0ull << 0) | (64ull << 16));
+ 
+-                const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u);
++                const uint32_t pixel = readReferencePSMCT32Pixel(gs, 0u, 1u, 1u, 1u);
+                 t.Equals(pixel, sample.color,
+                          "T4 triangle sampling should fetch the manual-layout atlas texel from the correct 128x128 page");
+             }
+@@ -2043,8 +2033,7 @@ void register_ps2_gs_tests()
+         tc.Run("GIF REGLIST with odd register count consumes 128-bit padding before next tag", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             const uint64_t bitblt =
+                 (static_cast<uint64_t>(0u) << 0) |
+@@ -2095,8 +2084,7 @@ void register_ps2_gs_tests()
+         tc.Run("GIF REGLIST NREG=0 is treated as sixteen descriptors", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             const uint64_t bitblt =
+                 (static_cast<uint64_t>(0u) << 0) |
+@@ -2151,8 +2139,7 @@ void register_ps2_gs_tests()
+             PS2Memory mem;
+             t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
+ 
+-            GS gs;
+-            gs.init(mem.getGSVRAM(), static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &mem.gs());
++            GS &gs = getSharedTestGs(mem.getGSVRAM(), static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &mem.gs());
+ 
+             const uint64_t signalValue = (0xFFFFFFFFull << 32) | 0x11223344ull;
+             gs.writeRegister(GS_REG_SIGNAL, signalValue);
+@@ -2173,8 +2160,7 @@ void register_ps2_gs_tests()
+         tc.Run("GIF IMAGE packet writes host-to-local data into GS VRAM", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             // Setup for host->local transfer to DBP=0, DBW=1, PSMCT32, rect 2x2.
+             const uint64_t bitblt =
+@@ -2228,8 +2214,7 @@ void register_ps2_gs_tests()
+         tc.Run("GIF FLG=3 (IMAGE2) packet writes host-to-local data like IMAGE", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             // Setup for host->local transfer to DBP=0, DBW=1, PSMCT32, rect 2x2.
+             const uint64_t bitblt =
+@@ -2283,8 +2268,7 @@ void register_ps2_gs_tests()
+         tc.Run("GIF load-image packet uses native upload fast path", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             const uint64_t bitblt =
+                 (static_cast<uint64_t>(0u) << 0) |
+@@ -2344,8 +2328,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS local-to-host transfer supports partial incremental reads", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             for (uint32_t x = 0; x < 4u; ++x)
+             {
+@@ -2396,8 +2379,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS CT24 host-local-host transfer preserves 24-bit RGB payload", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             const uint64_t bitblt =
+                 (static_cast<uint64_t>(0u) << 0) |      // SBP
+@@ -2439,8 +2421,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS PSMT4 host-local-host keeps nibble packing stable", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             const uint64_t bitblt =
+                 (static_cast<uint64_t>(0u) << 0) |      // SBP
+@@ -2473,8 +2454,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS PSMT4 host-local upload keeps position across split IMAGE packets", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             const uint64_t bitblt =
+                 (static_cast<uint64_t>(0u) << 0) |
+@@ -2521,8 +2501,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS CT32 upload aliases cleanly into later PSMT8 sampling", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexWidth = 128u;
+             constexpr uint32_t kTexHeight = 64u;
+@@ -2629,8 +2608,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS PSMT4 local-local copy respects swizzled page layout", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kSrcBp = 64u;
+             constexpr uint32_t kDstBp = 96u;
+@@ -2704,8 +2682,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T4 CSM1 CLUT cache survives source VRAM reuse", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kClutCbp = 128u;
+@@ -2774,8 +2751,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS texture page buffer hides local-memory writes until TEXFLUSH", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTextureTbp = 32u; // Physical GS page 1.
+             constexpr uint64_t kFrame =
+@@ -2836,8 +2812,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T8 CT32-uploaded CSM1 CLUT follows swizzled palette layout", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kClutCbp = 128u;
+@@ -2919,8 +2894,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T8 CSM1 applies CSA and masks CSA bit 4 for CT32 CLUTs", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kClutCbp = 128u;
+@@ -2981,8 +2955,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T4 CSM1 preserves CSA bit 4 for CT16 CLUTs", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kClutCbp = 128u;
+@@ -3047,8 +3020,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS TEX0 dimensions saturate at 1024 pixels", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrameReg =
+@@ -3107,8 +3079,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS TEX2 updates CLUT state independently from TEX0", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kWrongClutCbp = 128u;
+@@ -3175,8 +3146,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS TEXCLUT offsets T8 CLUT fetch coordinates", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kClutCbp = 128u;
+@@ -3240,8 +3210,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS TEXA expands CT24 alpha and honors AEM for black texels", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrameReg =
+@@ -3306,8 +3275,8 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_UV, (16ull << 0));
+             gs.writeRegister(GS_REG_XYZ2, (32ull << 0) | (16ull << 16));
+ 
+-            const uint32_t redPixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
+-            const uint32_t blackPixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 0u);
++            const uint32_t redPixel = readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
++            const uint32_t blackPixel = readReferencePSMCT32Pixel(gs, 0u, 1u, 1u, 0u);
+             t.Equals(redPixel, kExpectedRed,
+                      "TEXA should supply TA0 as the alpha for non-alpha CT24 texels");
+             t.Equals(blackPixel, kExpectedBlack,
+@@ -3317,8 +3286,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS TCC=0 MODULATE uses texture RGB and keeps vertex alpha", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrameReg =
+@@ -3371,7 +3339,7 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_UV, 0ull);
+             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
+ 
+-            const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
++            const uint32_t pixel = readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
+             t.Equals(pixel, kExpectedPixel,
+                      "TCC=0 MODULATE should still use texture RGB while sourcing alpha from the shaded vertex");
+         });
+@@ -3379,8 +3347,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS HIGHLIGHT adds vertex alpha into RGB and texture alpha into A", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrameReg =
+@@ -3433,7 +3400,7 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_UV, 0ull);
+             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
+ 
+-            const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
++            const uint32_t pixel = readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
+             t.Equals(pixel, kExpectedPixel,
+                      "HIGHLIGHT should add the shaded vertex alpha into RGB and accumulate texture plus vertex alpha");
+         });
+@@ -3441,8 +3408,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS HIGHLIGHT2 keeps texture alpha while adding vertex alpha into RGB", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrameReg =
+@@ -3495,7 +3461,7 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_UV, 0ull);
+             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
+ 
+-            const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
++            const uint32_t pixel = readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
+             t.Equals(pixel, kExpectedPixel,
+                      "HIGHLIGHT2 should add the shaded vertex alpha into RGB while preserving the texture alpha");
+         });
+@@ -3505,8 +3471,7 @@ void register_ps2_gs_tests()
+             auto renderSamplePixel = [](uint64_t tex1Reg) -> uint32_t
+             {
+                 std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-                GS gs;
+-                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++                GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+                 constexpr uint32_t kTexTbp = 64u;
+                 constexpr uint32_t kClutCbp = 128u;
+@@ -3574,7 +3539,7 @@ void register_ps2_gs_tests()
+                 gs.writeRegister(GS_REG_ST, packSt(0.0f, 0.0f));
+                 gs.writeRegister(GS_REG_XYZ2, (0ull << 0) | (64ull << 16));
+ 
+-                return readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u);
++                return readReferencePSMCT32Pixel(gs, 0u, 1u, 1u, 1u);
+             };
+ 
+             constexpr uint64_t kTex1Linear =
+@@ -3602,8 +3567,7 @@ void register_ps2_gs_tests()
+                                        uint16_t fixedV) -> uint32_t
+             {
+                 std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-                GS gs;
+-                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++                GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+                 constexpr uint32_t kTexTbp = 64u;
+                 constexpr uint32_t kTexel0 = 0x800000FFu;
+@@ -3655,7 +3619,7 @@ void register_ps2_gs_tests()
+                 gs.writeRegister(GS_REG_UV, uv);
+                 gs.writeRegister(GS_REG_XYZ2, (32ull << 16));
+ 
+-                return readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
++                return readReferencePSMCT32Pixel(gs, 0u, 1u, 0u, 0u);
+             };
+ 
+             constexpr uint64_t kClamp = 1ull;
+@@ -3683,8 +3647,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS STQ triangle interpolation divides homogeneous coordinates after DDA", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint64_t kFrame =
+@@ -3744,7 +3707,7 @@ void register_ps2_gs_tests()
+             gs.writeRegister(GS_REG_XYZ2, (64ull << 16));
+ 
+             const uint32_t pixel =
+-                readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u);
++                readReferencePSMCT32Pixel(gs, 0u, 1u, 1u, 1u);
+             t.Equals(pixel, kHomogeneousTexel,
+                      "the DDA should interpolate S=0.75 and Q=1.375, selecting texel 2 after S/Q");
+         });
+@@ -3906,8 +3869,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS triangle fan subpixel quad fills rows without interior holes", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint64_t kFrame =
+                 (0ull << 0) |
+@@ -4246,8 +4208,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T4HL/T4HH shared-plane upload preserves both index planes via RMW", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kDbp = 64u;
+             constexpr uint32_t kDbw = 1u;
+@@ -4498,8 +4459,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T4HL/T4HH sampling reads only its own plane through independent CLUTs", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kTexTbp = 64u;
+             constexpr uint32_t kClutCbpA = 128u;
+@@ -4599,8 +4559,7 @@ void register_ps2_gs_tests()
+         tc.Run("GS T4HL upload deactivates the transfer at total_pixels and discards excess bytes", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+ 
+             constexpr uint32_t kDbw = 1u;
+             constexpr uint32_t kRrw = 8u;
+@@ -4730,8 +4689,7 @@ void register_ps2_gs_tests()
+ 
+                 std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+                 GSRegisters regs{};
+-                GS gs;
+-                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++                GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+ 
+                 std::vector<std::string> errors;
+                 uint32_t boundaries = 0u;
+@@ -4810,8 +4768,7 @@ void register_ps2_gs_tests()
+                 return f;
+             };
+ 
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++            GS &gs = getSharedTestGs(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
+             auto backend = std::make_unique<MockPresentBackend>();
+             MockPresentBackend *raw = backend.get();
+             gs.setRasterBackend(std::move(backend));

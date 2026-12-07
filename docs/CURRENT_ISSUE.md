@@ -7,7 +7,7 @@
 
 | Пріоритет | Блокер | Доказ і наступна дія |
 |---|---|---|
-| R0a | Незавершений перехід GPU-only і дубльовані дерева | Кандидат `5e5ee1cc…` із flags OFF доходить до меню й відображає зображення після виправлення порожнього snapshot. Повний набір тестів не завершено; CPU source/fixtures і гілки `m_backend` залишаються, покриття Z24/alpha не перенесено. Чистий pipeline й міграція єдиного дерева не підтверджені. |
+| R0a | Незавершений перехід GPU-only і дубльовані дерева | `gs_frontend.cpp` очищено від `m_backend`, `SIGNAL`/`FINISH` виправлено, зависання `ps2x_tests.exe` усунуто (`81 Passed / 36 Failed`, контрольний прогін `20261207T065220Z-9fde5d57` доходить до меню). Залишилося: класифікація/порт 34 GS-тестів (переведення з CPU `vram.data()` на `ReadVram` або видалення CPU-only), вилучення `gs_backend.h`/`gs_cpu_backend.*` із `gs_frontend.h` та міграція єдиного дерева. |
 | R1/R7 | Unsafe deferred guest callback в opt-in async | `applyDisplay [&]` → `flipApply` → GS worker; потрібен owned snapshot і виконання guest update на EE-потоці. Новіші baseline runs не мали async, тому причинність їхнім дефектам не приписується. |
 | R2–R4 | Візуальна регресія Vulkan, неправильні/відсутні матеріали й UI | Симптом повідомлено; немає незалежного matching PAL capture з першою розбіжністю. Перевірити raw PCRTC, field, CT16/CT32, progressive/anti-blur, CLUT/feedback. |
 | R2 | GPU capture не доведено повним | Fast packed GPU return обходить recorder. Виправити common recording і перевірити початкову GPU VRAM. |

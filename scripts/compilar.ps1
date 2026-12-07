@@ -86,7 +86,9 @@ if (Test-Path $patchesDir) {
         'ps2recomp-vif1-direct-profile.patch',
         'ps2recomp-gs-parallel-backend.patch',
         'ps2recomp-gs-remove-cpu-hist.patch',
-        'ps2recomp-gs-presentation-request.patch'
+        'ps2recomp-gs-presentation-request.patch',
+        'ps2recomp-gs-gpu-only-cleanup.patch',
+        'ps2recomp-gs-test-shared-instance.patch'
     )
     $patches = $orderedPatchNames | ForEach-Object {
         $p = Join-Path $patchesDir $_

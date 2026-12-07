@@ -1,0 +1,444 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 4d7c71f..11d59fd 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -416,17 +416,13 @@ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs) {
+   m_privRegs = privRegs;
+   const char *noRb = std::getenv("NFSMW_GS_GPU_NO_READBACK");
+   m_parallelNoReadback = (noRb != nullptr && noRb[0] == '1');
+-  if (!m_backend) {
+-    if (!m_parallelBackend)
+-      m_parallelBackend = std::make_unique<GSParallelBackend>();
+-    if (!m_parallelBackend->init(vramSize)) {
+-      std::fprintf(stderr, "[gs-parallel] FATAL: Vulkan/paraLLEl-GS initialization failed (GPU-only mode; CPU GS backend removed).\n");
+-      std::fflush(stderr);
+-      m_parallelBackend.reset();
+-      throw std::runtime_error("Vulkan/paraLLEl-GS initialization failed");
+-    }
+-  } else {
+-    m_backend->Initialize(vram, vramSize);
++  if (!m_parallelBackend)
++    m_parallelBackend = std::make_unique<GSParallelBackend>();
++  if (!m_parallelBackend->init(vramSize)) {
++    std::fprintf(stderr, "[gs-parallel] FATAL: Vulkan/paraLLEl-GS initialization failed (GPU-only mode; CPU GS backend removed).\n");
++    std::fflush(stderr);
++    m_parallelBackend.reset();
++    throw std::runtime_error("Vulkan/paraLLEl-GS initialization failed");
+   }
+   reset();
+ }
+@@ -471,14 +467,9 @@ void GS::reset() {
+   m_hasPreferredDisplaySource = false;
+   m_flipDisplayRegisters = {};
+   m_knownFramePsmByFbp.fill(0xFFu);
+-  if (m_parallelBackend && !m_backend) {
++  if (m_parallelBackend) {
+     m_parallelBackend->reset(m_localMemoryStorage, m_localMemorySize);
+   }
+-  if (m_backend) {
+-    m_backend->Flush();
+-    m_backend->Sync(GSSyncReason::Reset);
+-    m_backend->Reset();
+-  }
+   {
+     std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+     m_hostPresentationFrame.clear();
+@@ -516,10 +507,7 @@ void GS::snapshotVRAM() {
+   // selected backend alive and unswappable for the duration of the call.
+   std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+   std::vector<uint8_t> snapshot;
+-  if (m_backend) {
+-    m_backend->Sync(GSSyncReason::DebugReadback);
+-    m_backend->SnapshotVram(snapshot);
+-  } else if (m_parallelBackend) {
++  if (m_parallelBackend) {
+     m_parallelBackend->snapshotVram(snapshot);
+   } else {
+     return;
+@@ -555,8 +543,7 @@ GSDebugSnapshot GS::getDebugSnapshot() const {
+   snapshot.bitbltbuf = m_bitbltbuf;
+   snapshot.trxpos = m_trxpos;
+   snapshot.trxreg = m_trxreg;
+-  const GSTransferSnapshot transfer =
+-      m_backend ? m_backend->GetTransferSnapshot() : GSTransferSnapshot{};
++  const GSTransferSnapshot transfer{};
+   snapshot.trxdir = transfer.direction;
+   snapshot.transferX = transfer.x;
+   snapshot.transferY = transfer.y;
+@@ -626,8 +613,7 @@ GSDebugHistoryEntry GS::makeDebugEventUnlocked(GSDebugEventKind kind) const {
+   entry.bitbltbuf = m_bitbltbuf;
+   entry.trxpos = m_trxpos;
+   entry.trxreg = m_trxreg;
+-  const GSTransferSnapshot transfer =
+-      m_backend ? m_backend->GetTransferSnapshot() : GSTransferSnapshot{};
++  const GSTransferSnapshot transfer{};
+   entry.trxdir = transfer.direction;
+   entry.transferPixels = transfer.totalPixels;
+   return entry;
+@@ -753,8 +739,7 @@ void GS::recordTransferDebugEventUnlocked() {
+ 
+   GSDebugHistoryEntry entry =
+       makeDebugEventUnlocked(GSDebugEventKind::Transfer);
+-  entry.transferPixels =
+-      m_backend ? m_backend->GetTransferSnapshot().totalPixels : 0u;
++  entry.transferPixels = 0u;
+   recordDebugEventUnlocked(entry);
+ }
+ 
+@@ -893,11 +878,7 @@ void GS::submitDisplayFlipImpl(bool queued,
+     const auto tLock = perfEnabled ? Clock::now() : Clock::time_point{};
+     if (perfEnabled)
+       lockMs = std::chrono::duration<double, std::milli>(tLock - t0).count();
+-    if (m_backend) {
+-      m_backend->Flush();
+-      m_backend->Sync(GSSyncReason::Presentation);
+-      committedFrame = m_backend->Present(request);
+-    } else if (m_parallelBackend) {
++    if (m_parallelBackend) {
+       committedFrame = m_parallelBackend->present(
+           request,
+           m_privRegs ? m_privRegs->csr.load(std::memory_order_acquire) : 0ull,
+@@ -999,7 +980,7 @@ void GS::latchHostPresentationFrame() {
+   uint64_t flipId = 0;
+   {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-    if ((!m_backend && !m_parallelBackend) || !m_privRegs) {
++    if (!m_parallelBackend || !m_privRegs) {
+       std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+       m_hostPresentationFrame.clear();
+       m_hasHostPresentationFrame = false;
+@@ -1085,19 +1066,14 @@ void GS::latchHostPresentationFrame() {
+         fs.flipDisplayRegisters = m_flipDisplayRegisters;
+         s_gsReplayRecorder.writeBytes(&fs, sizeof(fs));
+         std::vector<uint8_t> vramSnap;
+-        if (m_backend)
+-          m_backend->SnapshotVram(vramSnap);
+-        else if (m_parallelBackend)
++        if (m_parallelBackend)
+           m_parallelBackend->snapshotVram(vramSnap);
+         if (vramSnap.size() != m_localMemorySize)
+           vramSnap.assign(m_localMemoryStorage,
+                           m_localMemoryStorage + m_localMemorySize);
+         s_gsReplayRecorder.writeBytes(vramSnap.data(), vramSnap.size());
+         std::vector<uint8_t> clutSnap;
+-        if (m_backend)
+-          m_backend->SnapshotClut(clutSnap);
+-        s_gsReplayRecorder.writeU32(static_cast<uint32_t>(clutSnap.size()));
+-        s_gsReplayRecorder.writeBytes(clutSnap.data(), clutSnap.size());
++        s_gsReplayRecorder.writeU32(0u);
+         s_gsReplayRecorder.active = true;
+         s_gsReplayRecorder.boundaries = 0u;
+         s_gsReplayRecorder.events = 0u;
+@@ -1127,9 +1103,7 @@ void GS::latchHostPresentationFrame() {
+       s_gsReplayRecorder.writeU32(static_cast<uint32_t>(packedPix.size()));
+       s_gsReplayRecorder.writeBytes(packedPix.data(), packedPix.size());
+       std::vector<uint8_t> vramSnap;
+-      if (m_backend)
+-        m_backend->SnapshotVram(vramSnap);
+-      else if (m_parallelBackend)
++      if (m_parallelBackend)
+         m_parallelBackend->snapshotVram(vramSnap);
+       if (vramSnap.size() != m_localMemorySize)
+         vramSnap.assign(m_localMemoryStorage,
+@@ -1202,11 +1176,7 @@ void GS::latchHostPresentationFrame() {
+   PresentationFrame frame{};
+   {
+     std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+-    if (m_backend) {
+-      m_backend->Flush();
+-      m_backend->Sync(GSSyncReason::Presentation);
+-      frame = m_backend->Present(request);
+-    } else if (m_parallelBackend) {
++    if (m_parallelBackend) {
+       frame = m_parallelBackend->present(
+           request,
+           m_privRegs ? m_privRegs->csr.load(std::memory_order_acquire) : 0ull,
+@@ -1325,7 +1295,7 @@ bool GS::copyLatchedHostPresentationFrame(
+ }
+ 
+ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes) {
+-  if (!data || sizeBytes < 16 || (!m_backend && !m_parallelBackend))
++  if (!data || sizeBytes < 16 || !m_parallelBackend)
+     return;
+   if (m_asyncEnabled) {
+     AsyncCmd cmd{};
+@@ -1339,7 +1309,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes) {
+ 
+ void GS::processGIFPacketImpl(const uint8_t *data, uint32_t sizeBytes) {
+   std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  if (!data || sizeBytes < 16 || (!m_backend && !m_parallelBackend))
++  if (!data || sizeBytes < 16 || !m_parallelBackend)
+     return;
+ 
+   if (s_gsReplayRecorder.active && !s_gsReplayRecorder.done) {
+@@ -1351,7 +1321,7 @@ void GS::processGIFPacketImpl(const uint8_t *data, uint32_t sizeBytes) {
+       ++s_gsReplayRecorder.events;
+     }
+   }
+-  if (!m_backend && m_parallelBackend) {
++  if (m_parallelBackend) {
+     m_parallelBackend->gifTransfer(data, sizeBytes);
+     for (uint32_t ci = 0u; ci < 2u; ++ci) {
+       const uint32_t fbp = m_parallelBackend->getFrameFbp(ci);
+@@ -1464,7 +1434,7 @@ void GS::processGIFPacketImpl(const uint8_t *data, uint32_t sizeBytes) {
+ }
+ 
+ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes) {
+-  if (!data || sizeBytes < 16u || (!m_backend && !m_parallelBackend))
++  if (!data || sizeBytes < 16u || !m_parallelBackend)
+     return false;
+   if (!validatePackedGifPacket(data, sizeBytes))
+     return false;
+@@ -1481,7 +1451,7 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes) {
+ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
+                                           uint32_t sizeBytes) {
+   std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  if (!data || sizeBytes < 16u || (!m_backend && !m_parallelBackend))
++  if (!data || sizeBytes < 16u || !m_parallelBackend)
+     return false;
+ 
+   if (m_pendingImageBytes > 0u)
+@@ -1490,7 +1460,7 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
+   if (!validatePackedGifPacket(data, sizeBytes))
+     return false;
+ 
+-  if (!m_backend && m_parallelBackend) {
++  if (m_parallelBackend) {
+     m_parallelBackend->gifTransfer(data, sizeBytes);
+     ++m_nativePackedGIFPacketCount;
+     return true;
+@@ -1540,7 +1510,7 @@ bool GS::processNativePackedGIFPacketImpl(const uint8_t *data,
+ void GS::uploadImageNative(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg,
+                            uint64_t trxdir, const uint8_t *data,
+                            uint32_t sizeBytes) {
+-  if (!data || sizeBytes == 0u || (!m_backend && !m_parallelBackend))
++  if (!data || sizeBytes == 0u || !m_parallelBackend)
+     return;
+   if (m_asyncEnabled) {
+     AsyncCmd cmd{};
+@@ -1574,7 +1544,7 @@ void GS::uploadImageNativeImpl(uint64_t bitbltbuf, uint64_t trxpos,
+       ++s_gsReplayRecorder.events;
+     }
+   }
+-  if (!m_backend && m_parallelBackend) {
++  if (m_parallelBackend) {
+     m_parallelBackend->uploadImageNative(bitbltbuf, trxpos, trxreg, trxdir,
+                                          data, sizeBytes);
+     return;
+@@ -1585,7 +1555,7 @@ void GS::uploadImageNativeImpl(uint64_t bitbltbuf, uint64_t trxpos,
+ void GS::uploadImageNativeUnlocked(uint64_t bitbltbuf, uint64_t trxpos,
+                                    uint64_t trxreg, uint64_t trxdir,
+                                    const uint8_t *data, uint32_t sizeBytes) {
+-  if (!data || sizeBytes == 0 || (!m_backend && !m_parallelBackend))
++  if (!data || sizeBytes == 0 || !m_parallelBackend)
+     return;
+ 
+   writeRegisterUnlocked(GS_REG_BITBLTBUF, bitbltbuf);
+@@ -1867,13 +1837,32 @@ void GS::writeRegisterImpl(uint8_t regAddr, uint64_t value) {
+       ++s_gsReplayRecorder.events;
+     }
+   }
+-  if (!m_backend && m_parallelBackend) {
++  if (m_parallelBackend) {
+     m_parallelBackend->writeRegister(regAddr, value);
+     if (regAddr == GS_REG_FRAME_1 || regAddr == GS_REG_FRAME_2) {
+       const uint32_t fbp = static_cast<uint32_t>(value & 0x1FFu);
+       const uint8_t psm = static_cast<uint8_t>((value >> 24) & 0x3Fu);
+       if (fbp < m_knownFramePsmByFbp.size())
+         m_knownFramePsmByFbp[fbp] = psm;
++    } else if (regAddr == GS_REG_SIGNAL && m_privRegs) {
++      const uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFFull);
++      const uint32_t mask = static_cast<uint32_t>(value >> 32);
++      uint32_t lo = static_cast<uint32_t>(m_privRegs->siglblid & 0xFFFFFFFFull);
++      lo = (lo & ~mask) | (id & mask);
++      m_privRegs->siglblid =
++          (m_privRegs->siglblid & 0xFFFFFFFF00000000ULL) | lo;
++      m_privRegs->csr.fetch_or(0x1);
++    } else if (regAddr == GS_REG_FINISH) {
++      m_parallelBackend->flush();
++      if (m_privRegs)
++        m_privRegs->csr.fetch_or(0x2);
++    } else if (regAddr == GS_REG_LABEL && m_privRegs) {
++      const uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFFull);
++      const uint32_t mask = static_cast<uint32_t>(value >> 32);
++      uint32_t hi = static_cast<uint32_t>(m_privRegs->siglblid >> 32);
++      hi = (hi & ~mask) | (id & mask);
++      m_privRegs->siglblid = (static_cast<uint64_t>(hi) << 32) |
++                             (m_privRegs->siglblid & 0xFFFFFFFFull);
+     }
+     return;
+   }
+@@ -2019,7 +2008,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+     t.csm = static_cast<uint8_t>((value >> 55) & 0x1);
+     t.csa = static_cast<uint8_t>((value >> 56) & 0x1F);
+     t.cld = static_cast<uint8_t>((value >> 61) & 0x7);
+-    m_backend->LoadClut(t, m_texclut);
+     break;
+   }
+   case GS_REG_CLAMP_1:
+@@ -2047,7 +2035,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+     t.csm = static_cast<uint8_t>((value >> 55) & 0x1);
+     t.csa = static_cast<uint8_t>((value >> 56) & 0x1F);
+     t.cld = static_cast<uint8_t>((value >> 61) & 0x7);
+-    m_backend->LoadClut(t, m_texclut);
+     break;
+   }
+   case GS_REG_XYOFFSET_1:
+@@ -2146,15 +2133,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+   }
+   case GS_REG_TRXDIR: {
+     m_trxdir = static_cast<uint32_t>(value & 0x3);
+-
+-    if (m_backend) {
+-      GSTransferCommand command{};
+-      command.bitbltbuf = m_bitbltbuf;
+-      command.trxpos = m_trxpos;
+-      command.trxreg = m_trxreg;
+-      command.direction = m_trxdir;
+-      m_backend->BeginTransfer(command);
+-    }
+     recordTransferDebugEventUnlocked();
+     break;
+   }
+@@ -2173,8 +2151,6 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+     m_fogB = static_cast<uint8_t>((value >> 16) & 0xFFu);
+     break;
+   case GS_REG_TEXFLUSH:
+-    if (m_backend)
+-      m_backend->TextureFlush();
+     break;
+   case GS_REG_SCANMSK:
+     m_scanmsk = value;
+@@ -2230,10 +2206,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value) {
+     break;
+   }
+   case GS_REG_FINISH: {
+-    if (m_backend) {
+-      m_backend->Flush();
+-      m_backend->Sync(GSSyncReason::Finish);
+-    } else if (m_parallelBackend) {
++    if (m_parallelBackend) {
+       m_parallelBackend->flush();
+     }
+     if (m_privRegs)
+@@ -2324,14 +2297,13 @@ void GS::vertexKick(bool drawing) {
+   if (m_vtxCount < needed)
+     return;
+ 
+-  if (drawing && m_backend) {
++  if (drawing) {
+     GSPrimitiveBatch batch = buildDrawBatch(needed);
+     if (batch.state.context.frame.fbw > 0u &&
+         batch.state.context.frame.fbp < m_knownFramePsmByFbp.size())
+       m_knownFramePsmByFbp[batch.state.context.frame.fbp] =
+           batch.state.context.frame.psm;
+     updatePreferredDisplaySourceForDraw(batch);
+-    m_backend->Submit(batch);
+     recordDrawDebugEventUnlocked(needed);
+   }
+ 
+@@ -2362,58 +2334,35 @@ void GS::vertexKick(bool drawing) {
+ }
+ 
+ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes) {
+-  if (m_backend)
+-    m_backend->UploadImage(data, sizeBytes);
++  (void)data;
++  (void)sizeBytes;
+ }
+ 
+ bool GS::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba) {
+-  drainAsyncQueue(AsyncFenceReason::Reset);
+-  std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  return m_backend &&
+-         m_backend->ClearFramebuffer(m_ctx[(contextIndex != 0u) ? 1 : 0], rgba);
++  (void)contextIndex;
++  (void)rgba;
++  return false;
+ }
+ 
+ bool GS::clearActiveFramebuffer(uint32_t rgba) {
+-  drainAsyncQueue(AsyncFenceReason::Reset);
+-  std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  return m_backend && m_backend->ClearFramebuffer(activeContext(), rgba);
++  (void)rgba;
++  return false;
+ }
+ 
+ uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes) {
+-  drainAsyncQueue(AsyncFenceReason::LocalToHost);
+-  std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
++  (void)dst;
++  (void)maxBytes;
++  return 0u;
+ }
+ 
+ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend) {
+-  drainAsyncQueue(AsyncFenceReason::Reset);
+-  std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+-  if (m_backend) {
+-    m_backend->Flush();
+-    m_backend->Sync(GSSyncReason::Reset);
+-
+-    if (m_localMemoryStorage && m_localMemorySize != 0u) {
+-      std::vector<uint8_t> localMemory;
+-      m_backend->SnapshotVram(localMemory);
+-      const size_t bytes =
+-          std::min<size_t>(localMemory.size(), m_localMemorySize);
+-      if (bytes != 0u)
+-        std::memcpy(m_localMemoryStorage, localMemory.data(), bytes);
+-    }
+-  }
+-
+-  m_backend = std::move(backend);
+-  if (m_backend)
+-    m_backend->Initialize(m_localMemoryStorage, m_localMemorySize);
++  (void)backend;
+ }
+ 
+ uint32_t GS::ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x,
+                       uint32_t y) const {
+   const_cast<GS *>(this)->drainAsyncQueue(AsyncFenceReason::ReadVram);
+   std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  if (m_backend)
+-    return m_backend->ReadVram(psm, base, bw, x, y);
+   return m_parallelBackend ? m_parallelBackend->readVram(psm, base, bw, x, y) : 0u;
+ }
+ 
+@@ -2421,9 +2370,7 @@ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x,
+                    uint32_t y, uint32_t value) {
+   drainAsyncQueue(AsyncFenceReason::Reset);
+   std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-  if (m_backend)
+-    m_backend->WriteVram(psm, base, bw, x, y, value);
+-  else if (m_parallelBackend)
++  if (m_parallelBackend)
+     m_parallelBackend->writeVram(psm, base, bw, x, y, value);
+ }
+ 
+@@ -2573,11 +2520,7 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
+ 
+   {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-    if (m_backend) {
+-      m_backend->Initialize(m_localMemoryStorage, m_localMemorySize);
+-      if (!clutSnap.empty())
+-        m_backend->RestoreClut(clutSnap.data(), clutSnap.size());
+-    } else if (m_parallelBackend) {
++    if (m_parallelBackend) {
+       m_parallelBackend->reset(m_localMemoryStorage, m_localMemorySize);
+     }
+     applyPrivRegs(pr);
+@@ -2728,9 +2671,7 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
+         outErrors.emplace_back(msg);
+       }
+       std::vector<uint8_t> gotVram;
+-      if (m_backend)
+-        m_backend->SnapshotVram(gotVram);
+-      else if (m_parallelBackend)
++      if (m_parallelBackend)
+         m_parallelBackend->snapshotVram(gotVram);
+       if (gotVram.size() != vramSize)
+         gotVram.assign(m_localMemoryStorage, m_localMemoryStorage + vramSize);

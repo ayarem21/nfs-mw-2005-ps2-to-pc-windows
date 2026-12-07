@@ -1,6 +1,6 @@
 # Поточний стан і журнал досліджень
 
-Оновлено **2026-12-04**. Ціль: `SLES-53857`, European Black Edition, штатний темп PAL і правильне зображення. [План реалізації](ROADMAP.md) · [Блокери](CURRENT_ISSUE.md) · [Гіпотези](HYPOTHESES.md).
+Оновлено **2026-12-07**. Ціль: `SLES-53857`, European Black Edition, штатний темп PAL і правильне зображення. [План реалізації](ROADMAP.md) · [Блокери](CURRENT_ISSUE.md) · [Гіпотези](HYPOTHESES.md).
 
 ## Актуальне резюме
 
@@ -10,10 +10,22 @@
 | GS | GPU-only кандидат `5e5ee1cc…` показує меню після виправлення snapshot; 1×; GPU→CPU→OpenGL | PAL scanout, матеріали й UI щодо незалежного еталона; видимі артефакти |
 | VU1 | Інтерпретатор, manual blocks, opt-in AOT із EFU/recovery; обмежений replay меню | Повна точність ISA, покриття інших сцен і гарантований приріст |
 | Продуктивність | Поточний EXE: три чисті GPU записи 4,390–4,785 нових ID/с | Cadence оригіналу; стабільний парний CPU/GPU результат цього EXE |
-| Тести | Наявні final logs: **452/462**, 10 відмов в обох режимах AOT | Чиста test suite; тотожність тестового EXE поточним sources за повним provenance |
+| Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
 | Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
 
+## [2026-12-07] R0a: усунення зависання тестів і зачистка `m_backend` у `gs_frontend.cpp`
+
+**Тип доказу: аналіз коду, синтетичні тести й траса гри.**
+
+- **Причина зависання `ps2x_tests.exe`:** кожен із 56 локальних `GS gs; gs.init(...)` у `ps2_gs_tests.cpp` створював окремий `Vulkan::Context` + `Vulkan::Device` + `paraLLEl-GS` (~2,4 GiB slab), через що прогін зупинявся в районі 45-го тесту. Переведення на спільний `getSharedTestGs(...)` скоротило прогін усього сьюту до ~13–15 с.
+- **Виправлення `gs_frontend.cpp`:** прибрано 76 залишкових посилань на `m_backend` / `GSCpuBackend` (`gs_frontend.h` не змінювався, щоб уникнути перекомпіляції 20 542 файлів `generado/`). У `GS::writeRegister` для `m_parallelBackend` відновлено оновлення `m_privRegs->siglblid` та `m_privRegs->csr` для `GS_REG_SIGNAL`, `GS_REG_FINISH` (із `flush()`) і `GS_REG_LABEL`.
+- **Патчі й збірка:** додано тематичні патчі №23 `ps2recomp-gs-gpu-only-cleanup.patch` і №24 `ps2recomp-gs-test-shared-instance.patch` у `patches/` і `compilar.ps1` (обидва пройшли `git apply --ignore-whitespace --check --reverse` на базі 22 попередніх патчів). Інкрементальна збірка в `nfsport/temp/r0a-build-z7` дала `ps2EntryRunner.exe` (SHA-256 `0c18b9d4a33c237a3aa2431ab5ebd97d510475ecadd70c864634b17be17d39af`).
+- **Перевірка тестів (`ps2x_tests.exe`, `NFSMW_VU1_AOT=1`):** **81 Passed / 36 Failed**. Тест `GS SIGNAL and FINISH set CSR bits that clear by CSR write-one acknowledge` перейшов у `Passed`. Переведення тесту `FBA forces the framebuffer alpha high bit on CT32 writes` з прямого читання `vram.data()` на `gs.ReadVram`/`gs.WriteVram` також дало `Passed` на `paraLLEl-GS`. Із 36 відмов: 1 — `VU random helpers...`, 1 — `GS autonomous replay` (проти старого `gs-replay-menu.bin`), 34 — тести `ps2_gs_tests.cpp`, які ще читають CPU `vram.data()`, тестують видалені CPU-методи (`clearFramebufferContext`, `consumeLocalToHostBytes`, `GetTransferSnapshot`, `GS texture page buffer`) або `GIF PACKED A+D DISPFB1/2` / `display flip IDs`.
+- **Контрольний прогін:** [20261207T065220Z-9fde5d57](../logs/runs/20261207T065220Z-9fde5d57/summary.md) (`0c18b9d4…`, 25 с, `MainMenuBenchmark`): меню готове на рядку 721 stdout; за 10 вікон (10.006 с) — 600 викликів показу, 27 нових ID (2.698 ID/с), 14 змін пікселів, 0 пропущених ID, 0 показів без ID.
+
 ## [2026-12-06] Підготовка скілу та MCP для Antigravity
+
+**Доповнення — локальна адаптація скілу:** у `../../ps2-recomp-Agent-SKILL/SKILL.md` і релевантних довідниках узгоджено пріоритет інструкцій користувача та `AGENTS.md`, PowerShell-only, межі сесії, фактичні шляхи порту, MSVC/Ninja, заборону прямого сканування generated/runner та збереження документації. Код порту й конфігурації збірки не змінювали. Це зміни в окремому сторонньому локальному репозиторії скілу, не у складі Git репозиторію порту.
 
 **Тип доказу: перевірка конфігурації та синтетична MCP-перевірка.** Створено стан `../../PS2_PROJECT_STATE.md` за шаблоном скілу, з посиланнями на чинні документи й правилами цього проєкту. Код порту, конфігурацію гри та збірку не змінювали; гру й тести порту не запускали.
 
