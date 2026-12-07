@@ -8,7 +8,7 @@
 | Пріоритет | Блокер | Доказ і наступна дія |
 |---|---|---|
 | R0a | Незавершений перехід GPU-only і дубльовані дерева | `gs_frontend.cpp` очищено від `m_backend`, `SIGNAL`/`FINISH` виправлено, зависання `ps2x_tests.exe` усунуто (`81 Passed / 36 Failed`, контрольний прогін `20261207T065220Z-9fde5d57` доходить до меню). Залишилося: класифікація/порт 34 GS-тестів (переведення з CPU `vram.data()` на `ReadVram` або видалення CPU-only), вилучення `gs_backend.h`/`gs_cpu_backend.*` із `gs_frontend.h` та міграція єдиного дерева. |
-| R1/R7 | Unsafe deferred guest callback в opt-in async | `applyDisplay [&]` → `flipApply` → GS worker; потрібен owned snapshot і виконання guest update на EE-потоці. Новіші baseline runs не мали async, тому причинність їхнім дефектам не приписується. |
+| R1/R7 | Delayed async `applyDisplay [&]` (частково вирішено) | R1.1 та R1.3/R1.4 реалізовано (`override_sub_002088A8` незалежно від `PERF`; `GS::submitDisplayFlip` виконує `apply()` на EE-потоці й передає owned snapshot у чергу). Залишився synthetic delayed-worker тест R1.3, `R1.2`/`R1.5`/`R1.6` і `R7` (fence/ring без `wait_idle`). |
 | R2–R4 | Візуальна регресія Vulkan, неправильні/відсутні матеріали й UI | Симптом повідомлено; немає незалежного matching PAL capture з першою розбіжністю. Перевірити raw PCRTC, field, CT16/CT32, progressive/anti-blur, CLUT/feedback. |
 | R2 | GPU capture не доведено повним | Fast packed GPU return обходить recorder. Виправити common recording і перевірити початкову GPU VRAM. |
 | R5–R7 | ~4,4–4,8 ID/с у меню далеко від цілі | Новіші шість записів 03.12 уточнили старий baseline. Повторний GPU baseline/candidate A/B з фіксованими ELF/параметрами, потім VU guards або GPU readback за exclusive profile. |

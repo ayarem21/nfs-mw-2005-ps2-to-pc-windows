@@ -1,5 +1,5 @@
 diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
-index 10ce022..c9292bc 100644
+index 10ce022..3cc821f 100644
 --- a/ps2xTest/src/ps2_gs_tests.cpp
 +++ b/ps2xTest/src/ps2_gs_tests.cpp
 @@ -41,6 +41,13 @@ namespace
@@ -359,7 +359,28 @@ index 10ce022..c9292bc 100644
  
              const uint64_t bitblt =
                  (static_cast<uint64_t>(0u) << 0) |
-@@ -2095,8 +2084,7 @@ void register_ps2_gs_tests()
+@@ -2079,15 +2068,11 @@ void register_ps2_gs_tests()
+             bool imageOk = true;
+             for (uint32_t x = 0; x < 4u && imageOk; ++x)
+             {
+-                const uint32_t off = referenceAddrPSMCT32(0u, 1u, x, 0u);
+-                for (uint32_t c = 0; c < 4u; ++c)
+-                {
+-                    if (vram[off + c] != payload[x * 4u + c])
+-                    {
+-                        imageOk = false;
+-                        break;
+-                    }
+-                }
++                const uint32_t got = gs.ReadVram(GS_PSM_CT32, 0u, 1u, x, 0u);
++                uint32_t exp = 0u;
++                std::memcpy(&exp, payload + x * 4u, 4u);
++                if (got != exp)
++                    imageOk = false;
+             }
+             t.IsTrue(imageOk, "odd REGLIST payload should not corrupt alignment of the following IMAGE tag");
+         });
+@@ -2095,8 +2080,7 @@ void register_ps2_gs_tests()
          tc.Run("GIF REGLIST NREG=0 is treated as sixteen descriptors", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -369,7 +390,28 @@ index 10ce022..c9292bc 100644
  
              const uint64_t bitblt =
                  (static_cast<uint64_t>(0u) << 0) |
-@@ -2151,8 +2139,7 @@ void register_ps2_gs_tests()
+@@ -2133,15 +2117,11 @@ void register_ps2_gs_tests()
+             bool imageOk = true;
+             for (uint32_t x = 0; x < 4u && imageOk; ++x)
+             {
+-                const uint32_t off = referenceAddrPSMCT32(0u, 1u, x, 0u);
+-                for (uint32_t c = 0; c < 4u; ++c)
+-                {
+-                    if (vram[off + c] != payload[x * 4u + c])
+-                    {
+-                        imageOk = false;
+-                        break;
+-                    }
+-                }
++                const uint32_t got = gs.ReadVram(GS_PSM_CT32, 0u, 1u, x, 0u);
++                uint32_t exp = 0u;
++                std::memcpy(&exp, payload + x * 4u, 4u);
++                if (got != exp)
++                    imageOk = false;
+             }
+             t.IsTrue(imageOk, "NREG=0 REGLIST should consume 16 data words and keep following tag aligned");
+         });
+@@ -2151,8 +2131,7 @@ void register_ps2_gs_tests()
              PS2Memory mem;
              t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
  
@@ -379,7 +421,7 @@ index 10ce022..c9292bc 100644
  
              const uint64_t signalValue = (0xFFFFFFFFull << 32) | 0x11223344ull;
              gs.writeRegister(GS_REG_SIGNAL, signalValue);
-@@ -2173,8 +2160,7 @@ void register_ps2_gs_tests()
+@@ -2173,8 +2152,7 @@ void register_ps2_gs_tests()
          tc.Run("GIF IMAGE packet writes host-to-local data into GS VRAM", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -389,7 +431,31 @@ index 10ce022..c9292bc 100644
  
              // Setup for host->local transfer to DBP=0, DBW=1, PSMCT32, rect 2x2.
              const uint64_t bitblt =
-@@ -2228,8 +2214,7 @@ void register_ps2_gs_tests()
+@@ -2209,17 +2187,14 @@ void register_ps2_gs_tests()
+                 for (uint32_t x = 0; x < 2u; ++x)
+                 {
+                     const uint32_t pixelIndex = y * 2u + x;
+-                    const uint32_t off = referenceAddrPSMCT32(0u, 1u, x, y);
+-                    for (uint32_t c = 0; c < 4u; ++c)
++                    const uint32_t got = gs.ReadVram(GS_PSM_CT32, 0u, 1u, x, y);
++                    uint32_t exp = 0u;
++                    std::memcpy(&exp, payload + pixelIndex * 4u, 4u);
++                    if (got != exp)
+                     {
+-                        if (vram[off + c] != payload[pixelIndex * 4u + c])
+-                        {
+-                            same = false;
+-                            break;
+-                        }
+-                    }
+-                    if (!same)
++                        same = false;
+                         break;
++                    }
+                 }
+             }
+             t.IsTrue(same, "GIF IMAGE transfer should write payload bytes into GS VRAM");
+@@ -2228,8 +2203,7 @@ void register_ps2_gs_tests()
          tc.Run("GIF FLG=3 (IMAGE2) packet writes host-to-local data like IMAGE", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -399,7 +465,31 @@ index 10ce022..c9292bc 100644
  
              // Setup for host->local transfer to DBP=0, DBW=1, PSMCT32, rect 2x2.
              const uint64_t bitblt =
-@@ -2283,8 +2268,7 @@ void register_ps2_gs_tests()
+@@ -2264,17 +2238,14 @@ void register_ps2_gs_tests()
+                 for (uint32_t x = 0; x < 2u; ++x)
+                 {
+                     const uint32_t pixelIndex = y * 2u + x;
+-                    const uint32_t off = referenceAddrPSMCT32(0u, 1u, x, y);
+-                    for (uint32_t c = 0; c < 4u; ++c)
++                    const uint32_t got = gs.ReadVram(GS_PSM_CT32, 0u, 1u, x, y);
++                    uint32_t exp = 0u;
++                    std::memcpy(&exp, payload + pixelIndex * 4u, 4u);
++                    if (got != exp)
+                     {
+-                        if (vram[off + c] != payload[pixelIndex * 4u + c])
+-                        {
+-                            same = false;
+-                            break;
+-                        }
+-                    }
+-                    if (!same)
++                        same = false;
+                         break;
++                    }
+                 }
+             }
+             t.IsTrue(same, "GIF FLG=3 transfer should write payload bytes into GS VRAM like IMAGE");
+@@ -2283,8 +2254,7 @@ void register_ps2_gs_tests()
          tc.Run("GIF load-image packet uses native upload fast path", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -409,7 +499,7 @@ index 10ce022..c9292bc 100644
  
              const uint64_t bitblt =
                  (static_cast<uint64_t>(0u) << 0) |
-@@ -2344,8 +2328,7 @@ void register_ps2_gs_tests()
+@@ -2344,8 +2314,7 @@ void register_ps2_gs_tests()
          tc.Run("GS local-to-host transfer supports partial incremental reads", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -419,7 +509,7 @@ index 10ce022..c9292bc 100644
  
              for (uint32_t x = 0; x < 4u; ++x)
              {
-@@ -2396,8 +2379,7 @@ void register_ps2_gs_tests()
+@@ -2396,8 +2365,7 @@ void register_ps2_gs_tests()
          tc.Run("GS CT24 host-local-host transfer preserves 24-bit RGB payload", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -429,7 +519,7 @@ index 10ce022..c9292bc 100644
  
              const uint64_t bitblt =
                  (static_cast<uint64_t>(0u) << 0) |      // SBP
-@@ -2439,8 +2421,7 @@ void register_ps2_gs_tests()
+@@ -2439,8 +2407,7 @@ void register_ps2_gs_tests()
          tc.Run("GS PSMT4 host-local-host keeps nibble packing stable", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -439,7 +529,7 @@ index 10ce022..c9292bc 100644
  
              const uint64_t bitblt =
                  (static_cast<uint64_t>(0u) << 0) |      // SBP
-@@ -2473,8 +2454,7 @@ void register_ps2_gs_tests()
+@@ -2473,8 +2440,7 @@ void register_ps2_gs_tests()
          tc.Run("GS PSMT4 host-local upload keeps position across split IMAGE packets", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -449,7 +539,30 @@ index 10ce022..c9292bc 100644
  
              const uint64_t bitblt =
                  (static_cast<uint64_t>(0u) << 0) |
-@@ -2521,8 +2501,7 @@ void register_ps2_gs_tests()
+@@ -2507,22 +2473,23 @@ void register_ps2_gs_tests()
+             gs.processGIFPacket(packetA.data(), static_cast<uint32_t>(packetA.size()));
+             gs.processGIFPacket(packetB.data(), static_cast<uint32_t>(packetB.size()));
+ 
+-            gs.writeRegister(GS_REG_TRXDIR, 1ull);
+-            uint8_t out[32] = {};
+-            const uint32_t outBytes = gs.consumeLocalToHostBytes(out, sizeof(out));
+-
+-            t.Equals(outBytes, 32u, "split T4 IMAGE upload should fill the full packed byte range");
+-            for (uint32_t i = 0; i < 32u; ++i)
++            for (uint32_t y = 0; y < 8u; ++y)
+             {
+-                t.Equals(out[i], packedSource[i], "split T4 IMAGE upload should preserve packed nibble order");
++                for (uint32_t x = 0; x < 8u; ++x)
++                {
++                    const uint32_t idx = y * 8u + x;
++                    const uint8_t byteVal = packedSource[idx >> 1u];
++                    const uint32_t expectedNibble = ((idx & 1u) != 0u) ? ((byteVal >> 4u) & 0xFu) : (byteVal & 0xFu);
++                    t.Equals(gs.ReadVram(GS_PSM_T4, 0u, 1u, x, y), expectedNibble,
++                             "split T4 IMAGE upload should preserve packed nibble order");
++                }
+             }
+         });
+ 
          tc.Run("GS CT32 upload aliases cleanly into later PSMT8 sampling", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -459,7 +572,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexWidth = 128u;
              constexpr uint32_t kTexHeight = 64u;
-@@ -2629,8 +2608,7 @@ void register_ps2_gs_tests()
+@@ -2629,8 +2596,7 @@ void register_ps2_gs_tests()
          tc.Run("GS PSMT4 local-local copy respects swizzled page layout", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -469,7 +582,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kSrcBp = 64u;
              constexpr uint32_t kDstBp = 96u;
-@@ -2704,8 +2682,7 @@ void register_ps2_gs_tests()
+@@ -2704,8 +2670,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T4 CSM1 CLUT cache survives source VRAM reuse", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -479,7 +592,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kClutCbp = 128u;
-@@ -2774,8 +2751,7 @@ void register_ps2_gs_tests()
+@@ -2774,8 +2739,7 @@ void register_ps2_gs_tests()
          tc.Run("GS texture page buffer hides local-memory writes until TEXFLUSH", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -489,7 +602,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTextureTbp = 32u; // Physical GS page 1.
              constexpr uint64_t kFrame =
-@@ -2836,8 +2812,7 @@ void register_ps2_gs_tests()
+@@ -2836,8 +2800,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T8 CT32-uploaded CSM1 CLUT follows swizzled palette layout", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -499,7 +612,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kClutCbp = 128u;
-@@ -2919,8 +2894,7 @@ void register_ps2_gs_tests()
+@@ -2919,8 +2882,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T8 CSM1 applies CSA and masks CSA bit 4 for CT32 CLUTs", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -509,7 +622,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kClutCbp = 128u;
-@@ -2981,8 +2955,7 @@ void register_ps2_gs_tests()
+@@ -2981,8 +2943,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T4 CSM1 preserves CSA bit 4 for CT16 CLUTs", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -519,7 +632,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kClutCbp = 128u;
-@@ -3047,8 +3020,7 @@ void register_ps2_gs_tests()
+@@ -3047,8 +3008,7 @@ void register_ps2_gs_tests()
          tc.Run("GS TEX0 dimensions saturate at 1024 pixels", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -529,7 +642,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint64_t kFrameReg =
-@@ -3107,8 +3079,7 @@ void register_ps2_gs_tests()
+@@ -3107,8 +3067,7 @@ void register_ps2_gs_tests()
          tc.Run("GS TEX2 updates CLUT state independently from TEX0", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -539,7 +652,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kWrongClutCbp = 128u;
-@@ -3175,8 +3146,7 @@ void register_ps2_gs_tests()
+@@ -3175,8 +3134,7 @@ void register_ps2_gs_tests()
          tc.Run("GS TEXCLUT offsets T8 CLUT fetch coordinates", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -549,7 +662,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kClutCbp = 128u;
-@@ -3240,8 +3210,7 @@ void register_ps2_gs_tests()
+@@ -3240,8 +3198,7 @@ void register_ps2_gs_tests()
          tc.Run("GS TEXA expands CT24 alpha and honors AEM for black texels", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -559,7 +672,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint64_t kFrameReg =
-@@ -3306,8 +3275,8 @@ void register_ps2_gs_tests()
+@@ -3306,8 +3263,8 @@ void register_ps2_gs_tests()
              gs.writeRegister(GS_REG_UV, (16ull << 0));
              gs.writeRegister(GS_REG_XYZ2, (32ull << 0) | (16ull << 16));
  
@@ -570,7 +683,7 @@ index 10ce022..c9292bc 100644
              t.Equals(redPixel, kExpectedRed,
                       "TEXA should supply TA0 as the alpha for non-alpha CT24 texels");
              t.Equals(blackPixel, kExpectedBlack,
-@@ -3317,8 +3286,7 @@ void register_ps2_gs_tests()
+@@ -3317,8 +3274,7 @@ void register_ps2_gs_tests()
          tc.Run("GS TCC=0 MODULATE uses texture RGB and keeps vertex alpha", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -580,7 +693,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint64_t kFrameReg =
-@@ -3371,7 +3339,7 @@ void register_ps2_gs_tests()
+@@ -3371,7 +3327,7 @@ void register_ps2_gs_tests()
              gs.writeRegister(GS_REG_UV, 0ull);
              gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
  
@@ -589,7 +702,7 @@ index 10ce022..c9292bc 100644
              t.Equals(pixel, kExpectedPixel,
                       "TCC=0 MODULATE should still use texture RGB while sourcing alpha from the shaded vertex");
          });
-@@ -3379,8 +3347,7 @@ void register_ps2_gs_tests()
+@@ -3379,8 +3335,7 @@ void register_ps2_gs_tests()
          tc.Run("GS HIGHLIGHT adds vertex alpha into RGB and texture alpha into A", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -599,7 +712,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint64_t kFrameReg =
-@@ -3433,7 +3400,7 @@ void register_ps2_gs_tests()
+@@ -3433,7 +3388,7 @@ void register_ps2_gs_tests()
              gs.writeRegister(GS_REG_UV, 0ull);
              gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
  
@@ -608,7 +721,7 @@ index 10ce022..c9292bc 100644
              t.Equals(pixel, kExpectedPixel,
                       "HIGHLIGHT should add the shaded vertex alpha into RGB and accumulate texture plus vertex alpha");
          });
-@@ -3441,8 +3408,7 @@ void register_ps2_gs_tests()
+@@ -3441,8 +3396,7 @@ void register_ps2_gs_tests()
          tc.Run("GS HIGHLIGHT2 keeps texture alpha while adding vertex alpha into RGB", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -618,7 +731,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint64_t kFrameReg =
-@@ -3495,7 +3461,7 @@ void register_ps2_gs_tests()
+@@ -3495,7 +3449,7 @@ void register_ps2_gs_tests()
              gs.writeRegister(GS_REG_UV, 0ull);
              gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
  
@@ -627,7 +740,7 @@ index 10ce022..c9292bc 100644
              t.Equals(pixel, kExpectedPixel,
                       "HIGHLIGHT2 should add the shaded vertex alpha into RGB while preserving the texture alpha");
          });
-@@ -3505,8 +3471,7 @@ void register_ps2_gs_tests()
+@@ -3505,8 +3459,7 @@ void register_ps2_gs_tests()
              auto renderSamplePixel = [](uint64_t tex1Reg) -> uint32_t
              {
                  std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -637,7 +750,7 @@ index 10ce022..c9292bc 100644
  
                  constexpr uint32_t kTexTbp = 64u;
                  constexpr uint32_t kClutCbp = 128u;
-@@ -3574,7 +3539,7 @@ void register_ps2_gs_tests()
+@@ -3574,7 +3527,7 @@ void register_ps2_gs_tests()
                  gs.writeRegister(GS_REG_ST, packSt(0.0f, 0.0f));
                  gs.writeRegister(GS_REG_XYZ2, (0ull << 0) | (64ull << 16));
  
@@ -646,7 +759,7 @@ index 10ce022..c9292bc 100644
              };
  
              constexpr uint64_t kTex1Linear =
-@@ -3602,8 +3567,7 @@ void register_ps2_gs_tests()
+@@ -3602,8 +3555,7 @@ void register_ps2_gs_tests()
                                         uint16_t fixedV) -> uint32_t
              {
                  std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -656,7 +769,7 @@ index 10ce022..c9292bc 100644
  
                  constexpr uint32_t kTexTbp = 64u;
                  constexpr uint32_t kTexel0 = 0x800000FFu;
-@@ -3655,7 +3619,7 @@ void register_ps2_gs_tests()
+@@ -3655,7 +3607,7 @@ void register_ps2_gs_tests()
                  gs.writeRegister(GS_REG_UV, uv);
                  gs.writeRegister(GS_REG_XYZ2, (32ull << 16));
  
@@ -665,7 +778,7 @@ index 10ce022..c9292bc 100644
              };
  
              constexpr uint64_t kClamp = 1ull;
-@@ -3683,8 +3647,7 @@ void register_ps2_gs_tests()
+@@ -3683,8 +3635,7 @@ void register_ps2_gs_tests()
          tc.Run("GS STQ triangle interpolation divides homogeneous coordinates after DDA", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -675,7 +788,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint64_t kFrame =
-@@ -3744,7 +3707,7 @@ void register_ps2_gs_tests()
+@@ -3744,7 +3695,7 @@ void register_ps2_gs_tests()
              gs.writeRegister(GS_REG_XYZ2, (64ull << 16));
  
              const uint32_t pixel =
@@ -684,7 +797,7 @@ index 10ce022..c9292bc 100644
              t.Equals(pixel, kHomogeneousTexel,
                       "the DDA should interpolate S=0.75 and Q=1.375, selecting texel 2 after S/Q");
          });
-@@ -3906,8 +3869,7 @@ void register_ps2_gs_tests()
+@@ -3906,8 +3857,7 @@ void register_ps2_gs_tests()
          tc.Run("GS triangle fan subpixel quad fills rows without interior holes", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -694,7 +807,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint64_t kFrame =
                  (0ull << 0) |
-@@ -4246,8 +4208,7 @@ void register_ps2_gs_tests()
+@@ -4246,8 +4196,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T4HL/T4HH shared-plane upload preserves both index planes via RMW", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -704,7 +817,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kDbp = 64u;
              constexpr uint32_t kDbw = 1u;
-@@ -4498,8 +4459,7 @@ void register_ps2_gs_tests()
+@@ -4498,8 +4447,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T4HL/T4HH sampling reads only its own plane through independent CLUTs", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -714,7 +827,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kTexTbp = 64u;
              constexpr uint32_t kClutCbpA = 128u;
-@@ -4599,8 +4559,7 @@ void register_ps2_gs_tests()
+@@ -4599,8 +4547,7 @@ void register_ps2_gs_tests()
          tc.Run("GS T4HL upload deactivates the transfer at total_pixels and discards excess bytes", [](TestCase &t)
          {
              std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
@@ -724,7 +837,7 @@ index 10ce022..c9292bc 100644
  
              constexpr uint32_t kDbw = 1u;
              constexpr uint32_t kRrw = 8u;
-@@ -4730,8 +4689,7 @@ void register_ps2_gs_tests()
+@@ -4730,8 +4677,7 @@ void register_ps2_gs_tests()
  
                  std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
                  GSRegisters regs{};
@@ -734,7 +847,7 @@ index 10ce022..c9292bc 100644
  
                  std::vector<std::string> errors;
                  uint32_t boundaries = 0u;
-@@ -4810,8 +4768,7 @@ void register_ps2_gs_tests()
+@@ -4810,8 +4756,7 @@ void register_ps2_gs_tests()
                  return f;
              };
  

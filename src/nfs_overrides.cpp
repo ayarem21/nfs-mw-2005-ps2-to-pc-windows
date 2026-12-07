@@ -3083,7 +3083,8 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
   };
   // eDisplayFrame calls here after eSwapScreenBuffers. Engine initialization
   // also calls VRAMView and must not publish a game-frame ID.
-  if (isPerfEnabled() && callerRa == 0x0020DB04u) {
+  // NFSMW-Port (R1): frame publication must not depend on NFSMW_PERF.
+  if (callerRa == 0x0020DB04u) {
     runtime->gs().submitDisplayFlip(true, applyDisplay);
   } else {
     applyDisplay();

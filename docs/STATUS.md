@@ -13,6 +13,18 @@
 | Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
 | Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
 
+## [2026-12-07] R0a (порт GS-тестів) та R1.1 / R1.3 / R1.4 (DisplayFlip)
+
+**Тип доказу: аналіз коду, синтетичні тести й траса гри.**
+
+- **Порт тестів у `ps2_gs_tests.cpp`:** переведено на `gs.ReadVram` тести `GIF IMAGE`, `GIF FLG=3 (IMAGE2)`, `GIF REGLIST` (2 тести) і `GS PSMT4 host-local upload keeps position across split IMAGE packets` — усі 5 стали **Passed** на `paraLLEl-GS`. У повному 458-тестовому прогоні `ps2x_tests.exe` (`NFSMW_VU1_AOT=1`, до останньої правки PSMT4) зафіксовано **398 Passed / 60 Failed** за 1 хв 54 с (вперше пройдено всі сьюти без зависання).
+- **R1.1 (`nfs_overrides.cpp`):** у `override_sub_002088A8` прибрано умову `isPerfEnabled() &&` перед `submitDisplayFlip(true, applyDisplay)` — публікація кадру тепер не залежить від `NFSMW_PERF`.
+- **R1.3 / R1.4 (`gs_frontend.cpp`):** `GS::submitDisplayFlip` тепер завжди виконує `apply()` на потоці викликача (EE-потоці) під `m_stateMutex`, формує незмінний snapshot (`GSPresentationRequest`, `csrSnapshot`, `smode1Snapshot`, `knownPsmSnapshot`) і лише його передає в `m_asyncQueue` при `NFSMW_GS_ASYNC=1` (усуває dangling `applyDisplay [&]` та `applyPrivRegs(r)` із replay).
+- **Патчі й збірка:** оновлено `ps2recomp-gs-gpu-only-cleanup.patch` і `ps2recomp-gs-test-shared-instance.patch` (обидва пройшли `git apply --ignore-whitespace --check --reverse`). Перезібрано `ps2EntryRunner.exe` (SHA-256 `e02a422d6d57029982f3710afe99dfe81150c6be013a6ba321b8b5a278bb1898`).
+- **Контрольні прогони `e02a422d…`:**
+  - [20261207T070523Z-99ae5be3](../logs/runs/20261207T070523Z-99ae5be3/summary.md) (`MainMenuBenchmark`, 25 с): меню готове на рядку 725 stdout; за 13 вікон (13.009 с) — 32 нових ID (`2.460 ID/с`), 0 пропущених, 0 без ID.
+  - [20261207T070607Z-a3e709d1](../logs/runs/20261207T070607Z-a3e709d1/summary.md) (`NFSMW_PERF=0`, 25 с): завершено за `time_limit` без збоїв.
+
 ## [2026-12-07] R0a: усунення зависання тестів і зачистка `m_backend` у `gs_frontend.cpp`
 
 **Тип доказу: аналіз коду, синтетичні тести й траса гри.**
