@@ -482,7 +482,11 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
     had_efu = False
 
     body: List[str] = []
-    # Check if block ever writes flags/vf
+    any_reads_flags = any(l["reads_flags"] for _, _, l in decoded_pairs)
+    last_flag_idx = -1
+    for _i, (_, _u, _) in enumerate(decoded_pairs):
+        if _u["writes_flags"]:
+            last_flag_idx = _i
     for idx, (m, u, l) in enumerate(decoded_pairs):
         # 1. Compute stall cycles needed before pair `idx`
         req_t = t
@@ -564,7 +568,8 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             body.append(f"    float uvf_{idx}[4]{{}};")
         if u["write_acc"] != 0:
             body.append(f"    float uacc_{idx}[4]{{}};")
-        if u["writes_flags"]:
+        emit_u_flags = bool(u["writes_flags"]) and (any_reads_flags or idx == last_flag_idx)
+        if emit_u_flags:
             body.append(f"    uint32_t uf_{idx}_mac = 0u, uf_{idx}_st = 0u, uf_{idx}_ex = 0u;")
 
         # Emit upper op
@@ -576,21 +581,24 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             fs = u["fs"]
             ft = u["ft"]
             flag_args = f"uf_{idx}_mac, uf_{idx}_st, uf_{idx}_ex"
+            bc_fn = "aotFmacBcRaw" if emit_u_flags else "aotFmacBcFast"
+            vec_fn = "aotFmacVecRaw" if emit_u_flags else "aotFmacVecFast"
+            bc_tail = f", {flag_args}" if emit_u_flags else ""
             if op <= 0x1B:
                 bc = op & 3
-                if op <= 0x03: body.append(f"    aotFmacBcRaw({dest}u, false, 1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}], {flag_args});")
-                elif op <= 0x07: body.append(f"    aotFmacBcRaw({dest}u, false, -1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}], {flag_args});")
-                elif op <= 0x0B: body.append(f"    aotFmacBcRaw({dest}u, true, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}], {flag_args});")
-                elif op <= 0x0F: body.append(f"    aotFmacBcRaw({dest}u, true, -1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}], {flag_args});")
+                if op <= 0x03: body.append(f"    {bc_fn}({dest}u, false, 1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                elif op <= 0x07: body.append(f"    {bc_fn}({dest}u, false, -1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                elif op <= 0x0B: body.append(f"    {bc_fn}({dest}u, true, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                elif op <= 0x0F: body.append(f"    {bc_fn}({dest}u, true, -1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
                 elif op <= 0x13: body.append(f"    aotMaxBc({dest}u, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]);")
                 elif op <= 0x17: body.append(f"    aotMiniBc({dest}u, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]);")
-                else: body.append(f"    aotFmacBcRaw({dest}u, false, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}], {flag_args});")
+                else: body.append(f"    {bc_fn}({dest}u, false, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
             elif op in (0x1C, 0x1E, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27):
                 sc_expr = "m_state.q" if op in (0x1C, 0x20, 0x21, 0x24, 0x25) else "m_state.i"
                 has_acc = "true" if op in (0x21, 0x23, 0x25, 0x27) else "false"
                 sign_b = "-1" if op in (0x24, 0x25, 0x26, 0x27) else "1"
                 is_mul = "true" if op in (0x1C, 0x1E, 0x21, 0x23, 0x25, 0x27) else "false"
-                body.append(f"    aotFmacBcRaw({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}, {flag_args});")
+                body.append(f"    {bc_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}{bc_tail});")
             elif op == 0x1D:
                 body.append(f"    aotMaxBc({dest}u, {dst_var}, m_state.vf[{fs}], m_state.i);")
             elif op == 0x1F:
@@ -603,7 +611,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
                 has_acc = "true" if op in (0x29, 0x2D) else "false"
                 sign_b = "-1" if op in (0x2C, 0x2D) else "1"
                 is_mul = "true" if op in (0x29, 0x2A, 0x2D) else "false"
-                body.append(f"    aotFmacVecRaw({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}], {flag_args});")
+                body.append(f"    {vec_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}]{bc_tail});")
         elif uk == "upper_acc":
             dst_var = f"uacc_{idx}"
             sp = u["sp"]
@@ -611,23 +619,26 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             fs = u["fs"]
             ft = u["ft"]
             flag_args = f"uf_{idx}_mac, uf_{idx}_st, uf_{idx}_ex"
+            bc_fn = "aotFmacBcRaw" if emit_u_flags else "aotFmacBcFast"
+            vec_fn = "aotFmacVecRaw" if emit_u_flags else "aotFmacVecFast"
+            bc_tail = f", {flag_args}" if emit_u_flags else ""
             if sp <= 0x1B:
                 bc = sp & 3
                 has_acc = "true" if (0x08 <= sp <= 0x0F) else "false"
                 sign_b = "-1" if (0x04 <= sp <= 0x07 or 0x0C <= sp <= 0x0F) else "1"
                 is_mul = "true" if (0x08 <= sp <= 0x0F or 0x18 <= sp <= 0x1B) else "false"
-                body.append(f"    aotFmacBcRaw({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}], {flag_args});")
+                body.append(f"    {bc_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
             elif sp in (0x1C, 0x1E, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27):
                 sc_expr = "m_state.q" if sp in (0x1C, 0x20, 0x21, 0x24, 0x25) else "m_state.i"
                 has_acc = "true" if sp in (0x21, 0x23, 0x25, 0x27) else "false"
                 sign_b = "-1" if sp in (0x24, 0x25, 0x26, 0x27) else "1"
                 is_mul = "true" if sp in (0x1C, 0x1E, 0x21, 0x23, 0x25, 0x27) else "false"
-                body.append(f"    aotFmacBcRaw({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}, {flag_args});")
+                body.append(f"    {bc_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}{bc_tail});")
             else:
                 has_acc = "true" if sp in (0x29, 0x2D) else "false"
                 sign_b = "-1" if sp in (0x2C, 0x2D) else "1"
                 is_mul = "true" if sp in (0x29, 0x2A, 0x2D) else "false"
-                body.append(f"    aotFmacVecRaw({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}], {flag_args});")
+                body.append(f"    {vec_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}]{bc_tail});")
         elif uk == "upper_conv":
             sp = u["sp"]
             dest = u["dest"]
@@ -847,7 +858,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             pending_vf.append((t + 4, f"lvf_{idx}", l_reg, eff_l_lanes))
             for c in lanes_list(eff_l_lanes):
                 vf_ready[l_reg][c] = t + 4
-        if u["writes_flags"]:
+        if emit_u_flags:
             pending_flags.append((t + 4, f"uf_{idx}"))
             flag_ready = t + 4
         if lk == "FCSET":
@@ -994,6 +1005,22 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("        }")
     lines.append("    }")
     # Helpers for raw FMAC + static flags
+    lines.append("    auto aotFmacVecFast = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, const float *b) {")
+    lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
+    lines.append("            if ((dest & (1u << (3u - c))) == 0u) continue;")
+    lines.append("            if (hasAcc) { const float p = a[c] * b[c]; dst[c] = (signB >= 0) ? (m_state.acc[c] + p) : (m_state.acc[c] - p); }")
+    lines.append("            else if (isMul) { dst[c] = a[c] * b[c]; }")
+    lines.append("            else { dst[c] = (signB >= 0) ? (a[c] + b[c]) : (a[c] - b[c]); }")
+    lines.append("        }")
+    lines.append("    };")
+    lines.append("    auto aotFmacBcFast = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, float bn) {")
+    lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
+    lines.append("            if ((dest & (1u << (3u - c))) == 0u) continue;")
+    lines.append("            if (hasAcc) { const float p = a[c] * bn; dst[c] = (signB >= 0) ? (m_state.acc[c] + p) : (m_state.acc[c] - p); }")
+    lines.append("            else if (isMul) { dst[c] = a[c] * bn; }")
+    lines.append("            else { dst[c] = (signB >= 0) ? (a[c] + bn) : (a[c] - bn); }")
+    lines.append("        }")
+    lines.append("    };")
     lines.append("    auto aotFmacVecRaw = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, const float *b, uint32_t &outMac, uint32_t &outStatus, uint32_t &outExtraSticky) {")
     lines.append("        uint8_t laneFlags[4]{}; uint32_t extraSticky = 0u;")
     lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
