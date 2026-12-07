@@ -13,6 +13,13 @@
 | Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
 | Відтворюваність | Є локальний EXE й перевірені прогони; робоче дерево для збірки підготовлене із зафіксованого pin | Повний оновлений pipeline й об'єднання дерев не перевірені |
 
+## [2026-12-07] R2.5: 1:1 GPU capture & replay через збереження `RegisterState`
+
+**Тип доказу: синтетичний тест і capture гри.**
+
+- **Виправлення (`gs_parallel_backend.h/.cpp`, `gs_frontend.cpp`):** додано `snapshotRegisterState` та `restoreRegisterState` для збереження й відновлення внутрішнього `ParallelGS::RegisterState` у `clutSnap` файлу `GSRP` v2. Оформлено в патч №27 [`ps2recomp-gs-replay-register-state.patch`](../patches/ps2recomp-gs-replay-register-state.patch).
+- **Перевірка 1:1:** новим `ps2EntryRunner.exe` (`0318e34b…`, прогін [20261207T073553Z-0d9a80ca](../logs/runs/20261207T073553Z-0d9a80ca/summary.md)) знято `nfsport/artifacts/r4-replay-verify.bin`. Прогін `ps2x_tests.exe` із `NFSMW_GS_REPLAY_FILE=r4-replay-verify.bin` дав **399 Passed / 59 Failed**, а тест `GS autonomous replay matches MainMenu.fng frames 1:1` пройшов на всіх 4 межах (`boundaries=4`, `elapsed_ms=1525.03`, `381.26 ms/boundary`, **Passed**).
+
 ## [2026-12-07] R4.3 (`uploadImageNative` chunking) та capture `MainMenu.fng`
 
 **Тип доказу: аналіз коду, capture гри й розбір GIF-потоку.**

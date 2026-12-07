@@ -1,0 +1,76 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h b/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h
+index 1a98ced..96faaa1 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h
+@@ -33,6 +33,8 @@ public:
+                                 bool doReadback);
+ 
+     void snapshotVram(std::vector<uint8_t> &out) const;
++    void snapshotRegisterState(std::vector<uint8_t> &out) const;
++    void restoreRegisterState(const uint8_t *data, size_t size);
+     uint32_t readVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const;
+     void writeVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value);
+ 
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 790e49d..b9876f6 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1084,7 +1084,10 @@ void GS::latchHostPresentationFrame() {
+                           m_localMemoryStorage + m_localMemorySize);
+         s_gsReplayRecorder.writeBytes(vramSnap.data(), vramSnap.size());
+         std::vector<uint8_t> clutSnap;
+-        s_gsReplayRecorder.writeU32(0u);
++        if (m_parallelBackend)
++          m_parallelBackend->snapshotRegisterState(clutSnap);
++        s_gsReplayRecorder.writeU32(static_cast<uint32_t>(clutSnap.size()));
++        s_gsReplayRecorder.writeBytes(clutSnap.data(), clutSnap.size());
+         s_gsReplayRecorder.active = true;
+         s_gsReplayRecorder.boundaries = 0u;
+         s_gsReplayRecorder.events = 0u;
+@@ -2507,6 +2510,8 @@ bool GS::runReplayFile(const char *path, std::vector<std::string> &outErrors,
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (m_parallelBackend) {
+       m_parallelBackend->reset(m_localMemoryStorage, m_localMemorySize);
++      if (!clutSnap.empty())
++        m_parallelBackend->restoreRegisterState(clutSnap.data(), clutSnap.size());
+     }
+     applyPrivRegs(pr);
+     std::memcpy(m_ctx, fs.ctx, sizeof(m_ctx));
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+index ca2e433..ba74657 100644
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -608,6 +608,33 @@ void GSParallelBackend::snapshotVram(std::vector<uint8_t> &out) const
+     std::memcpy(out.data(), ptr, m_impl->vramSize);
+ }
+ 
++void GSParallelBackend::snapshotRegisterState(std::vector<uint8_t> &out) const
++{
++    std::lock_guard<std::mutex> lock(m_impl->apiMutex);
++    ensureGraniteThreadRegistered();
++    if (!m_impl->initialized)
++    {
++        out.clear();
++        return;
++    }
++    m_impl->iface.flush();
++    const auto &regs = m_impl->iface.get_register_state();
++    out.resize(sizeof(regs));
++    std::memcpy(out.data(), &regs, sizeof(regs));
++}
++
++void GSParallelBackend::restoreRegisterState(const uint8_t *data, size_t size)
++{
++    std::lock_guard<std::mutex> lock(m_impl->apiMutex);
++    ensureGraniteThreadRegistered();
++    if (!m_impl->initialized || !data)
++        return;
++    auto &regs = m_impl->iface.get_register_state();
++    if (size != sizeof(regs))
++        return;
++    std::memcpy(&regs, data, sizeof(regs));
++}
++
+ uint32_t GSParallelBackend::readVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const
+ {
+     std::lock_guard<std::mutex> lock(m_impl->apiMutex);
