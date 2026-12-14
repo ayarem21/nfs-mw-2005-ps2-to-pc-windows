@@ -1,0 +1,217 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 8c6eea4..799d7f9 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -301,6 +301,8 @@ private:
+     void ensureAsyncWorkerStarted();
+     void stopAsyncWorker();
+     void enqueueAsyncCmd(AsyncCmd &&cmd);
++    void enqueueAsyncBytes(AsyncCmd::Type type, const uint8_t *data, uint32_t sizeBytes,
++                           uint64_t u0 = 0, uint64_t u1 = 0, uint64_t u2 = 0, uint64_t u3 = 0);
+     void drainAsyncQueue(AsyncFenceReason reason);
+     void asyncWorkerLoop();
+ 
+@@ -318,6 +320,7 @@ private:
+     std::condition_variable m_asyncCvNotFull;
+     std::condition_variable m_asyncCvDone;
+     std::deque<AsyncCmd> m_asyncQueue;
++    std::vector<std::vector<uint8_t>> m_asyncFreeBuffers;
+     size_t m_asyncQueuedBytes = 0;
+     uint32_t m_asyncPendingFlips = 0;
+     uint64_t m_asyncInFlight = 0;
+diff --git a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
+index 2012083..4847c7b 100644
+--- a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
++++ b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
+@@ -33,11 +33,12 @@ public:
+     void submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl = false);
+ 
+     void drain();
+-    bool empty() const { return m_queue.empty(); }
++    bool empty() const { return m_activeCount == 0u; }
+ 
+ private:
+     ProcessPacketFn m_processFn;
+     std::vector<GifArbiterPacket> m_queue;
++    size_t m_activeCount = 0u;
+ 
+     static bool isImagePacket(const uint8_t *data, uint32_t sizeBytes);
+     static uint8_t pathPriority(GifPathId id);
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index d7896c0..8c27e5a 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -311,8 +311,50 @@ void GS::enqueueAsyncCmd(AsyncCmd &&cmd) {
+   }
+   ++m_asyncInFlight;
+   ++m_asyncProf.cmds;
++  const bool shouldNotify = m_asyncQueue.empty() && !m_asyncWorkerBusy;
+   m_asyncQueue.push_back(std::move(cmd));
+-  m_asyncCvWork.notify_one();
++  if (shouldNotify)
++    m_asyncCvWork.notify_one();
++}
++
++void GS::enqueueAsyncBytes(AsyncCmd::Type type, const uint8_t *data,
++                           uint32_t sizeBytes, uint64_t u0, uint64_t u1,
++                           uint64_t u2, uint64_t u3) {
++  static constexpr size_t kMaxAsyncCmds = 8192u;
++  static constexpr size_t kMaxAsyncBytes = 16u * 1024u * 1024u;
++  ensureAsyncWorkerStarted();
++  std::unique_lock<std::mutex> lock(m_asyncMutex);
++  if (m_asyncQueue.size() >= kMaxAsyncCmds ||
++      m_asyncQueuedBytes + sizeBytes > kMaxAsyncBytes) {
++    m_asyncCvNotFull.wait(lock, [&]() {
++      if (m_asyncStop)
++        return true;
++      return m_asyncQueue.size() < kMaxAsyncCmds &&
++             (m_asyncQueuedBytes + sizeBytes <= kMaxAsyncBytes ||
++              m_asyncQueue.empty());
++    });
++  }
++  if (m_asyncStop)
++    return;
++
++  AsyncCmd cmd{};
++  cmd.type = type;
++  cmd.u0 = u0;
++  cmd.u1 = u1;
++  cmd.u2 = u2;
++  cmd.u3 = u3;
++  if (!m_asyncFreeBuffers.empty()) {
++    cmd.bytes = std::move(m_asyncFreeBuffers.back());
++    m_asyncFreeBuffers.pop_back();
++  }
++  cmd.bytes.assign(data, data + sizeBytes);
++  m_asyncQueuedBytes += sizeBytes;
++  ++m_asyncInFlight;
++  ++m_asyncProf.cmds;
++  const bool shouldNotify = m_asyncQueue.empty() && !m_asyncWorkerBusy;
++  m_asyncQueue.push_back(std::move(cmd));
++  if (shouldNotify)
++    m_asyncCvWork.notify_one();
+ }
+ 
+ void GS::drainAsyncQueue(AsyncFenceReason reason) {
+@@ -393,6 +435,11 @@ void GS::asyncWorkerLoop() {
+         --m_asyncPendingFlips;
+         m_asyncCvNotFull.notify_one();
+       }
++      if (!cmd.bytes.empty() && cmd.bytes.capacity() <= 262144u &&
++          m_asyncFreeBuffers.size() < 256u) {
++        cmd.bytes.clear();
++        m_asyncFreeBuffers.push_back(std::move(cmd.bytes));
++      }
+       if (m_asyncInFlight > 0u)
+         --m_asyncInFlight;
+       m_asyncWorkerBusy = false;
+@@ -1314,10 +1361,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes) {
+   if (!data || sizeBytes < 16 || !m_parallelBackend)
+     return;
+   if (m_asyncEnabled) {
+-    AsyncCmd cmd{};
+-    cmd.type = AsyncCmd::Type::GifPacket;
+-    cmd.bytes.assign(data, data + sizeBytes);
+-    enqueueAsyncCmd(std::move(cmd));
++    enqueueAsyncBytes(AsyncCmd::Type::GifPacket, data, sizeBytes);
+     return;
+   }
+   processGIFPacketImpl(data, sizeBytes);
+@@ -1455,10 +1499,7 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes) {
+   if (!validatePackedGifPacket(data, sizeBytes))
+     return false;
+   if (m_asyncEnabled) {
+-    AsyncCmd cmd{};
+-    cmd.type = AsyncCmd::Type::NativePackedGifPacket;
+-    cmd.bytes.assign(data, data + sizeBytes);
+-    enqueueAsyncCmd(std::move(cmd));
++    enqueueAsyncBytes(AsyncCmd::Type::NativePackedGifPacket, data, sizeBytes);
+     return true;
+   }
+   return processNativePackedGIFPacketImpl(data, sizeBytes);
+@@ -1503,14 +1544,8 @@ void GS::uploadImageNative(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg,
+   if (!data || sizeBytes == 0u || !m_parallelBackend)
+     return;
+   if (m_asyncEnabled) {
+-    AsyncCmd cmd{};
+-    cmd.type = AsyncCmd::Type::UploadImageNative;
+-    cmd.u0 = bitbltbuf;
+-    cmd.u1 = trxpos;
+-    cmd.u2 = trxreg;
+-    cmd.u3 = trxdir;
+-    cmd.bytes.assign(data, data + sizeBytes);
+-    enqueueAsyncCmd(std::move(cmd));
++    enqueueAsyncBytes(AsyncCmd::Type::UploadImageNative, data, sizeBytes,
++                      bitbltbuf, trxpos, trxreg, trxdir);
+     return;
+   }
+   uploadImageNativeImpl(bitbltbuf, trxpos, trxreg, trxdir, data, sizeBytes);
+diff --git a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+index c0507c7..15275ea 100644
+--- a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
++++ b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+@@ -24,35 +24,39 @@ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeByte
+     if (!data || sizeBytes < 16 || !m_processFn)
+         return;
+ 
+-    GifArbiterPacket pkt;
++    if (m_activeCount >= m_queue.size())
++        m_queue.emplace_back();
++    GifArbiterPacket &pkt = m_queue[m_activeCount++];
+     pkt.pathId = pathId;
+     pkt.path2DirectHl = (pathId == GifPathId::Path2) && path2DirectHl;
+     pkt.path3Image = (pathId == GifPathId::Path3) && isImagePacket(data, sizeBytes);
+     pkt.data.resize(sizeBytes);
+     std::memcpy(pkt.data.data(), data, sizeBytes);
+-    m_queue.push_back(std::move(pkt));
+ }
+ 
+ void GifArbiter::drain()
+ {
+-    if (!m_processFn)
++    if (!m_processFn || m_activeCount == 0u)
+         return;
+ 
+-    std::stable_sort(m_queue.begin(), m_queue.end(),
+-                     [](const GifArbiterPacket &a, const GifArbiterPacket &b)
+-                     {
+-                         // DIRECTHL cannot preempt PATH3 IMAGE transfers.
+-                         if (a.path2DirectHl != b.path2DirectHl || a.path3Image != b.path3Image)
++    if (m_activeCount > 1u)
++    {
++        std::stable_sort(m_queue.begin(), m_queue.begin() + static_cast<std::ptrdiff_t>(m_activeCount),
++                         [](const GifArbiterPacket &a, const GifArbiterPacket &b)
+                          {
+-                             if (a.path3Image && b.path2DirectHl)
+-                                 return true;
+-                             if (a.path2DirectHl && b.path3Image)
+-                                 return false;
+-                         }
+-                         return pathPriority(a.pathId) < pathPriority(b.pathId);
+-                     });
++                             // DIRECTHL cannot preempt PATH3 IMAGE transfers.
++                             if (a.path2DirectHl != b.path2DirectHl || a.path3Image != b.path3Image)
++                             {
++                                 if (a.path3Image && b.path2DirectHl)
++                                     return true;
++                                 if (a.path2DirectHl && b.path3Image)
++                                     return false;
++                             }
++                             return pathPriority(a.pathId) < pathPriority(b.pathId);
++                         });
++    }
+ 
+-    for (size_t i = 0; i < m_queue.size(); ++i)
++    for (size_t i = 0; i < m_activeCount; ++i)
+     {
+         auto &pkt = m_queue[i];
+         if (!pkt.data.empty())
+@@ -60,7 +64,7 @@ void GifArbiter::drain()
+             m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+         }
+     }
+-    m_queue.clear();
++    m_activeCount = 0u;
+ }
+ 
+ uint8_t GifArbiter::pathPriority(GifPathId id)

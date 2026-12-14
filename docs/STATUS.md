@@ -13,6 +13,17 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Zero-alloc `GifArbiter` + пул буферів `GS::AsyncCmd`
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T101906Z-860a39a3`, `20261214T102039Z-93df81aa`) та профіль (`20261214T101934Z-482bf0f3`).**
+
+- **Зміни ([`ps2recomp-gs-async-buffer-pool.patch`](../patches/ps2recomp-gs-async-buffer-pool.patch)):**
+  - У `GifArbiter` (`ps2_gif_arbiter.h`, `ps2_gif_arbiter.cpp`) замінено `m_queue.clear()` на перевикористання виділених векторів через `m_activeCount` та пропущено `std::stable_sort`, коли `m_activeCount <= 1`.
+  - У `GS` (`gs_frontend.h`, `gs_frontend.cpp`) додано пул буферів `m_asyncFreeBuffers` (до 256 буферів ≤256 КБ) під єдиним `m_asyncMutex` у `enqueueAsyncBytes` та `notify_one()` лише коли воркер спить і черга була порожньою.
+- **Перевірка (`EXE SHA: df14e79766d26e6acaeb1620f89400503f9bd668dd15074ced82c2541d95b822`):**
+  - `MainMenuBenchmark` 22 с ([20261214T102039Z-93df81aa](../logs/runs/20261214T102039Z-93df81aa/summary.md)): **9.923 ID/с** (`p50=10.462`, **`p95=11.55`**, **`p99=11.91`**, `52 змін пікселів`, `103` нових ID + `5` пропущених, `EE frame = 108` ітерацій за `10.410 с`, `VU1 = 7778.97 мс / 11.030 с` ≈ `705 мс/с`, `error=0`).
+  - **Висновок:** усунення `new[]/delete[]` і `notify_one()` стабілізувало піковий час (`p50=10.46`, `p99=11.91`, `108 EE ітерацій`), але `xg = ~275–290 мс/с` у профілі майже не впав, оскільки основна частка витрат сидить у самому частому per-MSCAL зливанні (`~30k/с`) та копіюванні пакетів, а також залишається `~72k/с` `vf`/`other` fallback'ів у VU1.
+
 ## [2026-12-14] Крок 4: Багатоблоковий Superblock JIT + прямий edge-commit (`10.421 ID/с`)
 
 **Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T093711Z-6cf76adb`), профіль `NFSMW_VU1_JIT_PROF=1` (`20261214T093746Z-540c184f`) та юніт-тести `PS2VU1`.**

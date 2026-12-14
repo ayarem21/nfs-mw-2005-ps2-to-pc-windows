@@ -38,6 +38,7 @@
 37. `ps2recomp-gs-readback-ring.patch` — R7 усунення `vkDev.wait_idle()` у `GSParallelBackend::present` (`gs_parallel_backend.cpp`): 3-слотовий `ReadbackRing` із per-slot `Vulkan::Fence`, безпечним `drainReadbackRing` у `reset()` / деструкторі та опціональним перекриттям читання `NFSMW_GS_PIPELINED_READBACK=1`.
 38. `ps2recomp-r8-ee-guest-deadlines.patch` — R8.3 виправлення `EeScheduler::waitForEvent` (`EeScheduler.cpp`): порівняння дедлайнів таймера та планувальника за гостьовими циклами (`m_eeCycle + timerCycles < deadlineCycle`) замість host-часу, щоб host-затримки не змінювали порядок `Timer` vs `VBlankStart`.
 39. `ps2recomp-gs-async-flip-refresh.patch` — повторно викликає `refreshAsyncMode()` на старті `GS::submitDisplayFlip` (`gs_frontend.cpp`), коли `!m_asyncEnabled`, щоб `NFSMW_GS_ASYNC=1`, виставлений у `applyNfsOverrides()` після `GS::init()`, коректно активувався автоматично.
+40. `ps2recomp-gs-async-buffer-pool.patch` — zero-alloc перевикористання буферів у `GifArbiter` (`m_activeCount` + пропуск `stable_sort` для 1 пакета) та пул буферів `m_asyncFreeBuffers` з умовним `notify_one()` лише при вільному воркері в `GS::enqueueAsyncBytes` (`gs_frontend.*`).
 
 Перелік відповідає поточному ordered list у `compilar.ps1`; Результат `f7a56532…` і 452/462 стосується попереднього набору з 21 патчем, а не поточного GPU-only кандидата. Його видалення CPU-тестів і спільну функціональність ще потрібно перевірити.
 

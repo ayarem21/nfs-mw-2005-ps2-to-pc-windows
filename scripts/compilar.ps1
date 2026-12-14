@@ -97,7 +97,8 @@ if (Test-Path $patchesDir) {
         'ps2recomp-vu1-jit.patch',
         'ps2recomp-gs-readback-ring.patch',
         'ps2recomp-r8-ee-guest-deadlines.patch',
-        'ps2recomp-gs-async-flip-refresh.patch'
+        'ps2recomp-gs-async-flip-refresh.patch',
+        'ps2recomp-gs-async-buffer-pool.patch'
     )
     $patches = $orderedPatchNames | ForEach-Object {
         $p = Join-Path $patchesDir $_
