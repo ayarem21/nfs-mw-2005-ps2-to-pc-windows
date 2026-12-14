@@ -13,6 +13,18 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Нативні `0x001F30B8` + `eModel::AttachReplacementTextureTable` (`0x001F3490`)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T122945Z-d908bfb5`, `20261214T123153Z-56401170`) та `[perf:ee-loop]`.**
+
+- **Зміни ([`nfs_overrides.cpp`](../src/nfs_overrides.cpp), [`known_stubs.md`](known_stubs.md)):**
+  - `0x001F30B8`: нативний пошук/реєстрація в 182-слотовій таблиці текстур `0x00551B28` (раніше `0x001F30D0` займав `74–149 мс/с`).
+  - `0x001F3490` (`eModel::AttachReplacementTextureTable`): перехоплення для маршрутизації хвостового переходу `j func_1F30B8` у `override_sub_001F30B8` (оскільки `PS2Recomp` генерував прямий виклик `sub_001F30B8_0x1f30b8` в обхід `registerFunction`).
+- **Перевірка (`EXE SHA: 907e35834c91ba6feb8aa99b1500ec7c7868ffe0a8483fdce7e80ba5512c6a92`):**
+  - `0x001F30D0` повністю зник із `[perf:ee-loop]`.
+  - `MainMenuBenchmark` 22 с ([20261214T123153Z-56401170](../logs/runs/20261214T123153Z-56401170/summary.md)): **`13.145 ID/с`** (`p50=12.987`, `p95=14.535`, `p99=14.895`, `66 змін пікселів`, `132` нових ID, `0` пропущених, `EE frame = 134` ітерації за `10.450 с`, `VU1 = 6544.22 мс / 11.090 с`, `error=0`).
+  - Головні залишкові гарячі точки EE (`[perf:ee-loop]`): `0x00209470` (`epRenderStripsLit`, `77–222 мс/с`), `0x002FFBF0`/`0x002FFE80` (`130–189 мс/с`), `0x0015E100` (`bMemSet`?, `~65 мс/с`).
+
 ## [2026-12-14] Нативні `bMemCpy`, `GetTextureInfo` (fast-path), `Apply/RestoreReplacementTextureTable`
 
 **Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T122336Z-7086a4d4`, `20261214T122609Z-9fce3485`) та `[perf:ee-loop]`.**

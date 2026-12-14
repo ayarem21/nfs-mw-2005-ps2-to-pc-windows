@@ -9993,6 +9993,80 @@ void override_sub_0015DF60(uint8_t *rdram, R5900Context *ctx,
   ::sub_0015DF60_0x15df60(rdram, ctx, runtime);
 }
 
+// 0x001F30B8: Replacement texture table registration (182-slot table at 0x00551B28)
+void override_sub_001F30B8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t key = getRegU32(ctx, 4);
+  const uint16_t tag = static_cast<uint16_t>(getRegU32(ctx, 5));
+  const uint32_t ra = getRegU32(ctx, 31);
+  uint32_t firstFree = 0u;
+  for (uint32_t i = 0u; i < 182u; ++i) {
+    const uint32_t slotAddr = 0x00551B28u + i * 8u;
+    const uint32_t val = readGuest32(rdram, slotAddr);
+    if (firstFree == 0u && val == 0u) {
+      firstFree = slotAddr;
+      continue;
+    }
+    if (val == key) {
+      uint16_t refCount = 0u;
+      std::memcpy(&refCount, getGuestPtr(rdram, slotAddr + 6u), sizeof(refCount));
+      ++refCount;
+      std::memcpy(getGuestPtr(rdram, slotAddr + 6u), &refCount, sizeof(refCount));
+      ctx->pc = ra;
+      return;
+    }
+  }
+  if (firstFree != 0u) {
+    const uint16_t one = 1u;
+    std::memcpy(getGuestPtr(rdram, firstFree + 6u), &one, sizeof(one));
+    writeGuest32(rdram, firstFree, key);
+    writeGuest32(rdram, 0x00544D18u, readGuest32(rdram, 0x00544D18u) + 1u);
+    std::memcpy(getGuestPtr(rdram, firstFree + 4u), &tag, sizeof(tag));
+  }
+  ctx->pc = ra;
+}
+
+// 0x001F3490: eModel::AttachReplacementTextureTable (routes tail-jump to override_sub_001F30B8)
+void override_sub_001F3490(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t modelAddr = getRegU32(ctx, 4);
+  const uint32_t newTable = getRegU32(ctx, 5);
+  const uint32_t count = getRegU32(ctx, 6);
+  const uint32_t ra = getRegU32(ctx, 31);
+  const uint32_t oldEntry = readGuest32(rdram, modelAddr + 0x10u);
+  if (oldEntry != 0u) {
+    const uint32_t sp = getRegU32(ctx, 29) - 0x40u;
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp));
+    WRITE64(sp + 0x00u, GPR_U64(ctx, 16));
+    WRITE64(sp + 0x10u, GPR_U64(ctx, 17));
+    WRITE64(sp + 0x20u, GPR_U64(ctx, 18));
+    WRITE64(sp + 0x30u, GPR_U64(ctx, 31));
+    SET_GPR_U64(ctx, 16, modelAddr);
+    SET_GPR_U64(ctx, 17, count);
+    SET_GPR_U64(ctx, 18, newTable);
+    SET_GPR_U32(ctx, 4, oldEntry);
+    SET_GPR_U32(ctx, 31, 0x001F34C0u);
+    ctx->pc = 0x001F3138u;
+    if (!runtime->dispatchGuestBranch(rdram, ctx, 0x001F3138u, 0x001F34B8u,
+                                      0x001F34C0u,
+                                      PS2Runtime::GuestBranchKind::DirectCall,
+                                      "JAL")) {
+      return;
+    }
+    SET_GPR_U64(ctx, 16, READ64(sp + 0x00u));
+    SET_GPR_U64(ctx, 17, READ64(sp + 0x10u));
+    SET_GPR_U64(ctx, 18, READ64(sp + 0x20u));
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x40u));
+  }
+  writeGuest32(rdram, modelAddr + 0x14u, count);
+  writeGuest32(rdram, modelAddr + 0x10u, newTable);
+  SET_GPR_U32(ctx, 4, newTable);
+  SET_GPR_U32(ctx, 5, count);
+  SET_GPR_U32(ctx, 31, ra);
+  override_sub_001F30B8(rdram, ctx, runtime);
+}
+
 // 0x002A6358 / 0x00154FA8: bStringHash (32-bit string hash)
 void override_bStringHash(uint8_t *rdram, R5900Context *ctx,
                           PS2Runtime *runtime) {
@@ -11014,6 +11088,8 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x001F35D8u, override_sub_001F35D8);
   runtime.registerFunction(0x001F3570u, override_sub_001F3570);
   runtime.registerFunction(0x0015DF60u, override_sub_0015DF60);
+  runtime.registerFunction(0x001F30B8u, override_sub_001F30B8);
+  runtime.registerFunction(0x001F3490u, override_sub_001F3490);
 }
 } // namespace nfsmw
 

@@ -109,6 +109,8 @@
 | `0x001FA728` | `override_sub_001FA728` | `GetTextureInfo` fast-path (256-слотовий кеш `0x005521D0`, промах -> `sub_001FA728`) |
 | `0x001F35D8` | `override_sub_001F35D8` | `eModel::ApplyReplacementTextureTable` (нативний цикл + fast-path кешу `0x005521D0`) |
 | `0x001F3570` | `override_sub_001F3570` | `eModel::RestoreReplacementTextureTable` (нативний цикл відновлення слотів) |
+| `0x001F30B8` | `override_sub_001F30B8` | Реєстрація/refcount у 182-слотовій таблиці текстур (`0x00551B28`) |
+| `0x001F3490` | `override_sub_001F3490` | `eModel::AttachReplacementTextureTable` (маршрутизує tail-jump у `override_sub_001F30B8`) |
 
 ---
 
