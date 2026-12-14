@@ -11,7 +11,7 @@ index 9a8a8e4..e733d6d 100644
  
  #endif
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index bdfaeed..05a6c15 100644
+index bdfaeed..e108411 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -3,6 +3,7 @@
@@ -138,9 +138,9 @@ index bdfaeed..05a6c15 100644
 +    {
 +#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 +        const unsigned int vuMxcsr = _mm_getcsr();
-+        const bool switchedRound = (vuMxcsr & 0x6000u) != 0u;
++        const bool switchedRound = (vuMxcsr & 0xE040u) != 0u;
 +        if (switchedRound)
-+            _mm_setcsr(vuMxcsr & ~0x6000u);
++            _mm_setcsr(vuMxcsr & ~0xE040u);
 +#else
 +        const int vuRoundMode = std::fegetround();
 +        const bool switchedRound = (vuRoundMode != FE_TONEAREST) && (std::fesetround(FE_TONEAREST) == 0);
@@ -197,9 +197,9 @@ index bdfaeed..05a6c15 100644
 +            flushPath1Batch();
 +#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 +            const unsigned int vuMxcsr = _mm_getcsr();
-+            const bool switchedRound = (vuMxcsr & 0x6000u) != 0u;
++            const bool switchedRound = (vuMxcsr & 0xE040u) != 0u;
 +            if (switchedRound)
-+                _mm_setcsr(vuMxcsr & ~0x6000u);
++                _mm_setcsr(vuMxcsr & ~0xE040u);
 +#else
 +            const int vuRoundMode = std::fegetround();
 +            const bool switchedRound = (vuRoundMode != FE_TONEAREST) && (std::fesetround(FE_TONEAREST) == 0);
@@ -219,9 +219,9 @@ index bdfaeed..05a6c15 100644
 +        flushPath1Batch();
 +#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 +        const unsigned int vuMxcsr = _mm_getcsr();
-+        const bool switchedRound = (vuMxcsr & 0x6000u) != 0u;
++        const bool switchedRound = (vuMxcsr & 0xE040u) != 0u;
 +        if (switchedRound)
-+            _mm_setcsr(vuMxcsr & ~0x6000u);
++            _mm_setcsr(vuMxcsr & ~0xE040u);
 +#else
 +        const int vuRoundMode = std::fegetround();
 +        const bool switchedRound = (vuRoundMode != FE_TONEAREST) && (std::fesetround(FE_TONEAREST) == 0);
@@ -604,7 +604,20 @@ index bdfaeed..05a6c15 100644
          fmacBc(vf[4], 0xFu, vf[4], kScale128, nullptr);
  
          ftoi0(1, 1);
-@@ -3040,6 +3374,24 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -2950,9 +3284,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+ 
+ #if defined(_M_X64) || defined(__x86_64__)
+     const uint32_t prevMxcsr = _mm_getcsr();
+-    const bool changedMxcsr = (prevMxcsr & 0x6000u) != 0x6000u;
++    const uint32_t targetMxcsrBits = (m_unit == Unit::VU1) ? 0xE040u : 0x6000u;
++    const bool changedMxcsr = (prevMxcsr & targetMxcsrBits) != targetMxcsrBits;
+     if (changedMxcsr)
+-        _mm_setcsr((prevMxcsr & ~0x6000u) | 0x6000u);
++        _mm_setcsr((prevMxcsr & ~targetMxcsrBits) | targetMxcsrBits);
+ #else
+     const int previousRoundingMode = std::fegetround();
+     const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
+@@ -3040,6 +3375,24 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          vuTracePackets = 0u;
          vuTraceActive = true;
      }
@@ -629,7 +642,7 @@ index bdfaeed..05a6c15 100644
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
      uint16_t traceRing[32]{};
-@@ -3073,9 +3425,635 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3073,9 +3426,632 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          const char *v = std::getenv("NFSMW_VU1_HOT_BLOCKS");
          return v == nullptr || v[0] != '0';
      }();
@@ -1156,13 +1169,10 @@ index bdfaeed..05a6c15 100644
 +                    }();
 +                    const uint32_t jitEntryPc = m_state.pc;
 +                    const auto tExec0 = vu1JitProf ? Clock::now() : Clock::time_point{};
-+                    const unsigned int savedMxcsr = _mm_getcsr();
-+                    _mm_setcsr(savedMxcsr | 0x8040u); // FTZ + DAZ (PS2 VU1 has no subnormal floats)
 +                    if (vu1JitChainEnabled && s_vu1ChainFn != nullptr)
 +                        s_vu1ChainFn(&jitCtx, s_vu1JitCache.data(), budgetEnd, m_jitInstanceId);
 +                    else
 +                        jb.fn(&jitCtx);
-+                    _mm_setcsr(savedMxcsr);
 +                    if (vu1JitProf)
 +                    {
 +                        const uint64_t dtNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - tExec0).count());
@@ -1265,7 +1275,7 @@ index bdfaeed..05a6c15 100644
          const bool hotEnabled = hotBlocksEnabled && m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;
          if (hotEnabled)
          {
-@@ -3316,20 +4294,30 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3316,20 +4292,30 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                      progressXgkick();
                              };
  
@@ -1302,7 +1312,7 @@ index bdfaeed..05a6c15 100644
                              ftoi0(10, 10);
                              ftoi0(11, 11);
                              ftoi0(12, 12);
-@@ -3339,40 +4327,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3339,40 +4325,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lq(20, 9, 0);
                              lq(21, 9, 2);
                              lq(22, 9, 3);
@@ -1359,7 +1369,7 @@ index bdfaeed..05a6c15 100644
                              maxBc(13, 13, vf[0][0]);
                              maxBc(14, 14, vf[0][0]);
                              maxBc(15, 15, vf[0][0]);
-@@ -3383,10 +4371,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3383,10 +4369,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              miniBc(15, 15, 1.0f);
                              miniBc(16, 16, 1.0f);
                              m_state.i = 255.0f;
@@ -1374,7 +1384,7 @@ index bdfaeed..05a6c15 100644
  
                              // 0x2120..0x2178
                              advanceXg(38u);
-@@ -3398,19 +4386,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3398,19 +4384,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lqi(3, 6);
                              ftoi0(16, 16);
                              lqi(17, 8);
@@ -1401,7 +1411,7 @@ index bdfaeed..05a6c15 100644
                              const bool loop = static_cast<int16_t>(vi[11]) > 0;
                              fmacBc(acc, 0xFu, vf[2], vf[5][2], acc);
                              vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -3623,37 +4611,44 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3623,37 +4609,44 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                  std::memcpy(vuData + addr, vf[fs], 16);
                              };
  
@@ -1469,7 +1479,7 @@ index bdfaeed..05a6c15 100644
                              maxBc(13, 20, vf[0][0]);
                              maxBc(14, 21, vf[0][0]);
                              maxBc(15, 22, vf[0][0]);
-@@ -3665,10 +4660,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3665,10 +4658,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              miniBc(15, 15, kClamp099);
                              miniBc(16, 16, kClamp099);
                              m_state.i = 128.0f;
@@ -1484,7 +1494,7 @@ index bdfaeed..05a6c15 100644
  
                              // 0x1D88..0x1DD8
                              ftoi0(13, 13);
-@@ -3679,17 +4674,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3679,17 +4672,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lqi(3, 8);
                              ftoi0(16, 16);
                              lqi(17, 9);
@@ -1508,7 +1518,7 @@ index bdfaeed..05a6c15 100644
                              const bool loop = static_cast<int16_t>(vi[11]) > 0;
                              fmacBc(acc, 0xFu, vf[1], vf[4][2], nullptr);
                              vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -3977,38 +4972,48 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3977,38 +4970,48 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              vi[it] = static_cast<int16_t>(vi[it] + 1);
                          };
  
@@ -1578,7 +1588,7 @@ index bdfaeed..05a6c15 100644
  
                          // 0x1878..0x1910
                          vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -4016,17 +5021,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4016,17 +5019,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          lqi(1, 9);
                          lqi(2, 9);
                          lqi(3, 9);
@@ -1602,7 +1612,7 @@ index bdfaeed..05a6c15 100644
                          sqi(12, 10);
                          itof0(4, 4);
                          itof0(5, 5);
-@@ -4035,8 +5040,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4035,8 +5038,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          constexpr float kScaleInv127 = 0.007874015718698502f; // 0x3C010204
                          maxI(20, 20, kMin001);
                          m_state.i = kScaleInv127;
@@ -1613,7 +1623,7 @@ index bdfaeed..05a6c15 100644
                          const bool loop = static_cast<int16_t>(vi[11]) > 0;
                          fmacBc(vf[6], 0xFu, vf[6], kScaleInv127, nullptr);
                          sqi(20, 6);
-@@ -5082,4 +6087,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -5082,4 +6085,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      if (useVuRounding && previousRoundingMode != -1)
          std::fesetround(previousRoundingMode);
  #endif

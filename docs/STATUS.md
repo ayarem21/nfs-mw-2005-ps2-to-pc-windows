@@ -13,6 +13,16 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Винесення `MXCSR` (`FTZ+DAZ`) з внутрішнього JIT-циклу (`p95=18.54`, `p99=18.893`)
+
+**Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T115247Z-750011d8`) та юніт-тести `PS2VU1`.**
+
+- **Зміни (`ps2_vu1_core.cpp`, оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - Перенесено `FTZ + DAZ` (`0x8040u`) із кожної ітерації `s_vu1ChainFn` на рівень `VU1Interpreter::run()` (`0xE040u` для `VU1`), прибравши ~560k/с серіалізуючих `LDMXCSR`, з очищенням `0xE040u` у `flushPath1Batch()` / non-batched `finishXgkick()` перед викликом GS.
+- **Перевірка (`EXE SHA: ef07e8e5d63cb49007857031ba4e9b9f7b760de4f474f317dbac8eb3f7b7b639`):**
+  - `MainMenuBenchmark` 22 с ([20261214T115247Z-750011d8](../logs/runs/20261214T115247Z-750011d8/summary.md)): **`16.550 ID/с`** (`p50=16.992`, **`p95=18.54`**, **`p99=18.893`**, `83 змін пікселів`, `166` нових ID + `5` пропущених, `EE frame = 189` ітерацій за `11.360 с`, `VU1 = 6285.17 мс / 11.020 с` ≈ `570.3 мс/с`, `error=0`).
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+
 ## [2026-12-14] Суперблок `minExitCycles` (**`17.093 ID/с`**, `p95=18.0`)
 
 **Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T103002Z-50b46a0e`), профіль `20261214T103030Z-dba24783` та юніт-тести `PS2VU1`.**
