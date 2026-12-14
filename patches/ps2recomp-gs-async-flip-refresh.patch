@@ -1,0 +1,13 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index b9876f6..d7896c0 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -804,6 +804,8 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const {
+ // NFSMW-Port: A queued flip can present a second frame on the same GS page.
+ // Without a queued flip, require a change of an enabled display buffer's FBP.
+ void GS::submitDisplayFlip(bool queued, const std::function<void()> &apply) {
++  if (!m_asyncEnabled)
++    refreshAsyncMode();
+   bool shouldCapture = false;
+   GSPresentationRequest request{};
+   uint64_t csrSnapshot = 0ull;

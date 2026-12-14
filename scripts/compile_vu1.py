@@ -526,7 +526,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
         still_flags = []
         for rt, fp in pending_flags:
             if rt <= t:
-                body.append(f"    commitStaticFlags({fp}_mac, {fp}_st, {fp}_ex);")
+                body.append(f"    commitStaticFlags(m_state, {fp}_mac, {fp}_st, {fp}_ex);")
             else:
                 still_flags.append((rt, fp))
         pending_flags = still_flags
@@ -586,19 +586,19 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             bc_tail = f", {flag_args}" if emit_u_flags else ""
             if op <= 0x1B:
                 bc = op & 3
-                if op <= 0x03: body.append(f"    {bc_fn}({dest}u, false, 1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
-                elif op <= 0x07: body.append(f"    {bc_fn}({dest}u, false, -1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
-                elif op <= 0x0B: body.append(f"    {bc_fn}({dest}u, true, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
-                elif op <= 0x0F: body.append(f"    {bc_fn}({dest}u, true, -1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                if op <= 0x03: body.append(f"    {bc_fn}(self, {dest}u, false, 1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                elif op <= 0x07: body.append(f"    {bc_fn}(self, {dest}u, false, -1, false, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                elif op <= 0x0B: body.append(f"    {bc_fn}(self, {dest}u, true, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                elif op <= 0x0F: body.append(f"    {bc_fn}(self, {dest}u, true, -1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
                 elif op <= 0x13: body.append(f"    aotMaxBc({dest}u, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]);")
                 elif op <= 0x17: body.append(f"    aotMiniBc({dest}u, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]);")
-                else: body.append(f"    {bc_fn}({dest}u, false, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                else: body.append(f"    {bc_fn}(self, {dest}u, false, 1, true, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
             elif op in (0x1C, 0x1E, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27):
                 sc_expr = "m_state.q" if op in (0x1C, 0x20, 0x21, 0x24, 0x25) else "m_state.i"
                 has_acc = "true" if op in (0x21, 0x23, 0x25, 0x27) else "false"
                 sign_b = "-1" if op in (0x24, 0x25, 0x26, 0x27) else "1"
                 is_mul = "true" if op in (0x1C, 0x1E, 0x21, 0x23, 0x25, 0x27) else "false"
-                body.append(f"    {bc_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}{bc_tail});")
+                body.append(f"    {bc_fn}(self, {dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}{bc_tail});")
             elif op == 0x1D:
                 body.append(f"    aotMaxBc({dest}u, {dst_var}, m_state.vf[{fs}], m_state.i);")
             elif op == 0x1F:
@@ -611,7 +611,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
                 has_acc = "true" if op in (0x29, 0x2D) else "false"
                 sign_b = "-1" if op in (0x2C, 0x2D) else "1"
                 is_mul = "true" if op in (0x29, 0x2A, 0x2D) else "false"
-                body.append(f"    {vec_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}]{bc_tail});")
+                body.append(f"    {vec_fn}(self, {dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}]{bc_tail});")
         elif uk == "upper_acc":
             dst_var = f"uacc_{idx}"
             sp = u["sp"]
@@ -627,18 +627,18 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
                 has_acc = "true" if (0x08 <= sp <= 0x0F) else "false"
                 sign_b = "-1" if (0x04 <= sp <= 0x07 or 0x0C <= sp <= 0x0F) else "1"
                 is_mul = "true" if (0x08 <= sp <= 0x0F or 0x18 <= sp <= 0x1B) else "false"
-                body.append(f"    {bc_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
+                body.append(f"    {bc_fn}(self, {dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}][{bc}]{bc_tail});")
             elif sp in (0x1C, 0x1E, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27):
                 sc_expr = "m_state.q" if sp in (0x1C, 0x20, 0x21, 0x24, 0x25) else "m_state.i"
                 has_acc = "true" if sp in (0x21, 0x23, 0x25, 0x27) else "false"
                 sign_b = "-1" if sp in (0x24, 0x25, 0x26, 0x27) else "1"
                 is_mul = "true" if sp in (0x1C, 0x1E, 0x21, 0x23, 0x25, 0x27) else "false"
-                body.append(f"    {bc_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}{bc_tail});")
+                body.append(f"    {bc_fn}(self, {dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], {sc_expr}{bc_tail});")
             else:
                 has_acc = "true" if sp in (0x29, 0x2D) else "false"
                 sign_b = "-1" if sp in (0x2C, 0x2D) else "1"
                 is_mul = "true" if sp in (0x29, 0x2A, 0x2D) else "false"
-                body.append(f"    {vec_fn}({dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}]{bc_tail});")
+                body.append(f"    {vec_fn}(self, {dest}u, {has_acc}, {sign_b}, {is_mul}, {dst_var}, m_state.vf[{fs}], m_state.vf[{ft}]{bc_tail});")
         elif uk == "upper_conv":
             sp = u["sp"]
             dest = u["dest"]
@@ -681,7 +681,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
                 body.append(f"    {{ uint32_t a = (static_cast<uint32_t>(m_state.vi[{l['vis']}]) * 16u) & (dataSize - 1u); if (a + 16u <= dataSize) std::memcpy(lvf_{idx}, vuData + a, 16u); }}")
         elif lk == "SQ":
             if t > xg_t:
-                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) progressXgkick(); }}")
+                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) self->progressXgkick(); }}")
                 xg_t = t
             body.append(f"    {{ uint32_t a = (static_cast<uint32_t>(m_state.vi[{l['vit']}] + ({l['imm11']})) * 16u) & (dataSize - 1u);")
             for c in lanes_list(l["dest"]):
@@ -689,7 +689,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             body.append("    }")
         elif lk == "SQI":
             if t > xg_t:
-                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) progressXgkick(); }}")
+                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) self->progressXgkick(); }}")
                 xg_t = t
             body.append(f"    {{ uint32_t a = (static_cast<uint32_t>(m_state.vi[{l['vit']}]) * 16u) & (dataSize - 1u);")
             for c in lanes_list(l["dest"]):
@@ -700,7 +700,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
                 body.append(f"    m_state.vi[{l['vit']}] = static_cast<int32_t>(static_cast<int16_t>((oldVi_{idx} + 1) & 0xFFFF));")
         elif lk == "SQD":
             if t > xg_t:
-                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) progressXgkick(); }}")
+                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) self->progressXgkick(); }}")
                 xg_t = t
             if l["vit"] != 0:
                 body.append(f"    const int32_t oldVi_{idx} = m_state.vi[{l['vit']}];")
@@ -721,7 +721,7 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
                 body.append(f"    {{ uint32_t a = (static_cast<uint32_t>(static_cast<uint16_t>(m_state.vi[{l['vis']}])) * 16u) & (dataSize - 1u); if (a + 16u <= dataSize) {{ uint32_t v = 0u; std::memcpy(&v, vuData + a + {comp * 4}u, 4u); lvi_{idx} = static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFFu)); }} }}")
         elif lk in ("ISW", "ISWR"):
             if t > xg_t:
-                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) progressXgkick(); }}")
+                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) self->progressXgkick(); }}")
                 xg_t = t
             addr_expr = f"(static_cast<uint32_t>(m_state.vi[{l['vis']}] + ({l['imm11']})) * 16u)" if lk == "ISW" else f"(static_cast<uint32_t>(static_cast<uint16_t>(m_state.vi[{l['vis']}])) * 16u)"
             body.append(f"    {{ uint32_t a = {addr_expr} & (dataSize - 1u); if (a + 16u <= dataSize) {{ const uint32_t val = static_cast<uint32_t>(static_cast<uint16_t>(m_state.vi[{l['vit']}] & 0xFFFF));")
@@ -740,17 +740,17 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             if l["vit"] != 0:
                 body.append(f"    m_state.vi[{l['vit']}] = static_cast<int32_t>(m_state.clip & 0x0FFFu);")
         elif lk == "DIV":
-            body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotDiv(m_state.vf[{l['fs']}][{l['fsf']}], m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
+            body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotDiv(self, m_state.vf[{l['fs']}][{l['fsf']}], m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
         elif lk == "SQRT":
-            body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotSqrt(m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
+            body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotSqrt(self, m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
         elif lk == "RSQRT":
-            body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotRsqrt(m_state.vf[{l['fs']}][{l['fsf']}], m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
+            body.append(f"    float lq_{idx} = 0.0f; uint32_t lqdi_{idx} = 0u; aotRsqrt(self, m_state.vf[{l['fs']}][{l['fsf']}], m_state.vf[{l['ft']}][{l['ftf']}], lq_{idx}, lqdi_{idx});")
         elif lk == "ERLENG":
             fs = l["fs"]
             pvar = f"lp_{idx}"
             body.append(f"    const float ex_{idx} = vuNormalizeOperand(m_state.vf[{fs}][0]); const float ey_{idx} = vuNormalizeOperand(m_state.vf[{fs}][1]); const float ez_{idx} = vuNormalizeOperand(m_state.vf[{fs}][2]);")
             body.append(f"    const float el_{idx} = std::sqrt(ex_{idx} * ex_{idx} + ey_{idx} * ey_{idx} + ez_{idx} * ez_{idx});")
-            body.append(f"    float {pvar} = el_{idx} != 0.0f ? 1.0f / el_{idx} : el_{idx}; uint32_t ignoredPFlags_{idx} = 0u; {pvar} = normalizeResult({pvar}, ignoredPFlags_{idx});")
+            body.append(f"    float {pvar} = el_{idx} != 0.0f ? 1.0f / el_{idx} : el_{idx}; uint32_t ignoredPFlags_{idx} = 0u; {pvar} = self->normalizeResult({pvar}, ignoredPFlags_{idx});")
             pending_p.append((t + l["efu_latency"], pvar))
             efu_resource_ready = t + l["efu_latency"] - 1
             had_efu = True
@@ -770,9 +770,9 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
             body.append(f"    {{ uint32_t rb = 0u; std::memcpy(&rb, &m_state.vf[{l['fs']}][{l['comp']}], 4u); m_state.r = 0x3F800000u | ((m_state.r ^ rb) & 0x007FFFFFu); }}")
         elif lk == "XGKICK":
             if t > xg_t:
-                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) progressXgkick(); }}")
+                body.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) self->progressXgkick(); }}")
                 xg_t = t
-            body.append(f"    startXgkick(static_cast<uint32_t>(static_cast<uint16_t>(m_state.vi[{l['vis']}])));")
+            body.append(f"    self->startXgkick(static_cast<uint32_t>(static_cast<uint16_t>(m_state.vi[{l['vis']}])));")
         elif lk == "MOVE":
             if has_eff_l_vf:
                 body.append(f"    std::memcpy(lvf_{idx}, m_state.vf[{l['fs']}], 16u);")
@@ -891,19 +891,30 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
     lines_out: List[str] = []
     fn_name = f"aotBlock_{b_start:04X}"
     lines_out.append(f"    // Static block 0x{b_start:04X}..0x{blk[-1]['pc']:04X} ({len(blk)} pairs, {t} cycles)")
-    lines_out.append(f"    auto {fn_name} = [&]() {{")
+    lines_out.append(f"    static void {fn_name}(const MenuAotCtx &ctx) {{")
+    lines_out.append("    VU1Interpreter *self = ctx.self;")
+    lines_out.append("    auto &m_state = self->m_state;")
+    lines_out.append("    auto &m_cycle = self->m_cycle;")
+    lines_out.append("    auto &m_xgkick = self->m_xgkick;")
+    lines_out.append("    auto &m_workingClip = self->m_workingClip;")
+    lines_out.append("    auto &m_vfReady = self->m_vfReady;")
+    lines_out.append("    auto &m_viReady = self->m_viReady;")
+    lines_out.append("    auto &m_efuResourceReady = self->m_efuResourceReady;")
+    lines_out.append("    uint8_t *vuData = ctx.vuData;")
+    lines_out.append("    uint32_t dataSize = ctx.dataSize;")
+    lines_out.append("    bool &programEnded = ctx.programEnded;")
     lines_out.extend(body)
     lines_out.append(f"    m_cycle += {t}ull;")
     lines_out.append("    m_state.cycles = m_cycle;")
     if t > xg_t:
-        lines_out.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) progressXgkick(); }}")
+        lines_out.append(f"    if (m_xgkick.active) {{ for (uint32_t xg = 0; xg < {t - xg_t}u && m_xgkick.active; ++xg) self->progressXgkick(); }}")
     for rt, var, reg, lanes in pending_vf:
         rem = rt - t
         if rem <= 0:
             for c in lanes_list(lanes):
                 lines_out.append(f"    m_state.vf[{reg}][{c}] = {var}[{c}];")
         else:
-            lines_out.append(f"    queueVfWrite({reg}u, {lanes}u, {var}, {rem}u);")
+            lines_out.append(f"    self->queueVfWrite({reg}u, {lanes}u, {var}, {rem}u);")
             for c in lanes_list(lanes):
                 lines_out.append(f"    m_vfReady[{reg}][{c}] = std::max(m_vfReady[{reg}][{c}], m_cycle + {rem}ull);")
     for rt, var, reg in pending_vi:
@@ -911,27 +922,27 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
         if rem <= 0:
             lines_out.append(f"    m_state.vi[{reg}] = {var};")
         else:
-            lines_out.append(f"    queueViWrite({reg}u, {var}, {rem}u);")
+            lines_out.append(f"    self->queueViWrite({reg}u, {var}, {rem}u);")
             lines_out.append(f"    m_viReady[{reg}] = std::max(m_viReady[{reg}], m_cycle + {rem}ull);")
     for rt, fp in pending_flags:
         rem = rt - t
         if rem <= 0:
-            lines_out.append(f"    commitStaticFlags({fp}_mac, {fp}_st, {fp}_ex);")
+            lines_out.append(f"    commitStaticFlags(m_state, {fp}_mac, {fp}_st, {fp}_ex);")
         else:
-            lines_out.append(f"    queueStaticFlags({fp}_mac, {fp}_st, {fp}_ex, {rem}u);")
+            lines_out.append(f"    queueStaticFlags(self, {fp}_mac, {fp}_st, {fp}_ex, {rem}u);")
     for rt, cv in pending_clip:
         rem = rt - t
         if rem <= 0:
             lines_out.append(f"    m_state.clip = {cv};")
         else:
-            lines_out.append(f"    queueStaticClip({cv}, {rem}u);")
+            lines_out.append(f"    queueStaticClip(self, {cv}, {rem}u);")
     if pending_q is not None:
         rt, qv, qdi = pending_q
         rem = rt - t
         if rem <= 0:
             lines_out.append(f"    m_state.q = {qv}; m_state.status = (m_state.status & 0xFCFu) | {qdi} | ({qdi} << 6);")
         else:
-            lines_out.append(f"    queueQ({qv}, {rem}u, {qdi});")
+            lines_out.append(f"    self->queueQ({qv}, {rem}u, {qdi});")
     # Do not specialize blocks that leave an EFU result pending: the generated
     # function boundary does not yet preserve every private P-pipeline detail.
     if any(rt > t for rt, _ in pending_p):
@@ -945,12 +956,30 @@ def emit_static_block_fn(b_start: int, blk: List[dict], code_size: int) -> Optio
     last_m, last_u, last_l = decoded_pairs[-1]
     if last_l["delays_branch"] and last_l["write_vi"] != 0:
         wvi = last_l["write_vi"]
-        lines_out.append(f"    recordViWriteForBranch({wvi}u, oldVi_{len(decoded_pairs) - 1});")
+        lines_out.append(f"    self->recordViWriteForBranch({wvi}u, oldVi_{len(decoded_pairs) - 1});")
     lines_out.append("    m_state.vf[0][0] = 0.0f; m_state.vf[0][1] = 0.0f; m_state.vf[0][2] = 0.0f; m_state.vf[0][3] = 1.0f;")
     lines_out.append("    m_state.vi[0] = 0;")
-    lines_out.append("    };")
+    lines_out.append("    }")
     has_xg = any(l["kind"] == "XGKICK" for _, _, l in decoded_pairs)
-    return (fn_name, lines_out, t, has_xg)
+    writes_flags = any(u["writes_flags"] or u["kind"] == "CLIP" or l["kind"] in ("FCSET", "FSSET", "DIV", "SQRT", "RSQRT") for _, u, l in decoded_pairs)
+    early_vf_mask = 0
+    any_vf_mask = 0
+    for idx_p, (_, u_p, l_p) in enumerate(decoded_pairs):
+        m_p = 0
+        for reg_c in (u_p.get("reads_vf") or []):
+            r_idx = reg_c[0] if isinstance(reg_c, tuple) else reg_c
+            if r_idx: m_p |= (1 << r_idx)
+        for reg_c in (l_p.get("reads_vf") or []):
+            r_idx = reg_c[0] if isinstance(reg_c, tuple) else reg_c
+            if r_idx: m_p |= (1 << r_idx)
+        uw = u_p.get("write_vf", (0, 0))[0]
+        lw = l_p.get("write_vf", (0, 0))[0]
+        if uw: m_p |= (1 << uw)
+        if lw: m_p |= (1 << lw)
+        any_vf_mask |= m_p
+        if idx_p < 4:
+            early_vf_mask |= m_p
+    return (fn_name, lines_out, t, has_xg, any_reads_flags, writes_flags, early_vf_mask, any_vf_mask)
 
 
 def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bool = True) -> None:
@@ -1004,24 +1033,29 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("            }")
     lines.append("        }")
     lines.append("    }")
-    # Helpers for raw FMAC + static flags
-    lines.append("    auto aotFmacVecFast = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, const float *b) {")
+    # Helpers for raw FMAC + static flags inside MenuAotKernel (separate static functions, not inlined into VU1Interpreter::run)
+    lines.append("    struct MenuAotCtx { VU1Interpreter *self; uint8_t *vuData; uint32_t dataSize; bool &programEnded; };")
+    lines.append("    struct MenuAotKernel {")
+    lines.append("    static inline void aotFmacVecFast(VU1Interpreter *self, uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, const float *b) {")
+    lines.append("        const float *acc = self->m_state.acc;")
     lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
     lines.append("            if ((dest & (1u << (3u - c))) == 0u) continue;")
-    lines.append("            if (hasAcc) { const float p = a[c] * b[c]; dst[c] = (signB >= 0) ? (m_state.acc[c] + p) : (m_state.acc[c] - p); }")
+    lines.append("            if (hasAcc) { const float p = a[c] * b[c]; dst[c] = (signB >= 0) ? (acc[c] + p) : (acc[c] - p); }")
     lines.append("            else if (isMul) { dst[c] = a[c] * b[c]; }")
     lines.append("            else { dst[c] = (signB >= 0) ? (a[c] + b[c]) : (a[c] - b[c]); }")
     lines.append("        }")
-    lines.append("    };")
-    lines.append("    auto aotFmacBcFast = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, float bn) {")
+    lines.append("    }")
+    lines.append("    static inline void aotFmacBcFast(VU1Interpreter *self, uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, float bn) {")
+    lines.append("        const float *acc = self->m_state.acc;")
     lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
     lines.append("            if ((dest & (1u << (3u - c))) == 0u) continue;")
-    lines.append("            if (hasAcc) { const float p = a[c] * bn; dst[c] = (signB >= 0) ? (m_state.acc[c] + p) : (m_state.acc[c] - p); }")
+    lines.append("            if (hasAcc) { const float p = a[c] * bn; dst[c] = (signB >= 0) ? (acc[c] + p) : (acc[c] - p); }")
     lines.append("            else if (isMul) { dst[c] = a[c] * bn; }")
     lines.append("            else { dst[c] = (signB >= 0) ? (a[c] + bn) : (a[c] - bn); }")
     lines.append("        }")
-    lines.append("    };")
-    lines.append("    auto aotFmacVecRaw = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, const float *b, uint32_t &outMac, uint32_t &outStatus, uint32_t &outExtraSticky) {")
+    lines.append("    }")
+    lines.append("    static inline void aotFmacVecRaw(VU1Interpreter *self, uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, const float *b, uint32_t &outMac, uint32_t &outStatus, uint32_t &outExtraSticky) {")
+    lines.append("        const float *acc = self->m_state.acc;")
     lines.append("        uint8_t laneFlags[4]{}; uint32_t extraSticky = 0u;")
     lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
     lines.append("            if ((dest & vuLaneForComponent(c)) == 0u) continue;")
@@ -1029,12 +1063,12 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("            long double exact = 0.0L;")
     lines.append("            if (hasAcc) {")
     lines.append("                const long double exactProd = static_cast<long double>(an) * static_cast<long double>(bn);")
-    lines.append("                float tmpProd = 0.0f; extraSticky |= normalizeFmacExactResult(tmpProd, exactProd) & 0xFu;")
-    lines.append("                const float accn = vuNormalizeOperand(m_state.acc[c]);")
+    lines.append("                float tmpProd = 0.0f; extraSticky |= self->normalizeFmacExactResult(tmpProd, exactProd) & 0xFu;")
+    lines.append("                const float accn = vuNormalizeOperand(acc[c]);")
     lines.append("                exact = (signB >= 0) ? (static_cast<long double>(accn) + exactProd) : (static_cast<long double>(accn) - exactProd);")
     lines.append("            } else if (isMul) { exact = static_cast<long double>(an) * static_cast<long double>(bn); }")
     lines.append("            else { exact = (signB >= 0) ? (static_cast<long double>(an) + static_cast<long double>(bn)) : (static_cast<long double>(an) - static_cast<long double>(bn)); }")
-    lines.append("            laneFlags[c] = normalizeFmacExactResult(dst[c], exact);")
+    lines.append("            laneFlags[c] = self->normalizeFmacExactResult(dst[c], exact);")
     lines.append("        }")
     lines.append("        uint32_t mac = 0u, st = 0u;")
     lines.append("        auto accumLane = [&](uint32_t f, uint32_t shift) {")
@@ -1046,20 +1080,21 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("        if (dest & 0x2u) accumLane(laneFlags[2], 1u);")
     lines.append("        if (dest & 0x1u) accumLane(laneFlags[3], 0u);")
     lines.append("        outMac = mac; outStatus = st; outExtraSticky = extraSticky;")
-    lines.append("    };")
-    lines.append("    auto aotFmacBcRaw = [&](uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, float bcRaw, uint32_t &outMac, uint32_t &outStatus, uint32_t &outExtraSticky) {")
+    lines.append("    }")
+    lines.append("    static inline void aotFmacBcRaw(VU1Interpreter *self, uint8_t dest, bool hasAcc, int8_t signB, bool isMul, float *dst, const float *a, float bcRaw, uint32_t &outMac, uint32_t &outStatus, uint32_t &outExtraSticky) {")
+    lines.append("        const float *acc = self->m_state.acc;")
     lines.append("        uint8_t laneFlags[4]{}; uint32_t extraSticky = 0u; const float bn = vuNormalizeOperand(bcRaw);")
     lines.append("        for (uint32_t c = 0; c < 4u; ++c) {")
     lines.append("            if ((dest & vuLaneForComponent(c)) == 0u) continue;")
     lines.append("            const float an = vuNormalizeOperand(a[c]); long double exact = 0.0L;")
     lines.append("            if (hasAcc) {")
     lines.append("                const long double exactProd = static_cast<long double>(an) * static_cast<long double>(bn);")
-    lines.append("                float tmpProd = 0.0f; extraSticky |= normalizeFmacExactResult(tmpProd, exactProd) & 0xFu;")
-    lines.append("                const float accn = vuNormalizeOperand(m_state.acc[c]);")
+    lines.append("                float tmpProd = 0.0f; extraSticky |= self->normalizeFmacExactResult(tmpProd, exactProd) & 0xFu;")
+    lines.append("                const float accn = vuNormalizeOperand(acc[c]);")
     lines.append("                exact = (signB >= 0) ? (static_cast<long double>(accn) + exactProd) : (static_cast<long double>(accn) - exactProd);")
     lines.append("            } else if (isMul) { exact = static_cast<long double>(an) * static_cast<long double>(bn); }")
     lines.append("            else { exact = (signB >= 0) ? (static_cast<long double>(an) + static_cast<long double>(bn)) : (static_cast<long double>(an) - static_cast<long double>(bn)); }")
-    lines.append("            laneFlags[c] = normalizeFmacExactResult(dst[c], exact);")
+    lines.append("            laneFlags[c] = self->normalizeFmacExactResult(dst[c], exact);")
     lines.append("        }")
     lines.append("        uint32_t mac = 0u, st = 0u;")
     lines.append("        auto accumLane = [&](uint32_t f, uint32_t shift) {")
@@ -1071,38 +1106,38 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("        if (dest & 0x2u) accumLane(laneFlags[2], 1u);")
     lines.append("        if (dest & 0x1u) accumLane(laneFlags[3], 0u);")
     lines.append("        outMac = mac; outStatus = st; outExtraSticky = extraSticky;")
-    lines.append("    };")
-    lines.append("    auto commitStaticFlags = [&](uint32_t mac, uint32_t st, uint32_t ex) {")
-    lines.append("        m_state.mac = mac;")
+    lines.append("    }")
+    lines.append("    static inline void commitStaticFlags(VU1State &stObj, uint32_t mac, uint32_t st, uint32_t ex) {")
+    lines.append("        stObj.mac = mac;")
     lines.append("        const uint32_t sticky = ((st | ex) & 0xFu) << 6;")
-    lines.append("        m_state.status = (m_state.status & 0xFF0u) | sticky | (st & 0xFu);")
-    lines.append("    };")
-    lines.append("    auto queueStaticFlags = [&](uint32_t mac, uint32_t st, uint32_t ex, uint32_t latency) {")
-    lines.append("        for (FlagPipelineEntry &entry : m_flagPipeline) {")
+    lines.append("        stObj.status = (stObj.status & 0xFF0u) | sticky | (st & 0xFu);")
+    lines.append("    }")
+    lines.append("    static inline void queueStaticFlags(VU1Interpreter *self, uint32_t mac, uint32_t st, uint32_t ex, uint32_t latency) {")
+    lines.append("        for (FlagPipelineEntry &entry : self->m_flagPipeline) {")
     lines.append("            if (!entry.valid) {")
-    lines.append("                entry = {}; entry.valid = true; entry.issueCycle = m_cycle - (4u - latency); entry.readyCycle = m_cycle + latency;")
+    lines.append("                entry = {}; entry.valid = true; entry.issueCycle = self->m_cycle - (4u - latency); entry.readyCycle = self->m_cycle + latency;")
     lines.append("                entry.mac = mac; entry.status = st; entry.extraSticky = ex; entry.writesMac = true; entry.writesStatus = true;")
-    lines.append("                ++m_activeFlagCount; m_maxPendingReadyCycle = std::max(m_maxPendingReadyCycle, entry.readyCycle); return;")
+    lines.append("                ++self->m_activeFlagCount; self->m_maxPendingReadyCycle = std::max(self->m_maxPendingReadyCycle, entry.readyCycle); return;")
     lines.append("            }")
     lines.append("        }")
-    lines.append("    };")
-    lines.append("    auto aotMaxVec = [](uint8_t dest, float *dst, const float *a, const float *b) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); const float bn = vuNormalizeOperand(b[c]); dst[c] = (an > bn) ? an : bn; } };")
-    lines.append("    auto aotMaxBc = [](uint8_t dest, float *dst, const float *a, float bcRaw) { const float bn = vuNormalizeOperand(bcRaw); for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); dst[c] = (an > bn) ? an : bn; } };")
-    lines.append("    auto aotMiniVec = [](uint8_t dest, float *dst, const float *a, const float *b) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); const float bn = vuNormalizeOperand(b[c]); dst[c] = (an < bn) ? an : bn; } };")
-    lines.append("    auto aotMiniBc = [](uint8_t dest, float *dst, const float *a, float bcRaw) { const float bn = vuNormalizeOperand(bcRaw); for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); dst[c] = (an < bn) ? an : bn; } };")
-    lines.append("    auto aotItof = [](uint8_t dest, float *dst, const float *a, float scale) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { int32_t iv; std::memcpy(&iv, &a[c], 4u); dst[c] = static_cast<float>(iv) / scale; } };")
-    lines.append("    auto aotFtoi = [](uint8_t dest, float *dst, const float *a, float scale) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const double sc = static_cast<double>(vuNormalizeOperand(a[c])) * static_cast<double>(scale); int32_t iv = (sc >= 2147483647.0) ? 2147483647 : (sc <= -2147483648.0 ? (-2147483647 - 1) : static_cast<int32_t>(sc)); std::memcpy(&dst[c], &iv, 4u); } };")
-    lines.append("    auto aotAbs = [](uint8_t dest, float *dst, const float *a) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) dst[c] = std::fabs(vuNormalizeOperand(a[c])); };")
-    lines.append("    auto queueStaticClip = [&](uint32_t clipVal, uint32_t latency) {")
-    lines.append("        for (FlagPipelineEntry &entry : m_flagPipeline) {")
+    lines.append("    }")
+    lines.append("    static inline void aotMaxVec(uint8_t dest, float *dst, const float *a, const float *b) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); const float bn = vuNormalizeOperand(b[c]); dst[c] = (an > bn) ? an : bn; } }")
+    lines.append("    static inline void aotMaxBc(uint8_t dest, float *dst, const float *a, float bcRaw) { const float bn = vuNormalizeOperand(bcRaw); for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); dst[c] = (an > bn) ? an : bn; } }")
+    lines.append("    static inline void aotMiniVec(uint8_t dest, float *dst, const float *a, const float *b) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); const float bn = vuNormalizeOperand(b[c]); dst[c] = (an < bn) ? an : bn; } }")
+    lines.append("    static inline void aotMiniBc(uint8_t dest, float *dst, const float *a, float bcRaw) { const float bn = vuNormalizeOperand(bcRaw); for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const float an = vuNormalizeOperand(a[c]); dst[c] = (an < bn) ? an : bn; } }")
+    lines.append("    static inline void aotItof(uint8_t dest, float *dst, const float *a, float scale) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { int32_t iv; std::memcpy(&iv, &a[c], 4u); dst[c] = static_cast<float>(iv) / scale; } }")
+    lines.append("    static inline void aotFtoi(uint8_t dest, float *dst, const float *a, float scale) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) { const double sc = static_cast<double>(vuNormalizeOperand(a[c])) * static_cast<double>(scale); int32_t iv = (sc >= 2147483647.0) ? 2147483647 : (sc <= -2147483648.0 ? (-2147483647 - 1) : static_cast<int32_t>(sc)); std::memcpy(&dst[c], &iv, 4u); } }")
+    lines.append("    static inline void aotAbs(uint8_t dest, float *dst, const float *a) { for (uint32_t c = 0; c < 4u; ++c) if (dest & vuLaneForComponent(c)) dst[c] = std::fabs(vuNormalizeOperand(a[c])); }")
+    lines.append("    static inline void queueStaticClip(VU1Interpreter *self, uint32_t clipVal, uint32_t latency) {")
+    lines.append("        for (FlagPipelineEntry &entry : self->m_flagPipeline) {")
     lines.append("            if (!entry.valid) {")
-    lines.append("                entry = {}; entry.valid = true; entry.issueCycle = m_cycle - (4u - latency); entry.readyCycle = m_cycle + latency;")
+    lines.append("                entry = {}; entry.valid = true; entry.issueCycle = self->m_cycle - (4u - latency); entry.readyCycle = self->m_cycle + latency;")
     lines.append("                entry.clip = clipVal & 0xFFFFFFu; entry.writesClip = true;")
-    lines.append("                ++m_activeFlagCount; m_maxPendingReadyCycle = std::max(m_maxPendingReadyCycle, entry.readyCycle); return;")
+    lines.append("                ++self->m_activeFlagCount; self->m_maxPendingReadyCycle = std::max(self->m_maxPendingReadyCycle, entry.readyCycle); return;")
     lines.append("            }")
     lines.append("        }")
-    lines.append("    };")
-    lines.append("    auto aotClipFlags = [](const float *fsVec, float wVal) -> uint32_t {")
+    lines.append("    }")
+    lines.append("    static inline uint32_t aotClipFlags(const float *fsVec, float wVal) {")
     lines.append("        uint32_t wBits = 0u; std::memcpy(&wBits, &wVal, 4u);")
     lines.append("        const int32_t limit = (wBits & 0x7F800000u) != 0u ? static_cast<int32_t>(wBits & 0x7FFFFFFFu) : 0x007FFFFF;")
     lines.append("        auto ex = [limit](float value, uint32_t signMask) { uint32_t bits = 0u; std::memcpy(&bits, &value, 4u); bits ^= signMask; int32_t ob = 0; std::memcpy(&ob, &bits, 4u); return ob > limit; };")
@@ -1111,38 +1146,46 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("        if (ex(fsVec[1], 0x00000000u)) flags |= 0x04u; if (ex(fsVec[1], 0x80000000u)) flags |= 0x08u;")
     lines.append("        if (ex(fsVec[2], 0x00000000u)) flags |= 0x10u; if (ex(fsVec[2], 0x80000000u)) flags |= 0x20u;")
     lines.append("        return flags;")
-    lines.append("    };")
-    lines.append("    auto aotDiv = [&](float numRaw, float denRaw, float &outVal, uint32_t &outDi) {")
+    lines.append("    }")
+    lines.append("    static inline void aotDiv(VU1Interpreter *self, float numRaw, float denRaw, float &outVal, uint32_t &outDi) {")
     lines.append("        const float num = vuNormalizeOperand(numRaw); const float den = vuNormalizeOperand(denRaw);")
     lines.append("        uint32_t di = 0u; float res = 0.0f;")
     lines.append("        if (den == 0.0f) { di = (num == 0.0f) ? 0x10u : 0x20u; res = (std::signbit(num) != std::signbit(den)) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max(); }")
     lines.append("        else { res = num / den; }")
-    lines.append("        uint32_t ign = 0u; outVal = normalizeResult(res, ign); outDi = di;")
-    lines.append("    };")
-    lines.append("    auto aotSqrt = [&](float raw, float &outVal, uint32_t &outDi) {")
+    lines.append("        uint32_t ign = 0u; outVal = self->normalizeResult(res, ign); outDi = di;")
+    lines.append("    }")
+    lines.append("    static inline void aotSqrt(VU1Interpreter *self, float raw, float &outVal, uint32_t &outDi) {")
     lines.append("        const float val = vuNormalizeOperand(raw); uint32_t ign = 0u;")
-    lines.append("        outVal = normalizeResult(std::sqrt(std::fabs(val)), ign); outDi = (val < 0.0f) ? 0x10u : 0u;")
-    lines.append("    };")
-    lines.append("    auto aotRsqrt = [&](float numRaw, float denRaw, float &outVal, uint32_t &outDi) {")
+    lines.append("        outVal = self->normalizeResult(std::sqrt(std::fabs(val)), ign); outDi = (val < 0.0f) ? 0x10u : 0u;")
+    lines.append("    }")
+    lines.append("    static inline void aotRsqrt(VU1Interpreter *self, float numRaw, float denRaw, float &outVal, uint32_t &outDi) {")
     lines.append("        const float num = vuNormalizeOperand(numRaw); const float rad = vuNormalizeOperand(denRaw);")
     lines.append("        const float den = std::sqrt(std::fabs(rad)); uint32_t di = (rad < 0.0f) ? 0x10u : 0u; float res = 0.0f;")
     lines.append("        if (den != 0.0f) { res = num / den; }")
     lines.append("        else { di = (num == 0.0f) ? 0x10u : 0x20u; res = std::signbit(num) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max(); }")
-    lines.append("        uint32_t ign = 0u; outVal = normalizeResult(res, ign); outDi = di;")
-    lines.append("    };")
+    lines.append("        uint32_t ign = 0u; outVal = self->normalizeResult(res, ign); outDi = di;")
+    lines.append("    }")
     lines.append("")
 
     sorted_starts = sorted(block_starts)
-    static_blocks: Dict[int, Tuple[str, int, int, bool]] = {}
+    static_blocks: Dict[int, Tuple[str, int, int, bool, bool, bool, int, int]] = {}
     for idx, b_start in enumerate(sorted_starts):
         end = sorted_starts[idx + 1] if idx + 1 < len(sorted_starts) else active_end
         blk = pairs[b_start // 8 : end // 8]
         res = emit_static_block_fn(b_start, blk, len(code))
         if res is not None:
-            fn_name, fn_lines, max_cyc, has_xg = res
+            fn_name, fn_lines, max_cyc, has_xg, reads_flags, writes_flags, early_vf, any_vf = res
             lines.extend(fn_lines)
-            static_blocks[b_start] = (fn_name, max_cyc, len(blk), has_xg)
+            static_blocks[b_start] = (fn_name, max_cyc, len(blk), has_xg, reads_flags, writes_flags, early_vf, any_vf)
 
+    lines.append("    };")
+    lines.append("    struct MenuAotEntry { void (*fn)(const MenuAotCtx &); uint16_t maxCyc; uint16_t nPairs; bool hasXg; bool readsFlags; bool writesFlags; uint32_t earlyVfMask; uint32_t anyVfMask; };")
+    lines.append("    static const std::array<MenuAotEntry, 2048> kMenuAotTable = []() {")
+    lines.append("        std::array<MenuAotEntry, 2048> t{};")
+    for b_start, (fn_name, max_cyc, n_pairs, has_xg, reads_flags, writes_flags, early_vf, any_vf) in sorted(static_blocks.items()):
+        lines.append(f"        t[0x{b_start:04X}u >> 3] = {{ &MenuAotKernel::{fn_name}, {max_cyc}u, {n_pairs}u, {'true' if has_xg else 'false'}, {'true' if reads_flags else 'false'}, {'true' if writes_flags else 'false'}, 0x{early_vf:08X}u, 0x{any_vf:08X}u }};")
+    lines.append("        return t;")
+    lines.append("    }();")
     lines.append("    auto tryRunStaticAotBlock = [&]() -> bool {")
     lines.append("        auto recordCompiledMiss = [&](uint32_t maxCyc) {")
     lines.append("            if (!vu1Prof) return;")
@@ -1166,21 +1209,80 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     lines.append("                for (const PendingAccWrite &w : m_accWritePipeline) if (w.valid) { sample.pendingKindMask |= 16u; recordReady(w.readyCycle); }")
     lines.append("            }")
     lines.append("        };")
-    lines.append("        const bool entryNoXgClean = ((m_activeFlagCount | m_activeStoreCount | m_activeVfWriteCount | m_activeViWriteCount | m_activeAccWriteCount) == 0u) && !m_fdiv.valid && m_activeEfuCount == 0u && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot;")
-    lines.append("        switch (m_state.pc)")
-    lines.append("        {")
-    for b_start, (fn_name, max_cyc, n_pairs, has_xg) in sorted(static_blocks.items()):
-        lines.append(f"        case 0x{b_start:04X}u:")
-        cond = "(!entryNoXgClean || m_xgkick.active || m_cycle + %dull > budgetEnd)" % max_cyc if has_xg else "(!entryNoXgClean || m_cycle + %dull > budgetEnd)" % max_cyc
-        lines.append(f"            if {cond} {{ recordCompiledMiss({max_cyc}u); return false; }}")
-        lines.append(f"            {fn_name}();")
-        lines.append("            ++g_vu1AotBlockHits;")
-        lines.append(f"            if (vu1Prof) [[unlikely]] {{ ++s_vu1Prof.aotHits; s_vu1Prof.aotPairs += {n_pairs}u; }}")
-        lines.append("            return true;")
-    lines.append("        default:")
-    lines.append("            if (vu1Prof) [[unlikely]] ++s_vu1Prof.aotMissNotCompiled;")
-    lines.append("            return false;")
+    lines.append("        auto isOtherClean = [&]() -> bool {")
+    lines.append("            return ((m_activeStoreCount | m_activeViWriteCount | m_activeAccWriteCount) == 0u) && !m_fdiv.valid && m_activeEfuCount == 0u && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot;")
+    lines.append("        };")
+    lines.append("        auto canAcceptPendingVf = [&](const MenuAotEntry &e) -> bool {")
+    lines.append("            if (m_activeVfWriteCount == 0u) return true;")
+    lines.append("            const uint64_t endCyc = m_cycle + e.maxCyc;")
+    lines.append("            for (const PendingVfWrite &w : m_vfWritePipeline) {")
+    lines.append("                if (!w.valid) continue;")
+    lines.append("                const uint32_t rbit = (w.reg < 32u) ? (1u << w.reg) : 0u;")
+    lines.append("                if (w.readyCycle <= endCyc) {")
+    lines.append("                    if (w.readyCycle > m_cycle + 4ull || (e.earlyVfMask & rbit) != 0u) return false;")
+    lines.append("                } else {")
+    lines.append("                    if ((e.anyVfMask & rbit) != 0u) return false;")
+    lines.append("                }")
+    lines.append("            }")
+    lines.append("            return true;")
+    lines.append("        };")
+    lines.append("        auto commitVfUpTo = [&](uint64_t endCyc) {")
+    lines.append("            for (PendingVfWrite &w : m_vfWritePipeline) {")
+    lines.append("                if (!w.valid || w.readyCycle > endCyc) continue;")
+    lines.append("                for (uint32_t c = 0u; c < 4u; ++c) {")
+    lines.append("                    if ((w.laneMask & laneForComponent(c)) != 0u && m_vfLatestWrite[w.reg][c] == w.sequence)")
+    lines.append("                        m_state.vf[w.reg][c] = w.value[c];")
+    lines.append("                }")
+    lines.append("                w = {};")
+    lines.append("                --m_activeVfWriteCount;")
+    lines.append("            }")
+    lines.append("        };")
+    lines.append("        auto commitFlagsUpTo = [&](uint64_t endCyc) {")
+    lines.append("            while (m_activeFlagCount != 0u) {")
+    lines.append("                FlagPipelineEntry *best = nullptr;")
+    lines.append("                for (FlagPipelineEntry &fe : m_flagPipeline) {")
+    lines.append("                    if (fe.valid && fe.readyCycle <= endCyc && (!best || fe.readyCycle < best->readyCycle || (fe.readyCycle == best->readyCycle && fe.issueCycle < best->issueCycle)))")
+    lines.append("                        best = &fe;")
+    lines.append("                }")
+    lines.append("                if (!best) break;")
+    lines.append("                if (best->writesMac) m_state.mac = best->mac;")
+    lines.append("                if (best->writesStatus) {")
+    lines.append("                    const uint32_t current = best->status & 0xFu;")
+    lines.append("                    m_state.status = (m_state.status & 0xFF0u) | current | ((current | best->extraSticky) << 6);")
+    lines.append("                }")
+    lines.append("                if (best->writesSticky) {")
+    lines.append("                    m_state.status = (m_state.status & 0x03Fu) | (best->status & 0xFC0u);")
+    lines.append("                }")
+    lines.append("                if (best->writesClip) m_state.clip = best->clip;")
+    lines.append("                best->valid = false;")
+    lines.append("                --m_activeFlagCount;")
+    lines.append("            }")
+    lines.append("        };")
+    lines.append("        const bool aotHotEnabled = hotBlocksEnabled && m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;")
+    lines.append("        const MenuAotCtx ctx{this, vuData, dataSize, programEnded};")
+    lines.append("        uint32_t chainHits = 0u;")
+    lines.append("        for (;;) {")
+    lines.append("            const MenuAotEntry &e = kMenuAotTable[(m_state.pc >> 3) & 2047u];")
+    lines.append("            if (!e.fn) {")
+    lines.append("                if (chainHits == 0u && vu1Prof) [[unlikely]] ++s_vu1Prof.aotMissNotCompiled;")
+    lines.append("                break;")
+    lines.append("            }")
+    lines.append("            if (chainHits > 0u && aotHotEnabled && (m_state.pc == 0x22D0u || m_state.pc == 0x1F50u || m_state.pc == 0x1C58u || m_state.pc == 0x1778u || m_state.pc == 0x0F90u || m_state.pc == 0x1348u || m_state.pc == 0x14A0u)) break;")
+    lines.append("            const bool flagOk = (m_activeFlagCount == 0u) || (!e.readsFlags && !e.writesFlags);")
+    lines.append("            if (!isOtherClean() || !flagOk || (e.hasXg && m_xgkick.active) || m_cycle + e.maxCyc > budgetEnd || !canAcceptPendingVf(e)) {")
+    lines.append("                if (chainHits == 0u) recordCompiledMiss(e.maxCyc);")
+    lines.append("                break;")
+    lines.append("            }")
+    lines.append("            const uint64_t blockEndCyc = m_cycle + e.maxCyc;")
+    lines.append("            if (m_activeFlagCount != 0u) commitFlagsUpTo(blockEndCyc);")
+    lines.append("            if (m_activeVfWriteCount != 0u) commitVfUpTo(blockEndCyc);")
+    lines.append("            e.fn(ctx);")
+    lines.append("            ++chainHits;")
+    lines.append("            if (vu1Prof) [[unlikely]] { ++s_vu1Prof.aotHits; s_vu1Prof.aotPairs += e.nPairs; }")
+    lines.append("            if (programEnded || m_stopRequested || m_cycle >= budgetEnd) break;")
     lines.append("        }")
+    lines.append("        g_vu1AotBlockHits += chainHits;")
+    lines.append("        return chainHits != 0u;")
     lines.append("    };")
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -1189,7 +1291,7 @@ def generate_cpp(code: bytes, active_end: int, out_path: str, split_recovery: bo
     print(f"Generated {out_path} ({len(lines)} lines, {len(static_blocks)}/{len(sorted_starts)} static blocks)")
     target_block = static_blocks.get(0x0220)
     if target_block is not None:
-        _, target_cycles, target_pairs, _ = target_block
+        _, target_cycles, target_pairs, _, _, _, _, _ = target_block
         print(f"Static target 0x0220: {target_pairs} pairs, {target_cycles} cycles, end=0x03D0 expected")
 
 

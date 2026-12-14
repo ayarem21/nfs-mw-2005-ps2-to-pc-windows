@@ -1,0 +1,165 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+index ba74657..17ec36c 100644
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -89,10 +89,48 @@ struct GSParallelBackend::Impl
+     uint32_t vramSize = 4u * 1024u * 1024u;
+ 
+     std::vector<uint8_t> scratch;
+-    Vulkan::BufferHandle readbackBuf;
+-    size_t readbackBufSize = 0;
++    // NFSMW-Port: R7 bounded readback ring with per-slot Vulkan::Fence (replaces device-wide wait_idle)
++    static constexpr size_t kReadbackRingSize = 3;
++    struct ReadbackSlot
++    {
++        Vulkan::BufferHandle buf;
++        size_t bufSize = 0;
++        Vulkan::Fence fence;
++        uint32_t width = 0;
++        uint32_t height = 0;
++        uint32_t displayFbp = 0;
++        uint32_t sourceFbp = 0;
++        size_t byteSize = 0;
++        bool inFlight = false;
++    };
++    ReadbackSlot readbackRing[kReadbackRingSize];
++    size_t readbackWriteIdx = 0;
++    size_t readbackPrevIdx = kReadbackRingSize;
+     Vulkan::ImageHandle lastScanoutImage;
+ 
++    void drainReadbackRing(bool releaseBuffers)
++    {
++        for (size_t i = 0; i < kReadbackRingSize; ++i)
++        {
++            if (readbackRing[i].inFlight && readbackRing[i].fence)
++                readbackRing[i].fence->wait();
++            readbackRing[i].fence.reset();
++            readbackRing[i].inFlight = false;
++            if (releaseBuffers)
++            {
++                readbackRing[i].buf.reset();
++                readbackRing[i].bufSize = 0;
++                readbackRing[i].width = 0;
++                readbackRing[i].height = 0;
++                readbackRing[i].displayFbp = 0;
++                readbackRing[i].sourceFbp = 0;
++                readbackRing[i].byteSize = 0;
++            }
++        }
++        readbackWriteIdx = 0;
++        readbackPrevIdx = kReadbackRingSize;
++    }
++
+     bool profEnabled = false;
+     std::chrono::steady_clock::time_point profWindowStart = std::chrono::steady_clock::now();
+     uint64_t gifNs = 0;
+@@ -155,7 +193,7 @@ GSParallelBackend::~GSParallelBackend()
+ {
+     if (m_impl && m_impl->initialized)
+     {
+-        m_impl->readbackBuf.reset();
++        m_impl->drainReadbackRing(true);
+         m_impl->lastScanoutImage.reset();
+         m_impl->vkDev.wait_idle();
+     }
+@@ -230,6 +268,7 @@ void GSParallelBackend::reset(const uint8_t *vram, uint32_t vramSize)
+     if (!m_impl->initialized)
+         return;
+ 
++    m_impl->drainReadbackRing(false);
+     m_impl->lastScanoutImage.reset();
+     m_impl->iface.reset_context_state();
+     if (vram && vramSize > 0u)
+@@ -495,38 +534,78 @@ PresentationFrame GSParallelBackend::present(const GSPresentationRequest &reques
+             const auto tr0 = m_impl->profEnabled ? std::chrono::steady_clock::now()
+                                                  : std::chrono::steady_clock::time_point{};
+             const size_t byteSize = size_t(w) * h * 4u;
+-            if (!m_impl->readbackBuf || m_impl->readbackBufSize < byteSize)
++            const size_t slotIdx = m_impl->readbackWriteIdx;
++            m_impl->readbackWriteIdx = (slotIdx + 1u) % Impl::kReadbackRingSize;
++            Impl::ReadbackSlot &slot = m_impl->readbackRing[slotIdx];
++            if (slot.inFlight && slot.fence)
++            {
++                slot.fence->wait();
++                slot.fence.reset();
++                slot.inFlight = false;
++            }
++            if (!slot.buf || slot.bufSize < byteSize)
+             {
+                 Vulkan::BufferCreateInfo bufinfo = {};
+                 bufinfo.size = byteSize;
+                 bufinfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                 bufinfo.domain = Vulkan::BufferDomain::CachedHost;
+-                m_impl->readbackBuf = m_impl->vkDev.create_buffer(bufinfo);
+-                m_impl->readbackBufSize = byteSize;
++                slot.buf = m_impl->vkDev.create_buffer(bufinfo);
++                slot.bufSize = byteSize;
+             }
+             auto cmd = m_impl->vkDev.request_command_buffer();
+             cmd->image_barrier(*res.image, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+-            cmd->copy_image_to_buffer(*m_impl->readbackBuf, *res.image, 0, {}, {w, h, 1},
++            cmd->copy_image_to_buffer(*slot.buf, *res.image, 0, {}, {w, h, 1},
+                                       0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
+             cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+-            m_impl->vkDev.submit(cmd);
+-            m_impl->vkDev.wait_idle();
++            slot.width = w;
++            slot.height = h;
++            slot.displayFbp = frame.displayFbp;
++            slot.sourceFbp = frame.sourceFbp;
++            slot.byteSize = byteSize;
++            m_impl->vkDev.submit(cmd, &slot.fence);
++            slot.inFlight = true;
++
++            static const bool diagUpload = [] {
++                const char *v = std::getenv("NFSMW_GPU_UPLOAD_DIAG");
++                return v && v[0] == '1';
++            }();
++            static const bool pipelinedReadback = [] {
++                const char *v = std::getenv("NFSMW_GS_PIPELINED_READBACK");
++                return v && v[0] == '1';
++            }();
++
++            size_t readIdx = slotIdx;
++            if (pipelinedReadback && !diagUpload &&
++                m_impl->readbackPrevIdx < Impl::kReadbackRingSize &&
++                m_impl->readbackRing[m_impl->readbackPrevIdx].inFlight)
++            {
++                readIdx = m_impl->readbackPrevIdx;
++            }
++            m_impl->readbackPrevIdx = slotIdx;
++
++            Impl::ReadbackSlot &readSlot = m_impl->readbackRing[readIdx];
++            if (readSlot.inFlight && readSlot.fence)
++            {
++                readSlot.fence->wait();
++                readSlot.fence.reset();
++                readSlot.inFlight = false;
++            }
+ 
+             const uint8_t *mapped = static_cast<const uint8_t *>(
+-                m_impl->vkDev.map_host_buffer(*m_impl->readbackBuf, Vulkan::MEMORY_ACCESS_READ_BIT));
++                m_impl->vkDev.map_host_buffer(*readSlot.buf, Vulkan::MEMORY_ACCESS_READ_BIT));
+             if (mapped)
+             {
+-                frame.pixels.assign(mapped, mapped + byteSize);
+-                frame.rowPitchBytes = w * 4u;
+-                m_impl->vkDev.unmap_host_buffer(*m_impl->readbackBuf, Vulkan::MEMORY_ACCESS_READ_BIT);
+-                static const bool diagUpload = [] {
+-                    const char *v = std::getenv("NFSMW_GPU_UPLOAD_DIAG");
+-                    return v && v[0] == '1';
+-                }();
++                frame.width = readSlot.width;
++                frame.height = readSlot.height;
++                frame.displayFbp = readSlot.displayFbp;
++                frame.sourceFbp = readSlot.sourceFbp;
++                frame.pixels.assign(mapped, mapped + readSlot.byteSize);
++                frame.rowPitchBytes = readSlot.width * 4u;
++                m_impl->vkDev.unmap_host_buffer(*readSlot.buf, Vulkan::MEMORY_ACCESS_READ_BIT);
+                 if (diagUpload)
+                 {
+                     static uint32_t s_gpuDiagCount = 0u;

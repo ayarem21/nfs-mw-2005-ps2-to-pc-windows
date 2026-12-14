@@ -2893,6 +2893,21 @@ void updateNfsPadData(uint8_t *rdram) {
       ((g_nfsPadFrameCounter + 60u) % 120u) < 40u) {
     btn &= ~(1u << 14); // Pulse Cross
   }
+  if (g_holdMenuBenchmarkInput) {
+    static const bool s_autoLeft = [] {
+      const char *v = std::getenv("NFSMW_AUTO_LEFT");
+      return v && v[0] == '1';
+    }();
+    static uint32_t s_menuLeftStart = 0u;
+    if (s_autoLeft) {
+      if (s_menuLeftStart == 0u)
+        s_menuLeftStart = g_nfsPadFrameCounter;
+      const uint32_t dt = g_nfsPadFrameCounter - s_menuLeftStart;
+      if (dt >= 5u && dt < 20u) {
+        btn &= ~(1u << 7); // Pulse Left
+      }
+    }
+  }
 
 #ifdef _WIN32
   static uint16_t s_prevLoggedBtn = 0xFFFFu;
@@ -3090,19 +3105,13 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
     applyDisplay();
   }
 
-  // Advance VBLANK counter
-  const uint32_t vblank = readGuest32(rdram, 0x0054B8ECu) + 1;
-  writeGuest32(rdram, 0x0054B8ECu, vblank);
-
   // Clear flip pending flags
   writeGuest32(rdram, 0x0054ED90u, 0);
   writeGuest32(rdram, 0x0054ED94u, 0);
   writeGuest32(rdram, 0x0054B8F0u, 0u);
   writeGuest32(rdram, 0x0054B8F4u, 0u);
 
-  // Update VBLANK timestamp and state (sub_002085A4)
-  writeGuest32(rdram, 0x00552B38u, ctx->cop0_count);
-  writeGuest32(rdram, 0x0054B8F8u, 0);
+  // Rotate display frame stats without forging VBLANK counter (0x0054B8EC is owned by 0x002085A0 / WaitUntilVSync)
   writeGuest32(rdram, 0x0054ED7Cu, readGuest32(rdram, 0x0054ED80u));
   writeGuest32(rdram, 0x0054ED80u, 0);
   writeGuest32(rdram, 0x0054ED84u, readGuest32(rdram, 0x0054ED88u));
@@ -3110,6 +3119,7 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
 
   static uint32_t s_vsyncCount = 0;
   if ((s_vsyncCount++ <= 20) || (s_vsyncCount % 60 == 0)) {
+    const uint32_t vblank = readGuest32(rdram, 0x0054B8ECu);
     NFSMW_LOG("[nfsmw-vsync] sub_002088A8 flip #%u: vblank=%u, ra=0x%08X\n",
               s_vsyncCount, vblank, callerRa);
   }
@@ -10285,6 +10295,20 @@ static LONG WINAPI CrashExceptionHandler(PEXCEPTION_POINTERS ep) {
 #endif
 
 void applyNfsOverrides(PS2Runtime &runtime) {
+#ifdef _WIN32
+  if (std::getenv("NFSMW_VU1_JIT") == nullptr) {
+    _putenv_s("NFSMW_VU1_JIT", "1");
+  }
+  if (std::getenv("NFSMW_VU1_GIF_BATCH") == nullptr) {
+    _putenv_s("NFSMW_VU1_GIF_BATCH", "1");
+  }
+  if (std::getenv("NFSMW_GS_PIPELINED_READBACK") == nullptr) {
+    _putenv_s("NFSMW_GS_PIPELINED_READBACK", "1");
+  }
+  if (std::getenv("NFSMW_GS_ASYNC") == nullptr) {
+    _putenv_s("NFSMW_GS_ASYNC", "1");
+  }
+#endif
   runtime.setMissingFunctionPolicy(
       PS2Runtime::MissingFunctionPolicy::SkipCallDebug);
   std::setvbuf(stdout, nullptr, _IONBF, 0);

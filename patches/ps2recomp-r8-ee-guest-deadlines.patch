@@ -1,0 +1,22 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 5817cec..de1922e 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -1937,11 +1937,12 @@ void EeScheduler::waitForEvent() {
+     hostDeadline = next->hostDeadline;
+   }
+   if (hasTimerDeadline) {
+-    const auto timerHostDeadline =
+-        std::chrono::steady_clock::now() + eeCyclesToHostDuration(timerCycles);
+-    if (timerHostDeadline < hostDeadline) {
+-      deadlineCycle = m_eeCycle + timerCycles;
+-      hostDeadline = timerHostDeadline;
++    // NFSMW-Port: R8.3 compare guest-cycle deadlines so host jitter cannot reorder timer vs VBlank
++    const uint64_t timerCycleDeadline = m_eeCycle + timerCycles;
++    if (m_deadlines.empty() || timerCycleDeadline < deadlineCycle) {
++      deadlineCycle = timerCycleDeadline;
++      hostDeadline =
++          std::chrono::steady_clock::now() + eeCyclesToHostDuration(timerCycles);
+     }
+   }
+ 

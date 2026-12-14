@@ -1,17 +1,99 @@
 # Поточний стан і журнал досліджень
 
-Оновлено **2026-12-07**. Ціль: `SLES-53857`, European Black Edition, штатний темп PAL і правильне зображення. [План реалізації](ROADMAP.md) · [Блокери](CURRENT_ISSUE.md) · [Гіпотези](HYPOTHESES.md).
+Оновлено **2026-12-14**. Ціль: `SLES-53857`, European Black Edition, штатний темп PAL і правильне зображення. [План реалізації](ROADMAP.md) · [Блокери](CURRENT_ISSUE.md) · [Гіпотези](HYPOTHESES.md).
 
 ## Актуальне резюме
 
 | Частина | Підтверджено | Не підтверджено |
 |---|---|---|
-| Boot / ресурси / ввід | Збережені прогони доходять до `MainMenu.fng`; попередні boot/input проблеми усунено | Повний заїзд, career, save/load і звук |
-| GS | GPU-only кандидат `5e5ee1cc…` показує меню після виправлення snapshot; 1×; GPU→CPU→OpenGL | PAL scanout, матеріали й UI щодо незалежного еталона; видимі артефакти |
-| VU1 | Інтерпретатор, manual blocks, opt-in AOT із EFU/recovery; обмежений replay меню | Повна точність ISA, покриття інших сцен і гарантований приріст |
-| Продуктивність | Поточний EXE: три чисті GPU записи 4,390–4,785 нових ID/с | Cadence оригіналу; стабільний парний CPU/GPU результат цього EXE |
-| Тести | `ps2x_tests.exe` (`r0a-build-z7`, `AOT=1`) завершується без зависання: **81 Passed / 36 Failed** (`GS SIGNAL/FINISH` і `FBA` виправлено) | 36 відмов (переважно CPU-shadow `vram.data()` і CPU GS API в `ps2_gs_tests.cpp`, плюс 1 VU comment test і 1 replay); повна міграція єдиного дерева |
-| Відтворюваність | 29 патчів у `compilar.ps1` перевірено `git apply --check`; локальні бінарники `c686cbfb…` | Повна чиста перезбірка з нуля (R0a merge) |
+| Boot / ресурси / ввід | Збережені прогони доходять до `MainMenu.fng`; `NFSMW_AUTO_LEFT=1` працює без зависань | Повний заїзд, career, save/load і звук |
+| GS | GPU-only (`21217718…`) без `wait_idle()` на нормальному кадрі (3-слотовий `ReadbackRing` + `Vulkan::Fence`); `GS autonomous replay` 4/4 межі **Passed** | PAL scanout щодо незалежного PCSX2-еталона (R2.1–R2.2) і перевірка заїзду (R9) |
+| VU1 | x86-64 VU1 JIT (`ps2recomp-vu1-jit.patch`, `NFSMW_VU1_JIT=1`) | Головне вузьке місце `MainMenu.fng` (`~70–78%` часу кадру в VU1 + ~95k викликів `gifTransfer/с`) |
+| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`): **6.773 ID/с** (`p50=6.993`, `p99=7.913`) | Cadence оригіналу (R8) та подальше зниження вартості VU1/GIF |
+| Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
+| Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
+
+## [2026-12-14] VU1-E1/E2 + Варіант 1 (`m_fdiv` JIT, zero-alloc 32 КБ `Path1` батч)
+
+**Тип доказу: аудит VU1 JIT ([`vu1_bottleneck_audit.md`](file:///C:/Users/ayare/.gemini/antigravity/brain/2d653659-3cdb-4878-a2cd-545e704325f8/vu1_bottleneck_audit.md)), профілювання `20261214T080218Z-e32cec23`, контрольні прогони `MainMenuBenchmark` та юніт-тести `PS2VU1`.**
+
+- **Зміни (`ps2recomp-vu1-jit.patch`, `ps2recomp-gs-async-flip-refresh.patch`, `nfs_overrides.cpp`):**
+  - **E1.1 (`NFSMW_GS_ASYNC=1` + 32 КБ `Path1` batching):** у `applyNfsOverrides()` увімкнено `NFSMW_GS_ASYNC=1` за замовчуванням; у `GS::submitDisplayFlip` додано `if (!m_asyncEnabled) refreshAsyncMode();`, щоб async-черга активувалася навіть після `GS::init()`.
+  - **E1.2 (Branchless sticky у `R15D`):** у `emitStickyFromXmm0` (`ps2_vu1_jit.h`) прибрано 2 умовні переходи (`jcc`) та 2 memory RMW на кожну FMAC-інструкцію — біти накопичуються в `R15D` (`vmovmskps` + `test` + `setneReg8` + `shl` + `or r15d, ecx`) і зливаються в `[RBP+kOffSticky]` один раз на виході з блока.
+  - **E2.1 (`XMM8..XMM15` write-through `VF`-кеш):** додано збереження/відновлення `XMM8..XMM15` у пролозі/епілозі (`kFrameSize = 0x398`), 3-байтовий VEX у `vcvtps2pdYmmXmm`, `vshufpsXmm` і 8-слотовий LRU write-through кеш `VfCache` (`loadVfXmm` / `allocVfSlot` / `invalidateVf`).
+  - **E2.2 (Прямий `self-loop` chaining у `compileBlock`):** `JitContext::budgetEnd` завантажується в `R14`; при `exitPc == startPc` та `cycle + totalCycles <= R14` (без `E`-біта й черги `pending`) блок стрибає напряму на `selfLoopEntry` без виходу в C++.
+  - **Варіант 1 (`m_fdiv.valid` у JIT + zero-alloc `Path1` батч):** у `CompiledBlock` додано відстеження `firstQRead` (`uIsScalarQ`, `DIV`/`SQRT`/`RSQRT`, `WAITQ`), що дозволило прибрати заборону `!m_fdiv.valid` на вході в JIT із безпечним `advanceTo(m_fdiv.readyCycle)` при `firstQRead == 0` і комітом `m_fdiv` після JIT. `Vu1Path1BatchState` переведено з `std::vector` на фіксований 32 КБ буфер без алокацій і перемикання `MXCSR` на копіюванні (спроба відкласти `flushPath1Batch()` до кінця `processVIF1Data()` спростована через `0 змін пікселів` у `20261214T085656Z-1134a168`, тому per-run `flushPath1Batch()` збережено).
+- **Перевірка:**
+  - E1.1 (`NFSMW_GS_ASYNC=1`, `MainMenuBenchmark`, [20261214T075003Z-cc88033d](../logs/runs/20261214T075003Z-cc88033d/summary.md)): **9.182 ID/с** (`p50=9.0`, `p95=9.996`, `p99=9.999`, `EE frame = 95` ітерацій, `error=0`).
+  - E1.2 + E2.1 + E2.2 (`d121f2d5…`, [20261214T075827Z-9ac2a4f9](../logs/runs/20261214T075827Z-9ac2a4f9/summary.md)): **7.659 ID/с** (`p50=7.992`, `p95=8.0`, `35 змін пікселів`, `error=0`).
+  - Профіль `d121f2d5…` ([20261214T080218Z-e32cec23](../logs/runs/20261214T080218Z-e32cec23/stdout.log)): `paraLLEl-GS` воркер зайнятий лише `136–165 мс/с` (`worker_idle = 826–867 мс/с`, `q_full_wait = 0`), тоді як `[perf:vu1] = 768.5–786.9 мс/с` (`xg = 267–280 мс/с`, поза-JIT `~210 мс/с`, JIT-тіло `~223–237 мс/с`, `cb = 57–59 мс/с`).
+  - Варіант 1 (`3c709f89…`, [20261214T093147Z-616872cc](../logs/runs/20261214T093147Z-616872cc/summary.md)): **8.440 ID/с** (`p50=8.0`, `p95=9.6`, `p99=9.92`, **`38 змін пікселів`**, `0` пропущених ID, `error=0`).
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+  - **Наступний крок (Крок 4):** багатоблоковий Superblock JIT + прямий edge-commit `pending*` для зняття `~210 мс/с` поза-JIT втрат і виходів `hasPendingState = 1`.
+
+## [2026-12-14] R8: Виправлення порядку гостьових дедлайнів `EeScheduler` і зачистка `override_sub_002088A8`
+
+**Тип доказу: аналіз коду (`0x002085A0`, `0x002082E0`, `0x00208350`, `0x00207F30`, `0x00208640`, `0x002088A8`), `[perf:sched]` лог, юніт-тести `PS2RuntimeInterrupt` і контрольний прогін гри.**
+
+- **Діагноз (`EeScheduler.cpp`, `gs_frontend.cpp`, `nfs_overrides.cpp`):**
+  - У `[perf:sched]` (`20261214T073258Z-2a146511`) підтверджено, що `EeScheduler` стабільно працює з `period_us=20000` (PAL 50 Гц) і викликає нативний `0x002085A0` (`PSX2VBlank`, який пише `0x0054B8EC`), але при ~8 ID/с `ee_cycle` просувається на ~15M циклів/с (~2.5 VBlank/с).
+  - У `EeScheduler::waitForEvent:1939–1946` підтверджено баг R8.3: `timerHostDeadline < hostDeadline` порівнював wall-clock `steady_clock::now()` замість гостьових циклів.
+  - У `gs_frontend.cpp:1843–1846` `GS_REG_FINISH` встановлює біт `0x2` у `CSR`, але поки не диспатчить `INTC 0` (`0x00208640` → `0x00207F30`), тому повне зняття `override_sub_00208350` відкладено до реалізації `INTC 0`.
+- **Зміни (патч №38 [`ps2recomp-r8-ee-guest-deadlines.patch`](../patches/ps2recomp-r8-ee-guest-deadlines.patch), [`nfs_overrides.cpp`](../src/nfs_overrides.cpp)):**
+  - У `EeScheduler::waitForEvent` порівняння переведено на гостьові цикли (`timerCycleDeadline < deadlineCycle`).
+  - В `override_sub_002088A8` прибрано дублюючий ручний інкремент `0x0054B8EC` і перезапис `0x0054B8F8`/`0x00552B38` (нативний `0x002088A8` цього не робить).
+- **Перевірка (`a9e8064c…`):**
+  - `PS2RuntimeInterrupt`: **10/10 Passed**.
+  - `MainMenuBenchmark` 22 с ([20261214T074005Z-ecf3f638](../logs/runs/20261214T074005Z-ecf3f638/summary.md)): **7.421 ID/с** (`p50=8.0`, `p95=8.94`, `EE frame = 83 ітерацій`, `error=0`).
+
+## [2026-12-14] R6/VU1-prof: Профілювання 73% часу у VU1 JIT і батчинг `Path1` GIF (`6.999–8.591 ID/с`)
+
+**Тип доказу: профіль `NFSMW_VU1_JIT_PROF=1`, контрольні прогони `MainMenuBenchmark` та юніт-тести `PS2VU1`.**
+
+- **Профіль `NFSMW_VU1_JIT_PROF=1` ([20261214T071156Z-ca4cbef0](../logs/runs/20261214T071156Z-ca4cbef0/summary.md), [20261214T071403Z-462bd6dc](../logs/runs/20261214T071403Z-462bd6dc/summary.md)):**
+  - За секунду в `MainMenu.fng`: `hits ~429k`, `cyc ~30.5M`, `exec = 613.8 мс/с`, з яких **`xg = 343.1 мс/с` (56% часу JIT!)**, `cb = 53.2 мс/с`, власне x86-64 JIT-код `~217 мс/с`.
+  - Усі `111.5k` fallback'ів/с припадали на дві причини: `vf = 72.7k` (`m_activeVfWriteCount != 0u`) та `vi = 38.8k` (`m_activeViWriteCount != 0u`); `br=acc=efu=st=flg=bdg=xg=fail = 0`.
+- **Реалізовані прискорення (`ps2_vu1_core.cpp`, оновлено `ps2recomp-vu1-jit.patch`, `nfs_overrides.cpp`):**
+  - **Pre-stall `advanceTo` перед JIT:** коли `jb.firstVfRead[w.reg] == 0u`, `m_cycle` просувається до `w.readyCycle` перед входом у блок замість fallback'у в інтерпретатор.
+  - **Блокове копіювання `progressXgkick()`:** копіювання `min(credit, remTagBytes)` одним `memcpy` замість по-16-байтної петлі + швидкий дренаж у `cb.startXgkick`.
+  - **Батчинг `Path1` GIF-пакетів (`NFSMW_VU1_GIF_BATCH=1`):** об'єднання дрібних послідовних `XGKICK`-пакетів у межах `VU1Interpreter::run()` до 32 КБ на виклик `submitGifPacket` (усуває ~95 000 окремих mutex/callback викликів на секунду).
+  - **Чистий VEX-128/VEX-256 (`ps2_vu1_jit.h`):** переведено SSE2-операції `X64Emitter` на VEX-128 (`emitVex0F`), прибрано `vzeroupper()` із кожної FMAC-інструкції (залишено лише перед `callAbs64` і `ret`).
+  - **Зменшення `VI` та `VF` fallback'ів (`ps2_vu1_jit.h`, `ps2_vu1_core.cpp`):** додано відстеження `firstViRead[16]`/`firstViWrite[16]` та покомпонентного `firstVfRead[32][4]`/`firstVfWrite[32][4]` у `compileBlock`, підтримку `m_activeViWriteCount != 0u` на вході в JIT та `_mm_getcsr()` у `finishXgkick()`.
+  - У [`nfs_overrides.cpp`](../src/nfs_overrides.cpp) за замовчуванням увімкнено `NFSMW_VU1_JIT=1`, `NFSMW_VU1_GIF_BATCH=1`, `NFSMW_GS_PIPELINED_READBACK=1`.
+- **Перевірка (`430c3bc0…` / `3d1c7fc8…` / `12756c11…`):**
+  - `MainMenuBenchmark` 22 с з `NFSMW_VU1_GIF_BATCH=1`: **[20261214T072023Z-60e018cf](../logs/runs/20261214T072023Z-60e018cf/summary.md)** — **8.591 ID/с** (`p50=8.487`, `p95=10.0`), після VEX-128 та `VI`-гейту **[20261214T073258Z-2a146511](../logs/runs/20261214T073258Z-2a146511/summary.md)** — **7.785 ID/с** (`p50=7.996`, `p95=8.55`, частка часу VU1 `63.8%`), після покомпонентного VF-гейту й `_mm_getcsr()` **[20261214T074431Z-310e78db](../logs/runs/20261214T074431Z-310e78db/summary.md)** — **7.161 ID/с** (`p50=7.0`, `p95=8.525`, `VU1 = 6536.28 мс / 10.000 с`, `error=0`).
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed** (без регресій).
+
+## [2026-12-14] R7: Усунення `wait_idle()` через 3-слотовий `ReadbackRing` + `Vulkan::Fence` і профіль GS
+
+**Тип доказу: вимірювання `NFSMW_GS_GPU_PROF=1`, A/B-прогони `MainMenuBenchmark`, юніт-тести `PS2GS` (`r4-replay-verify.bin`).**
+
+- **Базове профілювання GS перед змінами (`61ba9dfb…`, `NFSMW_VU1_JIT=1`, `NFSMW_GS_GPU_PROF=1`):**
+  - Синхронний GS ([20261214T070228Z-6cc2a304](../logs/runs/20261214T070228Z-6cc2a304/summary.md)): у `MainMenu.fng` **6.782 ID/с**, `VU1 = 3498.89 мс / 5.000 с` (~70%), `gif_ms = 150–198 мс/с` (~95k викликів/с), `readback_ms = 44–49 мс/с` (`flips=7..8`); у `MW_LS_Splash.fng` (`flips=58..66`) `readback_ms = 407–438 мс/с`.
+  - З `NFSMW_GS_ASYNC=1` ([20261214T070307Z-7189585d](../logs/runs/20261214T070307Z-7189585d/summary.md)): у заставці `flips=79..80`, але в `MainMenu.fng` **6.647 ID/с** (`VU1 = 4748.46 мс / 6.070 с`), бо домінує VU1/CPU, а не черга GS.
+- **Реалізація R7 (`gs_parallel_backend.cpp`, патч №37 [`ps2recomp-gs-readback-ring.patch`](../patches/ps2recomp-gs-readback-ring.patch)):**
+  - Замінено єдиний `readbackBuf` + `vkDev.wait_idle()` на 3-слотовий `ReadbackRing` із per-slot `Vulkan::Fence` (`vkDev.submit(cmd, &slot.fence)`), безпечним `drainReadbackRing` у `reset()` та деструкторі, і опціональним 1-кадровим перекриттям читання `NFSMW_GS_PIPELINED_READBACK=1` (вимкнено для `NFSMW_GPU_UPLOAD_DIAG=1` та тестів).
+- **Перевірка (`21217718b54ce8dc4ddf1d8255617fd7e8c9033b7c5b8b8d60c93e30e1709de0`):**
+  - `PS2GS` із `NFSMW_GS_REPLAY_FILE=r4-replay-verify.bin`: `GS autonomous replay matches MainMenu.fng frames 1:1` — **Passed** (`boundaries=4`, `479.85 ms/boundary`).
+  - Із `NFSMW_GS_GPU_PROF=1` ([20261214T070606Z-e5560317](../logs/runs/20261214T070606Z-e5560317/summary.md)): у заставці `flips` зріс до **81–108**, `readback_ms` знизився до **167–245 мс/с** (майже вдвічі); у `MainMenu.fng` `readback_ms` знизився до **19.9–30.6 мс/с**.
+  - Чистий `MainMenuBenchmark` 22 с без GPU-профайлера ([20261214T070638Z-683532b6](../logs/runs/20261214T070638Z-683532b6/summary.md)): **6.773 ID/с** (`p50=6.993`, `p95=7.595`, `p99=7.913`), `error=0`, `VU1 = 6620.26 мс / 9.020 с` (~73.4%). Це доводить, що для подальшого зростання FPS у `MainMenu.fng` головними цілями лишаються зменшення часу VU1 (~73%) та ~95k дрібних `gif_transfer` викликів (~18%), а не `readback` (<4%).
+
+## [2026-12-08] R6: Виправлення x86-64 VU1 JIT (`ps2_vu1_jit.h`, `ps2_vu1_core.cpp`) — 7.898 ID/с і чистий 3D-рендер
+
+**Тип доказу: аналіз коду, ізольоване поблочне порівняння з інтерпретатором, юніт-тести `PS2VU1` та контрольні прогони гри.**
+
+- **Усунені кореневі причини в `ps2_vu1_jit.h` та `ps2_vu1_core.cpp`:**
+  1. **Покомпонентне відстеження залежностей `vfReadyT[32][4]` (`ps2_vu1_jit.h`):** замінено 1D `vfReadyT[32]` на покомпонентне `vfReadyT[32][4]`; `LQ`/`LQI`/`LQD`/`MFIR` більше не створюють хибних stall'ів на регістр призначення; умову `if (p.uOp >= 0x3Cu)` обмежено лише до `ITOF*`/`FTOI*`/`ABS` (`uSp` `0x10..0x17`, `0x1D`), щоб не пропускати перевірку `uFt` на `CLIP` (`0x1F`), `OPMULA` (`0x2E`) та FMAC-to-ACC.
+  2. **Вилучено хибний stall на `Q` (`ps2_vu1_jit.h`):** `MADDq`/`MULq`/`ADDq`/`SUBq`/`MSUBq` читають поточний `Q` негайно, без очікування `qReadyT`; на `qReadyT` чекають лише `WAITQ` (`0x3B`) та `DIV`/`SQRT`/`RSQRT` (`0x38..0x3A`). Перевірено ізольовано (`20261208T131303Z-9b58a453`): блок `0x1288..0x1498` збігся з інтерпретатором біт-у-біт (`jb.cycles=67 == interp`, `total dataDiffs=0`).
+  3. **Таймінги `MFP` та `ERLENG` (`ps2_vu1_jit.h`):** прибрано хибний stall `MFP` (`sp == 0x64u`) на `pReadyT`; `ERLENG` (`0x73`) чекає `pReadyT - 1` (`m_efuResourceReady = latency - 1`), як у `ps2_vu1_core.cpp:1505`. Перевірено (`20261208T132203Z-4a8358ca`): розбіжність `0x0220` (`DIFF P`, `DIFF VF[4]`) зникла повністю.
+  4. **Вилучено хибний `CLIP` stall та реалізовано `workingClip`/`pendingClip` (`ps2_vu1_jit.h`, `ps2_vu1_core.cpp`):** `FCGET`/`FCAND`/`FCEQ`/`FCOR` не чекають `clipReadyT`; замість одного `kStackClipVal` введено `kStackWorkingClip` (`0x2A0`) і чергу `pendingClip` (`kStackClipBase = 0x2B0`, 16 слотів, затримка 4 цикли), додано `curWorkingClip` у `cb.evalClip` та `cb.queueClip` для перенесення залишкових записів у `m_flagPipeline` наприкінці блоку.
+  5. **Затриманий запис `ILW`/`ILWR` (`ps2_vu1_jit.h`):** `ILW` (`0x04`) і `ILWR` (`0x3E`) пишуть через `pendingVi` (`t + 4`) із фіксацією невичерпаних записів через `cb.queueVi`.
+  6. **Безпечний дренаж перекритих `XGKICK` (`ps2_vu1_core.cpp`, `ps2_vu1_jit.h`):** прибрано тимчасову заборону входу `!m_xgkick.active` і додано `while (interp->m_xgkick.active) interp->progressXgkick();` у `cb.startXgkick`, завдяки чому послідовні `XGKICK` не обрізають попередній GS-пакет (усунено чорний корпус авто).
+- **Упакування та конфігурація:** оформлено патч №36 [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch) (перевірено `git apply --check --ignore-whitespace`), додано в [`compilar.ps1`](../scripts/compilar.ps1); у [`nfs_overrides.cpp`](../src/nfs_overrides.cpp) додано `NFSMW_AUTO_LEFT=1` і увімкнено `NFSMW_VU1_JIT=1` за замовчуванням (замість `NFSMW_VU1_AOT=1`).
+- **Контрольні прогони (`61ba9dfb35ae76739f35441d334d34e0200569092582a9afbd39a4d0486c9a19`, `NFSMW_VU1_JIT=1`):**
+  - `MainMenuBenchmark` 22 с ([20261208T132801Z-87ac7b0e](../logs/runs/20261208T132801Z-87ac7b0e/summary.md)): **7.898 ID/с** (`p50=7.996`, `p95=8.55`, `p99=8.91`), `79` нових ID, `0` пропущених, `error=0`; візуально чистий рендер BMW M3 GTR + гаража без артефактів.
+  - `NFSMW_AUTO_LEFT=1` 22 с ([20261208T132953Z-be966990](../logs/runs/20261208T132953Z-be966990/summary.md)): **6.663 ID/с** (`p50=7.0`, `p95=7.997`, `p99=7.999`), `60` нових ID, без зависань, `error=0`.
+  - Юніт-тести `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**.
 
 ## [2026-12-07] R4: Першопричина рожевих текстур (`GIF_MODE.IMT=1` + `VIF_MSKPATH3`) та чорного екрана у вікні (`A=0xFF`)
 
