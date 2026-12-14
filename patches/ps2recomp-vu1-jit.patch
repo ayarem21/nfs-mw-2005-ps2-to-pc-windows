@@ -11,7 +11,7 @@ index 9a8a8e4..e733d6d 100644
  
  #endif
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index bdfaeed..356fbb5 100644
+index bdfaeed..5ca4044 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -3,6 +3,7 @@
@@ -247,7 +247,24 @@ index bdfaeed..356fbb5 100644
      m_xgkick.active = false;
  }
  
-@@ -2586,6 +2741,89 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
+@@ -1879,11 +2034,14 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
+         return;
+ 
+     const uint32_t sourceAddress = (qwordAddress * 16u) % m_activeVuDataSize;
+-    m_xgkick = {};
+-    m_xgkick.active = true;
+     m_xgkick.sourceAddress = sourceAddress;
++    m_xgkick.totalBytes = 0u;
++    m_xgkick.copiedBytes = 0u;
++    m_xgkick.currentTagEnd = 0u;
+     m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
+     m_xgkick.issueCycle = m_cycle;
++    m_xgkick.currentTagEop = false;
++    m_xgkick.active = true;
+ }
+ 
+ void VU1Interpreter::advanceOneCycle()
+@@ -2586,6 +2744,89 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
      run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
  }
  
@@ -337,7 +354,7 @@ index bdfaeed..356fbb5 100644
  bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t codeSize,
                                            uint8_t *vuData, uint32_t dataSize,
                                            uint64_t budgetEnd, bool trackedVuCode)
-@@ -2666,6 +2904,99 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
+@@ -2666,6 +2907,99 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
          uint32_t lastMac = 0u;
          uint32_t lastStatus = 0u;
  
@@ -437,7 +454,7 @@ index bdfaeed..356fbb5 100644
          auto fmacOp = [&](float *dst, uint8_t dest, const float *a, const float *b, const float *accOpt) {
              uint32_t mac = 0u;
              uint32_t status = 0u;
-@@ -2800,56 +3131,56 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
+@@ -2800,56 +3134,56 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
          };
  
          // 0x22D0..0x2328: 4-vertex matrix transform
@@ -534,7 +551,7 @@ index bdfaeed..356fbb5 100644
          lqi(10, 8);
  
          // 0x2478..0x2528
-@@ -2857,28 +3188,28 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
+@@ -2857,28 +3191,28 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
          lq(6, 9, 3, 0x3u);
          lq(7, 9, 6, 0x3u);
          lq(8, 9, 9, 0x3u);
@@ -574,7 +591,7 @@ index bdfaeed..356fbb5 100644
          maxBc(1, 1, vf[0][0]);
          lq(5, 9, 2, 0xFu);
          maxBc(2, 2, vf[0][0]);
-@@ -2902,9 +3233,9 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
+@@ -2902,9 +3236,9 @@ bool VU1Interpreter::tryExecuteHotBlock22D0(const uint8_t *vuCode, uint32_t code
  
          constexpr float kScale128 = 128.0f; // 0x43000000
          m_state.i = kScale128;
@@ -587,7 +604,7 @@ index bdfaeed..356fbb5 100644
          fmacBc(vf[4], 0xFu, vf[4], kScale128, nullptr);
  
          ftoi0(1, 1);
-@@ -3040,6 +3371,24 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3040,6 +3374,24 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          vuTracePackets = 0u;
          vuTraceActive = true;
      }
@@ -612,7 +629,7 @@ index bdfaeed..356fbb5 100644
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
      uint16_t traceRing[32]{};
-@@ -3073,9 +3422,597 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3073,9 +3425,635 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          const char *v = std::getenv("NFSMW_VU1_HOT_BLOCKS");
          return v == nullptr || v[0] != '0';
      }();
@@ -643,9 +660,17 @@ index bdfaeed..356fbb5 100644
 +    static thread_local uint64_t s_jitProfCompileNs = 0u;
 +    static thread_local uint64_t s_jitProfExecNs = 0u;
 +    static thread_local uint64_t s_jitProfXgNs = 0u;
++    static thread_local uint64_t s_jitProfXgStartNs = 0u;
++    static thread_local uint64_t s_jitProfXgAdvNs = 0u;
++    static thread_local uint64_t s_jitProfXgStartCnt = 0u;
++    static thread_local uint64_t s_jitProfXgAdvCnt = 0u;
++    static thread_local uint64_t s_jitProfFbViLoop = 0u;
++    static thread_local uint64_t s_jitProfFbFdiv = 0u;
++    static thread_local uint64_t s_jitProfFbNoComp = 0u;
 +    static thread_local uint64_t s_jitProfCbNs = 0u;
 +    struct JitHotSlot { uint32_t pc; uint32_t cyc; uint64_t calls; uint64_t ns; };
 +    static thread_local JitHotSlot s_jitHot[8]{};
++    static thread_local JitHotSlot s_jitFbHot[8]{};
 +    static thread_local uint64_t s_jitProfLastReportMs = 0u;
 +    static thread_local uint32_t s_jitProfLoggedFailMask[64]{};
 +#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
@@ -664,7 +689,12 @@ index bdfaeed..356fbb5 100644
 +            interp->startXgkick(addr);
 +            ctx->xgkickActive = interp->m_xgkick.active ? 1u : 0u;
 +            if (vu1JitProf)
-+                s_jitProfXgNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
++            {
++                const uint64_t dt = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
++                s_jitProfXgNs += dt;
++                s_jitProfXgStartNs += dt;
++                ++s_jitProfXgStartCnt;
++            }
 +        };
 +        cb.advanceXg = +[](vu1_jit::JitContext *ctx, uint32_t cycles) {
 +            VU1Interpreter *interp = ctx->interp;
@@ -678,7 +708,12 @@ index bdfaeed..356fbb5 100644
 +            interp->progressXgkick();
 +            ctx->xgkickActive = interp->m_xgkick.active ? 1u : 0u;
 +            if (vu1JitProf)
-+                s_jitProfXgNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
++            {
++                const uint64_t dt = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
++                s_jitProfXgNs += dt;
++                s_jitProfXgAdvNs += dt;
++                ++s_jitProfXgAdvCnt;
++            }
 +        };
 +        cb.queueVf = +[](VU1Interpreter *interp, uint8_t reg, uint8_t lanes, const float *val, uint32_t rem) {
 +            const auto t0 = vu1JitProf ? Clock::now() : Clock::time_point{};
@@ -1180,37 +1215,57 @@ index bdfaeed..356fbb5 100644
 +            if (vu1JitProf)
 +            {
 +                ++s_jitProfFallbacks;
-+                if (jb.failed) ++s_jitProfFbFail;
-+                else if (m_xgkick.active) ++s_jitProfFbXg;
-+                else if (m_activeVfWriteCount != 0u) ++s_jitProfFbVf;
++                uint32_t fbKind = 0u;
++                if (jb.failed) { ++s_jitProfFbFail; fbKind = 1u; }
++                else if (m_xgkick.active) { ++s_jitProfFbXg; fbKind = 2u; }
++                else if (m_activeVfWriteCount != 0u) { ++s_jitProfFbVf; fbKind = 3u; }
 +                else
 +                {
 +                    ++s_jitProfFbOther;
-+                    if (m_activeFlagCount != 0u && jb.firstFlagRead < 4u) ++s_jitProfFbFlag;
-+                    else if (jb.valid && m_cycle + jb.cycles > budgetEnd) ++s_jitProfFbBudget;
++                    if (m_activeFlagCount != 0u && jb.firstFlagRead < 4u) { ++s_jitProfFbFlag; fbKind = 4u; }
++                    else if (jb.valid && m_cycle + jb.cycles > budgetEnd) { ++s_jitProfFbBudget; fbKind = 5u; }
++                    else if (m_activeViWriteCount != 0u) { ++s_jitProfFbViLoop; fbKind = 6u; }
++                    else if (m_fdiv.valid) { ++s_jitProfFbFdiv; fbKind = 7u; }
++                    else { fbKind = 8u; }
++                }
++                for (auto &fh : s_jitFbHot)
++                {
++                    if (fh.calls == 0u || (fh.pc == m_state.pc && fh.cyc == fbKind))
++                    {
++                        fh.pc = m_state.pc; fh.cyc = fbKind; ++fh.calls; break;
++                    }
 +                }
 +            }
 +        }
 +        else if (vu1JitProf && vu1JitEnabled && m_unit == Unit::VU1 && !capture && !profilePairs)
 +        {
 +            ++s_jitProfFallbacks;
-+            if (m_xgkick.active) ++s_jitProfFbXg;
-+            else if (m_activeVfWriteCount != 0u) ++s_jitProfFbVf;
++            uint32_t fbKind = 0u;
++            if (m_xgkick.active) { ++s_jitProfFbXg; fbKind = 12u; }
++            else if (m_activeVfWriteCount != 0u) { ++s_jitProfFbVf; fbKind = 13u; }
 +            else
 +            {
 +                ++s_jitProfFbOther;
-+                if (m_state.branchPending) ++s_jitProfFbBranch;
-+                else if (m_activeViWriteCount != 0u) ++s_jitProfFbVi;
-+                else if (m_activeAccWriteCount != 0u) ++s_jitProfFbAcc;
-+                else if (m_activeEfuCount != 0u) ++s_jitProfFbEfu;
-+                else if (m_activeStoreCount != 0u) ++s_jitProfFbStore;
++                if (m_state.branchPending) { ++s_jitProfFbBranch; fbKind = 14u; }
++                else if (m_activeViWriteCount != 0u) { ++s_jitProfFbVi; fbKind = 15u; }
++                else if (m_activeAccWriteCount != 0u) { ++s_jitProfFbAcc; fbKind = 16u; }
++                else if (m_activeEfuCount != 0u) { ++s_jitProfFbEfu; fbKind = 17u; }
++                else if (m_activeStoreCount != 0u) { ++s_jitProfFbStore; fbKind = 18u; }
++                else { ++s_jitProfFbNoComp; fbKind = 19u; }
++            }
++            for (auto &fh : s_jitFbHot)
++            {
++                if (fh.calls == 0u || (fh.pc == m_state.pc && fh.cyc == fbKind))
++                {
++                    fh.pc = m_state.pc; fh.cyc = fbKind; ++fh.calls; break;
++                }
 +            }
 +        }
 +#endif
          const bool hotEnabled = hotBlocksEnabled && m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;
          if (hotEnabled)
          {
-@@ -3316,20 +4253,30 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3316,20 +4294,30 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                      progressXgkick();
                              };
  
@@ -1247,7 +1302,7 @@ index bdfaeed..356fbb5 100644
                              ftoi0(10, 10);
                              ftoi0(11, 11);
                              ftoi0(12, 12);
-@@ -3339,40 +4286,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3339,40 +4327,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lq(20, 9, 0);
                              lq(21, 9, 2);
                              lq(22, 9, 3);
@@ -1304,7 +1359,7 @@ index bdfaeed..356fbb5 100644
                              maxBc(13, 13, vf[0][0]);
                              maxBc(14, 14, vf[0][0]);
                              maxBc(15, 15, vf[0][0]);
-@@ -3383,10 +4330,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3383,10 +4371,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              miniBc(15, 15, 1.0f);
                              miniBc(16, 16, 1.0f);
                              m_state.i = 255.0f;
@@ -1319,7 +1374,7 @@ index bdfaeed..356fbb5 100644
  
                              // 0x2120..0x2178
                              advanceXg(38u);
-@@ -3398,19 +4345,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3398,19 +4386,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lqi(3, 6);
                              ftoi0(16, 16);
                              lqi(17, 8);
@@ -1346,7 +1401,7 @@ index bdfaeed..356fbb5 100644
                              const bool loop = static_cast<int16_t>(vi[11]) > 0;
                              fmacBc(acc, 0xFu, vf[2], vf[5][2], acc);
                              vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -3623,37 +4570,44 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3623,37 +4611,44 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                  std::memcpy(vuData + addr, vf[fs], 16);
                              };
  
@@ -1414,7 +1469,7 @@ index bdfaeed..356fbb5 100644
                              maxBc(13, 20, vf[0][0]);
                              maxBc(14, 21, vf[0][0]);
                              maxBc(15, 22, vf[0][0]);
-@@ -3665,10 +4619,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3665,10 +4660,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              miniBc(15, 15, kClamp099);
                              miniBc(16, 16, kClamp099);
                              m_state.i = 128.0f;
@@ -1429,7 +1484,7 @@ index bdfaeed..356fbb5 100644
  
                              // 0x1D88..0x1DD8
                              ftoi0(13, 13);
-@@ -3679,17 +4633,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3679,17 +4674,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lqi(3, 8);
                              ftoi0(16, 16);
                              lqi(17, 9);
@@ -1453,7 +1508,7 @@ index bdfaeed..356fbb5 100644
                              const bool loop = static_cast<int16_t>(vi[11]) > 0;
                              fmacBc(acc, 0xFu, vf[1], vf[4][2], nullptr);
                              vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -3977,38 +4931,48 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3977,38 +4972,48 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              vi[it] = static_cast<int16_t>(vi[it] + 1);
                          };
  
@@ -1523,7 +1578,7 @@ index bdfaeed..356fbb5 100644
  
                          // 0x1878..0x1910
                          vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -4016,17 +4980,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4016,17 +5021,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          lqi(1, 9);
                          lqi(2, 9);
                          lqi(3, 9);
@@ -1547,7 +1602,7 @@ index bdfaeed..356fbb5 100644
                          sqi(12, 10);
                          itof0(4, 4);
                          itof0(5, 5);
-@@ -4035,8 +4999,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4035,8 +5040,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          constexpr float kScaleInv127 = 0.007874015718698502f; // 0x3C010204
                          maxI(20, 20, kMin001);
                          m_state.i = kScaleInv127;
@@ -1558,7 +1613,7 @@ index bdfaeed..356fbb5 100644
                          const bool loop = static_cast<int16_t>(vi[11]) > 0;
                          fmacBc(vf[6], 0xFu, vf[6], kScaleInv127, nullptr);
                          sqi(20, 6);
-@@ -5082,4 +6046,60 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -5082,4 +6087,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      if (useVuRounding && previousRoundingMode != -1)
          std::fesetround(previousRoundingMode);
  #endif
@@ -1570,7 +1625,7 @@ index bdfaeed..356fbb5 100644
 +            s_jitProfLastReportMs = nowMs;
 +        else if (nowMs - s_jitProfLastReportMs >= 1000u)
 +        {
-+            std::printf("[perf:vu1-jit] hits=%llu cyc=%llu fallbacks=%llu (fail=%llu xg=%llu vf=%llu other=%llu [br=%llu vi=%llu acc=%llu efu=%llu st=%llu flg=%llu bdg=%llu]) comp=%llu (%.1fms) exec=%.1fms (xg=%.1fms cb=%.1fms) resets=%llu\n",
++            std::printf("[perf:vu1-jit] hits=%llu cyc=%llu fallbacks=%llu (fail=%llu xg=%llu vf=%llu other=%llu [br=%llu vi=%llu acc=%llu efu=%llu st=%llu flg=%llu bdg=%llu vi2=%llu fdiv=%llu nocomp=%llu]) comp=%llu (%.1fms) exec=%.1fms (xg=%.1fms [st=%.1f/%llu adv=%.1f/%llu] cb=%.1fms) resets=%llu\n",
 +                        static_cast<unsigned long long>(s_jitProfHits),
 +                        static_cast<unsigned long long>(s_jitProfCyc),
 +                        static_cast<unsigned long long>(s_jitProfFallbacks),
@@ -1585,14 +1640,30 @@ index bdfaeed..356fbb5 100644
 +                        static_cast<unsigned long long>(s_jitProfFbStore),
 +                        static_cast<unsigned long long>(s_jitProfFbFlag),
 +                        static_cast<unsigned long long>(s_jitProfFbBudget),
++                        static_cast<unsigned long long>(s_jitProfFbViLoop),
++                        static_cast<unsigned long long>(s_jitProfFbFdiv),
++                        static_cast<unsigned long long>(s_jitProfFbNoComp),
 +                        static_cast<unsigned long long>(s_jitProfCompiles),
 +                        static_cast<double>(s_jitProfCompileNs) / 1e6,
 +                        static_cast<double>(s_jitProfExecNs) / 1e6,
 +                        static_cast<double>(s_jitProfXgNs) / 1e6,
++                        static_cast<double>(s_jitProfXgStartNs) / 1e6,
++                        static_cast<unsigned long long>(s_jitProfXgStartCnt),
++                        static_cast<double>(s_jitProfXgAdvNs) / 1e6,
++                        static_cast<unsigned long long>(s_jitProfXgAdvCnt),
 +                        static_cast<double>(s_jitProfCbNs) / 1e6,
 +                        static_cast<unsigned long long>(s_jitProfPoolResets));
++            for (auto &fh : s_jitFbHot)
++            {
++                if (fh.calls > 0u)
++                    std::printf("  [fb-hot] pc=0x%04X kind=%u calls=%llu\n", fh.pc, fh.cyc, static_cast<unsigned long long>(fh.calls));
++                fh = {};
++            }
 +            s_jitProfFbBranch = s_jitProfFbVi = s_jitProfFbAcc = s_jitProfFbEfu = 0u;
 +            s_jitProfFbStore = s_jitProfFbFlag = s_jitProfFbBudget = 0u;
++            s_jitProfFbViLoop = s_jitProfFbFdiv = s_jitProfFbNoComp = 0u;
++            s_jitProfXgStartNs = s_jitProfXgAdvNs = 0u;
++            s_jitProfXgStartCnt = s_jitProfXgAdvCnt = 0u;
 +            for (auto &hs : s_jitHot)
 +            {
 +                if (hs.calls > 0u)

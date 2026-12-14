@@ -13,6 +13,20 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] VU1 `startXgkick()` без 64 КБ `memset` + діагностика `111k` fallback'ів (**`16.426 ID/с`**)
+
+**Тип доказу: профіль `20261214T102405Z-bc6cfe5a` та `20261214T102632Z-c0fea3b1`, контрольний прогін `MainMenuBenchmark` (`20261214T102540Z-c816f6ac`) і юніт-тести `PS2VU1`.**
+
+- **Знахідка (`ps2_vu1_core.cpp`, `ps2_vu1.h`):**
+  - Профіль `20261214T102405Z-bc6cfe5a` показав, що 93% часу `xg` (`288.1` із `310.9 мс/с`) сиділо в `cb.startXgkick` (`136 269` викликів/с), де `m_xgkick = {};` обнуляв увесь **64 КБ** масив `XgkickPipeline::packet` (~8.7 ГБ/с марного `memset`).
+  - Усі `94k–111k` fallback'ів/с припадають на два переходи по 2 інструкції: `0x0540`/`0x0548` (`vi2`, `55.9k/с`) і `0x1000`/`0x1008` (`vf` + `branchPending`, `55.2k/с`).
+- **Зміни (оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - У `VU1Interpreter::startXgkick()` замінено `m_xgkick = {};` на скидання лише 8 скалярних полів без обнулення 64 КБ `packet`.
+- **Перевірка (`EXE SHA: ad6413b3e36b59305f761a4f86ff57fd82ddf905dd6602834cf771291a2e9b6b`):**
+  - `MainMenuBenchmark` 22 с ([20261214T102540Z-c816f6ac](../logs/runs/20261214T102540Z-c816f6ac/summary.md)): **`16.426 ID/с`** (`p50=16.983`, **`p95=17.0`**, **`p99=17.0`**, `90 змін пікселів`, `181` нових ID, `0` пропущених ID, **`EE frame = 172` ітерації** за `10.290 с`, `VU1 = 6335.76 мс / 11.040 с` ≈ `573.9 мс/с`, `error=0`).
+  - Профіль `NFSMW_VU1_JIT_PROF=1` ([20261214T102632Z-c0fea3b1](../logs/runs/20261214T102632Z-c0fea3b1/stdout.log)): `cb.startXgkick` впав із `288.1 мс` до **`7.8 мс/с` (у 37× швидше)**, увесь `xg` впав із `310.9 мс` до **`35.7 мс/с`**, `[perf:vu1] = 620.8 мс/с` (де `~250 мс/с` — поза-JIT витрати на `111k` fallback'ів `0x0540/0x0548` і `0x1000/0x1008`).
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+
 ## [2026-12-14] Zero-alloc `GifArbiter` + пул буферів `GS::AsyncCmd`
 
 **Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T101906Z-860a39a3`, `20261214T102039Z-93df81aa`) та профіль (`20261214T101934Z-482bf0f3`).**
