@@ -13,6 +13,19 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Передача одиночного `extPending` у VU1 JIT (`ps2_vu1_core.cpp`, `ps2_vu1_jit.h`)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T121116Z-d3367367`, `20261214T121536Z-5efb0578`) та юніт-тести `PS2VU1`.**
+
+- **Зміни (`ps2_vu1_core.cpp`, `ps2_vu1_jit.h`, оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - Додано в `JitContext` поля `hasExtPending`, `extIsVi`, `extReg`, `extLanes`, `extStall`, `extVfVal[4]`, `extViVal` та ознаку `CompiledBlock::canExtPending` (`nodes[0].pairs.size() >= 2u`).
+  - У `VU1Interpreter::run()` одиночний блокуючий запис `PendingVfWrite` або `PendingViWrite` із `firstUse >= 1u` та затримкою `<= 16u` циклів передається через `extPending` у JIT-блок замість fallback'у в інтерпретатор, а на `idx == 1u` у `nodes[0]` застосовується stall і запис у `VU1State`.
+  - У `analyzeNode()` виправлено облік записів у `vi`/`vi01` для `FSEQ`/`FSAND`/`FSOR`/`FMEQ`/`FMAND`/`FMOR` (`0x14..0x1B`), і для `kOffExtStall` використано 8-бітне читання `movzx8Reg32MemDisp`.
+- **Перевірка (`EXE SHA: 7caddf51933a977191aad5454678a21d3c7d4a626d789aa2763bb8ca50d93a60`):**
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+  - `MainMenuBenchmark` 22 с ([20261214T121536Z-5efb0578](../logs/runs/20261214T121536Z-5efb0578/summary.md)): **`13.882 ID/с`** (`p50=14.0`, `p95=15.55`, `p99=15.91`, `70 змін пікселів`, `139` нових ID + `4` пропущених, `EE frame = 150` ітерацій за `10.410 с`, `VU1 = 5843.54 мс / 10.020 с` ≈ `583.2 мс/с`, `error=0`). Перший прогін до фіксу `0x14..0x1B` ([20261214T121116Z-d3367367](../logs/runs/20261214T121116Z-d3367367/summary.md)): **`14.292 ID/с`** (`p50=14.94`, `p95=15.6`, `p99=15.92`, `VU1 = 5251.16 мс / 9.050 с`), але на скріншоті користувача зафіксовано розтягнуті трикутники на фоні (потребує візуальної перевірки після фіксу `0x14..0x1B`).
+  - **Висновок:** приріст `ID/с` від `extPending` не перевищив похибку сцени меню (`~13.9–14.3` vs `13.2–17.1 ID/с` раніше), а головний резерв подальшого прискорення залишається в гарячих EE-циклах (`0x001F6AA8`, `0x001FEBC8`, `0x001F35D8`) та оптимізації самого JIT-коду VU1.
+
 ## [2026-12-14] Обхід `hotBlocks`/`AOT` при JIT fallback + нативний `bStringHash` (`0x00162B68`)
 
 **Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T115602Z-18988c3d`, `20261214T115836Z-6f7394ea`) та перегляд `[perf:ee-loop]`.**
