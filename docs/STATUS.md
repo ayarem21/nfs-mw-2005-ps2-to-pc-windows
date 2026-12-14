@@ -13,6 +13,17 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Суперблок `minExitCycles` (**`17.093 ID/с`**, `p95=18.0`)
+
+**Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T103002Z-50b46a0e`), профіль `20261214T103030Z-dba24783` та юніт-тести `PS2VU1`.**
+
+- **Зміни (`ps2_vu1_jit.h`, `ps2_vu1_core.cpp`, оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - Додано обчислення `CompiledBlock::minExitCycles` (мінімальна глибина до зовнішнього виходу Суперблоку) і використано його в перевірці готовності `m_vfWritePipeline` / `m_viWritePipeline` замість одноблокового `jb.cycles`.
+- **Перевірка (`EXE SHA: 7a5cb06fd1bca8921c835c96e9cc6c44b7ed384af32fa7b6e0502bc6097a372d`):**
+  - `MainMenuBenchmark` 22 с ([20261214T103002Z-50b46a0e](../logs/runs/20261214T103002Z-50b46a0e/summary.md)): **`17.093 ID/с`** (`p50=17.0`, **`p95=18.0`**, **`p99=18.0`**, `86 змін пікселів`, `171` нових ID, `0` пропущених ID, **`EE frame = 193` ітерації** за `11.370 с`, `VU1 = 6322.75 мс / 11.010 с`, `error=0`).
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+  - **Примітка:** `0x0540`/`0x0548` та `0x1000`/`0x1008` усе ще мають ~`60k` виходів через апаратний RAW hazard `firstUse == 1 < rem`, який потребує або runtime-stall у `JitContext`, або швидкого локального `step()` в інтерпретаторі без перезаходу через `hotBlocks`/`aot`.
+
 ## [2026-12-14] VU1 `startXgkick()` без 64 КБ `memset` + діагностика `111k` fallback'ів (**`16.426 ID/с`**)
 
 **Тип доказу: профіль `20261214T102405Z-bc6cfe5a` та `20261214T102632Z-c0fea3b1`, контрольний прогін `MainMenuBenchmark` (`20261214T102540Z-c816f6ac`) і юніт-тести `PS2VU1`.**

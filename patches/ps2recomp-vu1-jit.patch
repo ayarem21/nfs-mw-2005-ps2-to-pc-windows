@@ -11,7 +11,7 @@ index 9a8a8e4..e733d6d 100644
  
  #endif
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index bdfaeed..5ca4044 100644
+index bdfaeed..05a6c15 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -3,6 +3,7 @@
@@ -1060,7 +1060,7 @@ index bdfaeed..5ca4044 100644
 +                            if ((w.laneMask & laneForComponent(c)) == 0u)
 +                                continue;
 +                            const uint32_t firstUse = std::min<uint32_t>(jb.firstVfRead[w.reg][c], jb.firstVfWrite[w.reg][c]);
-+                            if (w.readyCycle > m_cycle + firstUse || w.readyCycle > m_cycle + jb.cycles)
++                            if (w.readyCycle > m_cycle + firstUse || w.readyCycle > m_cycle + jb.minExitCycles)
 +                            {
 +                                vfReadyOk = false;
 +                                break;
@@ -1076,7 +1076,7 @@ index bdfaeed..5ca4044 100644
 +                            if (!w.valid)
 +                                continue;
 +                            const uint32_t firstUse = std::min<uint32_t>(jb.firstViRead[w.reg], jb.firstViWrite[w.reg]);
-+                            if (w.readyCycle > m_cycle + firstUse || w.readyCycle > m_cycle + jb.cycles)
++                            if (w.readyCycle > m_cycle + firstUse || w.readyCycle > m_cycle + jb.minExitCycles)
 +                            {
 +                                vfReadyOk = false;
 +                                break;
@@ -1692,10 +1692,10 @@ index bdfaeed..5ca4044 100644
  }
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h b/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h
 new file mode 100644
-index 0000000..7c7b85f
+index 0000000..e4e04be
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h
-@@ -0,0 +1,3079 @@
+@@ -0,0 +1,3134 @@
 +#ifndef PS2_VU1_JIT_H
 +#define PS2_VU1_JIT_H
 +
@@ -2456,6 +2456,7 @@ index 0000000..7c7b85f
 +{
 +    JitBlockFn fn = nullptr;
 +    uint32_t cycles = 0u;
++    uint32_t minExitCycles = 0u;
 +    uint32_t pairCount = 0u;
 +    uint64_t codeGen = UINT64_MAX;
 +    const uint8_t *vuCode = nullptr;
@@ -3090,6 +3091,60 @@ index 0000000..7c7b85f
 +        outBlock.firstFlagRead = nodes[0].firstFlagRead;
 +        outBlock.firstQRead = nodes[0].firstQRead;
 +        outBlock.cycles = nodes[0].totalCycles;
++        {
++            uint32_t dist[16];
++            for (size_t i = 0; i < nodes.size(); ++i)
++                dist[i] = UINT32_MAX;
++            dist[0] = nodes[0].totalCycles;
++            uint32_t minExit = UINT32_MAX;
++            bool changed = true;
++            while (changed)
++            {
++                changed = false;
++                for (size_t u = 0; u < nodes.size(); ++u)
++                {
++                    if (dist[u] == UINT32_MAX)
++                        continue;
++                    if (nodes[u].hasEbit || nodes[u].hasIndirectBranch)
++                    {
++                        if (dist[u] < minExit) minExit = dist[u];
++                        continue;
++                    }
++                    uint32_t tgts[2]{};
++                    size_t nt = 0u;
++                    if (nodes[u].hasAnyBranch)
++                    {
++                        tgts[nt++] = nodes[u].takenPc;
++                        if (nodes[u].hasCondBranch)
++                            tgts[nt++] = nodes[u].fallthroughPc;
++                    }
++                    else
++                    {
++                        tgts[nt++] = nodes[u].fallthroughPc;
++                    }
++                    for (size_t ti = 0; ti < nt; ++ti)
++                    {
++                        int32_t v = -1;
++                        for (size_t j = 0; j < nodes.size(); ++j)
++                            if (nodes[j].startPc == tgts[ti]) { v = static_cast<int32_t>(j); break; }
++                        if (v < 0)
++                        {
++                            if (dist[u] < minExit) minExit = dist[u];
++                        }
++                        else
++                        {
++                            const uint32_t nd = dist[u] + nodes[static_cast<size_t>(v)].totalCycles;
++                            if (nd < dist[static_cast<size_t>(v)])
++                            {
++                                dist[static_cast<size_t>(v)] = nd;
++                                changed = true;
++                            }
++                        }
++                    }
++                }
++            }
++            outBlock.minExitCycles = (minExit == UINT32_MAX) ? nodes[0].totalCycles : minExit;
++        }
 +        outBlock.pairCount = static_cast<uint32_t>(nodes[0].pairs.size());
 +        outBlock.endedByEbit = nodes[0].hasEbit;
 +
