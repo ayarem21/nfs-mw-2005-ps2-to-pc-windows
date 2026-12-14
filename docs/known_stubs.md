@@ -104,6 +104,7 @@
 | `0x00161058` | `override_sub_00161058` | Pool sentinel init |
 | `0x0018CF30` | `override_sub_0018CF30` | AllocateWrapper |
 | `0x0018CF58` | `override_sub_0018CF58` | FreeWrapper |
+| `0x00162B68` | `override_sub_00162B68` | `bStringHash` (init `0xFFFFFFFF`, `h = h * 33 + c`) |
 
 ---
 

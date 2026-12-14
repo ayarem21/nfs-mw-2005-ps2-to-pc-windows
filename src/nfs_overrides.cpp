@@ -9811,6 +9811,29 @@ inline uint64_t bStringHash64_calc(const uint8_t *k, uint32_t length,
   return c;
 }
 
+// 0x00162B68: bStringHash (init 0xFFFFFFFFu, h = (h << 5) + h + c)
+void override_sub_00162B68(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t strAddr = getRegU32(ctx, 4);
+  const uint32_t ra = getRegU32(ctx, 31);
+  uint32_t h = 0xFFFFFFFFu;
+  if (isValidGuestPtr(strAddr)) {
+    const uint8_t *p =
+        reinterpret_cast<const uint8_t *>(getGuestPtr(rdram, strAddr));
+    const uint32_t maxLen =
+        static_cast<uint32_t>(getGuestMaxRemainingBytes(strAddr));
+    for (uint32_t i = 0u; i < maxLen; ++i) {
+      const uint8_t c = p[i];
+      if (c == 0u)
+        break;
+      h = (h << 5) + h + static_cast<uint32_t>(c);
+    }
+  }
+  setReturnU32(ctx, h);
+  ctx->pc = ra;
+}
+
 // 0x002A6358 / 0x00154FA8: bStringHash (32-bit string hash)
 void override_bStringHash(uint8_t *rdram, R5900Context *ctx,
                           PS2Runtime *runtime) {
@@ -10474,6 +10497,7 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x004BAFB0u, override_moddi3);
 
   // Bob Jenkins string hashing overrides
+  runtime.registerFunction(0x00162B68u, override_sub_00162B68);
   runtime.registerFunction(0x002A6358u, override_bStringHash);
   runtime.registerFunction(0x00154FA8u, override_bStringHash);
   runtime.registerFunction(0x002A60D0u, override_bStringHash32_raw);

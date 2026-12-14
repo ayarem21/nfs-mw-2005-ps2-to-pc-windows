@@ -13,6 +13,18 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Обхід `hotBlocks`/`AOT` при JIT fallback + нативний `bStringHash` (`0x00162B68`)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T115602Z-18988c3d`, `20261214T115836Z-6f7394ea`) та перегляд `[perf:ee-loop]`.**
+
+- **Зміни (`ps2_vu1_core.cpp`, `nfs_overrides.cpp`, оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - У `VU1Interpreter::run()` при активному `vu1JitEnabled` (без `capture`/`profilePairs`) прибрано прохід через `hotBlocks` та `tryRunStaticAotBlock()` при fallback'у з JIT.
+  - У `nfs_overrides.cpp` зареєстровано точний нативний `override_sub_00162B68` для `bStringHash` (`0x00162B68`, `h = 0xFFFFFFFFu; h = h * 33 + c`), який раніше займав до `182 мс/с` у `[perf:ee-loop]`.
+- **Перевірка:**
+  - Обхід `hotBlocks`/`AOT` (`e14d33d7…`, [20261214T115602Z-18988c3d](../logs/runs/20261214T115602Z-18988c3d/summary.md)): **15.407 ID/с** (`p50=15.0`, `p95=16.492`, `85 змін пікселів`, `VU1 = 5693.11 мс / 10.020 с` ≈ `568 мс/с`, `error=0`).
+  - Нативний `bStringHash` (`e171f96f…`, [20261214T115836Z-6f7394ea](../logs/runs/20261214T115836Z-6f7394ea/summary.md)): **13.167 ID/с** (`p50=12.987`, `p95=14.0`, `66 змін пікселів`, `VU1 = 5929.5 мс / 10.040 с`, `error=0`), `0x00162B80` повністю зник із топів `[perf:ee-loop]` (коливання ID/с між прогонами спричинені сценою камери в `MainMenu.fng` — `62.8M–63.3M` VU1 циклів/с при `~4.6M` на кадр vs `~3.6M` у `103002Z`).
+  - **Залишкові гарячі точки EE (`[perf:ee-loop]`):** `0x001F6AA8`, `0x001FEF00` (`eRenderTarget::UpdateGifTagsOLD`), `0x001F35D8` (`eModel::ApplyReplacementTextureTable`).
+
 ## [2026-12-14] Винесення `MXCSR` (`FTZ+DAZ`) з внутрішнього JIT-циклу (`p95=18.54`, `p99=18.893`)
 
 **Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T115247Z-750011d8`) та юніт-тести `PS2VU1`.**
