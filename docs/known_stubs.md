@@ -105,6 +105,10 @@
 | `0x0018CF30` | `override_sub_0018CF30` | AllocateWrapper |
 | `0x0018CF58` | `override_sub_0018CF58` | FreeWrapper |
 | `0x00162B68` | `override_sub_00162B68` | `bStringHash` (init `0xFFFFFFFF`, `h = h * 33 + c`) |
+| `0x0015DF60` | `override_sub_0015DF60` | `bMemCpy` (`std::memmove` у межах RDRAM без `eeCheckpointDue()`) |
+| `0x001FA728` | `override_sub_001FA728` | `GetTextureInfo` fast-path (256-слотовий кеш `0x005521D0`, промах -> `sub_001FA728`) |
+| `0x001F35D8` | `override_sub_001F35D8` | `eModel::ApplyReplacementTextureTable` (нативний цикл + fast-path кешу `0x005521D0`) |
+| `0x001F3570` | `override_sub_001F3570` | `eModel::RestoreReplacementTextureTable` (нативний цикл відновлення слотів) |
 
 ---
 

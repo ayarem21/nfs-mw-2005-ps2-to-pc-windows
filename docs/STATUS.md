@@ -13,6 +13,20 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Нативні `bMemCpy`, `GetTextureInfo` (fast-path), `Apply/RestoreReplacementTextureTable`
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T122336Z-7086a4d4`, `20261214T122609Z-9fce3485`) та `[perf:ee-loop]`.**
+
+- **Зміни ([`nfs_overrides.cpp`](../src/nfs_overrides.cpp), [`known_stubs.md`](known_stubs.md)):**
+  - `0x001FA728` (`GetTextureInfo`): fast-path перевірка 256-слотового кешу `0x005521D0`, при промасі — перехід у `::sub_001FA728_0x1fa728`.
+  - `0x001F35D8` (`eModel::ApplyReplacementTextureTable`): нативний C++ подвійний цикл із fast-path кешем `0x005521D0` і fallback у `::sub_001F35D8_0x1f35d8` при промасі.
+  - `0x001F3570` (`eModel::RestoreReplacementTextureTable`): нативний цикл відновлення слотів текстур (`104` байт, раніше `140–262 мс/с` у `[perf:ee-loop]`).
+  - `0x0015DF60` (`bMemCpy`): `std::memmove` у межах RDRAM без `eeCheckpointDue()` на кожні 64 байти (раніше до `263.8 мс/с`).
+- **Перевірка (`EXE SHA: fc660d9230deec641193715741cb0074960944c19db16e458ebd4ed56745fba7`):**
+  - Усі 4 функції повністю зникли з топу `[perf:ee-loop]`, а частота викликів `eeCheckpointDue()` (`chks`) знизилася з `348k–401k/с` до `225k–295k/с`.
+  - `MainMenuBenchmark` 22 с ([20261214T122609Z-9fce3485](../logs/runs/20261214T122609Z-9fce3485/summary.md)): `11.860 ID/с` (`p50=12.398`, `p95=12.987`, `p99=12.987`, `60 змін пікселів`, `119` нових ID, `0` пропущених, `VU1 = 5531.65 мс / 9.050 с`, `error=0`; поточна сцена камери в меню більш насичена VU1).
+  - Наступні гарячі точки EE (`[perf:ee-loop]`): `0x00209470` (`epRenderStripsLit`, `80–216 мс/с`), `0x001F30D0` (`74–147 мс/с`), `0x0027B558` (`72–139 мс/с`).
+
 ## [2026-12-14] Відкат `extPending` у VU1 JIT (залишено фікс `analyzeNode` для `0x14..0x1B`)
 
 **Тип доказу: візуальний скріншот користувача, контрольний прогін `MainMenuBenchmark` (`20261214T121904Z-8bc660e0`) та юніт-тести `PS2VU1`.**

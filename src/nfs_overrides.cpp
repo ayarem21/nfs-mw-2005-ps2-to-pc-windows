@@ -64,6 +64,12 @@ void sub_00462E20_0x462e20(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_00293288_0x293288(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
+void sub_001FA728_0x1fa728(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_001F35D8_0x1f35d8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_0015DF60_0x15df60(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
 void sub_004A8558_0x4a8558(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_002DC658_0x2dc658(uint8_t *rdram, R5900Context *ctx,
@@ -9834,6 +9840,159 @@ void override_sub_00162B68(uint8_t *rdram, R5900Context *ctx,
   ctx->pc = ra;
 }
 
+// 0x001FA728: GetTextureInfo fast-path (256-slot direct cache at 0x005521D0)
+void override_sub_001FA728(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t texHash = getRegU32(ctx, 4);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (texHash == 0u) {
+    setReturnU32(ctx, 0u);
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t slotAddr = 0x005521D0u + ((texHash & 0xFFu) << 2);
+  const uint32_t entry = readGuest32(rdram, slotAddr);
+  if (entry != 0u && isValidGuestPtr(entry + 0x24u) &&
+      readGuest32(rdram, entry + 0x24u) == texHash) {
+    setReturnU32(ctx, entry);
+    ctx->pc = ra;
+    return;
+  }
+  ctx->pc = 0x001FA728u;
+  ::sub_001FA728_0x1fa728(rdram, ctx, runtime);
+}
+
+// 0x001F35D8: eModel::ApplyReplacementTextureTable
+void override_sub_001F35D8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t tableAddr = getRegU32(ctx, 4);
+  const uint32_t restoreBufAddr = getRegU32(ctx, 5);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (!isValidGuestPtr(tableAddr + 0x14u)) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t entryPtr = readGuest32(rdram, tableAddr + 0x10u);
+  const uint32_t solidPtr = readGuest32(rdram, tableAddr + 0x0Cu);
+  const int32_t numEntries =
+      static_cast<int32_t>(readGuest32(rdram, tableAddr + 0x14u));
+  if (entryPtr == 0u || solidPtr == 0u || numEntries == 0 ||
+      !isValidGuestPtr(solidPtr + 0x2Cu)) {
+    ctx->pc = ra;
+    return;
+  }
+
+  const int32_t numSlots =
+      static_cast<int32_t>(static_cast<int8_t>(readGuest8(rdram, solidPtr + 0x19u)));
+  if (numEntries > 0) {
+    for (int32_t i = 0; i < numEntries; ++i) {
+      const uint32_t eAddr = entryPtr + static_cast<uint32_t>(i) * 12u;
+      writeGuest32(rdram, restoreBufAddr + static_cast<uint32_t>(i) * 4u, 0u);
+      if (readGuest32(rdram, eAddr + 8u) == 0xFFFFFFFFu) {
+        const uint32_t texHash = readGuest32(rdram, eAddr + 4u);
+        uint32_t texInfo = 0u;
+        bool resolved = (texHash == 0u);
+        if (!resolved) {
+          const uint32_t slotAddr = 0x005521D0u + ((texHash & 0xFFu) << 2);
+          const uint32_t cached = readGuest32(rdram, slotAddr);
+          if (cached != 0u && isValidGuestPtr(cached + 0x24u) &&
+              readGuest32(rdram, cached + 0x24u) == texHash) {
+            texInfo = cached;
+            resolved = true;
+          }
+        }
+        if (!resolved) {
+          ctx->pc = 0x001F35D8u;
+          ::sub_001F35D8_0x1f35d8(rdram, ctx, runtime);
+          return;
+        }
+        writeGuest32(rdram, eAddr + 8u, texInfo);
+      }
+    }
+  }
+
+  if (numSlots > 0) {
+    const uint32_t slotArray = readGuest32(rdram, solidPtr + 0x2Cu);
+    if (slotArray != 0u) {
+      for (int32_t s = 0; s < numSlots; ++s) {
+        const uint32_t slotBase = slotArray + static_cast<uint32_t>(s) * 8u;
+        const uint32_t slotHash = readGuest32(rdram, slotBase);
+        for (int32_t j = 0; j < numEntries; ++j) {
+          const uint32_t eAddr = entryPtr + static_cast<uint32_t>(j) * 12u;
+          if (readGuest32(rdram, eAddr + 4u) == 0u)
+            continue;
+          if (readGuest32(rdram, eAddr) != slotHash)
+            continue;
+          const uint32_t oldTex = readGuest32(rdram, slotBase + 4u);
+          const uint32_t newTex = readGuest32(rdram, eAddr + 8u);
+          writeGuest32(rdram, slotBase + 4u, newTex);
+          writeGuest32(rdram, eAddr + 8u, oldTex);
+          writeGuest32(rdram, restoreBufAddr + static_cast<uint32_t>(j) * 4u,
+                       slotBase + 4u);
+          break;
+        }
+      }
+    }
+  }
+  ctx->pc = ra;
+}
+
+// 0x001F3570: eModel::RestoreReplacementTextureTable
+void override_sub_001F3570(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t tableAddr = getRegU32(ctx, 4);
+  const uint32_t restoreBufAddr = getRegU32(ctx, 5);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (!isValidGuestPtr(tableAddr + 0x14u)) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t entryPtr = readGuest32(rdram, tableAddr + 0x10u);
+  const uint32_t solidPtr = readGuest32(rdram, tableAddr + 0x0Cu);
+  const int32_t numEntries =
+      static_cast<int32_t>(readGuest32(rdram, tableAddr + 0x14u));
+  if (entryPtr != 0u && solidPtr != 0u && numEntries > 0) {
+    for (int32_t i = 0; i < numEntries; ++i) {
+      const uint32_t slotPtr =
+          readGuest32(rdram, restoreBufAddr + static_cast<uint32_t>(i) * 4u);
+      if (slotPtr != 0u) {
+        const uint32_t eAddr = entryPtr + static_cast<uint32_t>(i) * 12u;
+        const uint32_t curSlotVal = readGuest32(rdram, slotPtr);
+        const uint32_t savedVal = readGuest32(rdram, eAddr + 8u);
+        writeGuest32(rdram, slotPtr, savedVal);
+        writeGuest32(rdram, eAddr + 8u, curSlotVal);
+      }
+    }
+  }
+  ctx->pc = ra;
+}
+
+// 0x0015DF60: bMemCpy(dst, src, size)
+void override_sub_0015DF60(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t dstAddr = getRegU32(ctx, 4);
+  const uint32_t srcAddr = getRegU32(ctx, 5);
+  const int32_t size = static_cast<int32_t>(getRegU32(ctx, 6));
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (size <= 0) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t uSize = static_cast<uint32_t>(size);
+  if (isValidGuestPtr(dstAddr) && isValidGuestPtr(srcAddr) &&
+      getGuestMaxRemainingBytes(dstAddr) >= uSize &&
+      getGuestMaxRemainingBytes(srcAddr) >= uSize) {
+    void *dst = getGuestPtr(rdram, dstAddr);
+    const void *src = getGuestPtr(rdram, srcAddr);
+    std::memmove(dst, src, uSize);
+    ctx->pc = ra;
+    return;
+  }
+  ctx->pc = 0x0015DF60u;
+  ::sub_0015DF60_0x15df60(rdram, ctx, runtime);
+}
+
 // 0x002A6358 / 0x00154FA8: bStringHash (32-bit string hash)
 void override_bStringHash(uint8_t *rdram, R5900Context *ctx,
                           PS2Runtime *runtime) {
@@ -10851,6 +11010,10 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x001F8934u, override_sub_001A9F58);
   runtime.registerFunction(0x00510C98u, override_sub_00510C98);
   runtime.registerFunction(0x001F42D8u, override_sub_001F42D8);
+  runtime.registerFunction(0x001FA728u, override_sub_001FA728);
+  runtime.registerFunction(0x001F35D8u, override_sub_001F35D8);
+  runtime.registerFunction(0x001F3570u, override_sub_001F3570);
+  runtime.registerFunction(0x0015DF60u, override_sub_0015DF60);
 }
 } // namespace nfsmw
 
