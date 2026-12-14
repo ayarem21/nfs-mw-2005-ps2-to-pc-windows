@@ -13,6 +13,19 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Крок 4: Багатоблоковий Superblock JIT + прямий edge-commit (`10.421 ID/с`)
+
+**Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T093711Z-6cf76adb`), профіль `NFSMW_VU1_JIT_PROF=1` (`20261214T093746Z-540c184f`) та юніт-тести `PS2VU1`.**
+
+- **Зміни (`ps2_vu1_jit.h`, оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - Додано `SuperNode` CFG-побудову в `compileBlock` (до 12 базових блоків / 256 пар по `B`, `BAL`, `IBEQ`..`IBGEZ` під `NFSMW_VU1_SUPERBLOCK`, увімкнено за замовчуванням) з єдиним прологом/епілогом і збереженням `XMM8..XMM15` на весь суперблок.
+  - Додано `canDirectCommitEdge(dst)` та `emitFlushOrQueue(directCommit)`: коли на переході між вузлами `rem <= dst.totalCycles` і `rem <= dst.firstRead/Write`, незавершені `pending*` записуються прямо в `VU1State` без `cb.queue*` і `hasPendingState = 1`, а перехід іде напряму через `jmp` із перевіркою бюджету `R14`.
+- **Перевірка (`EXE SHA: afb1e778b61e53db7647f34593b07d8d2e19cbcc5f92b7bb7a67c299d53a9374`):**
+  - `MainMenuBenchmark` 22 с ([20261214T093711Z-6cf76adb](../logs/runs/20261214T093711Z-6cf76adb/summary.md)): **`10.421 ID/с`** (`p50=10.0`, **`p95=11.0`**, `p99=11.0`, **`47 змін пікселів`**, `94` нових ID, `0` пропущених, `EE frame = 99` ітерацій за `9.510 с`, `VU1 = 6424.08 мс / 9.020 с`, `error=0`).
+  - Профіль `NFSMW_VU1_JIT_PROF=1` ([20261214T093746Z-540c184f](../logs/runs/20261214T093746Z-540c184f/stdout.log)): `hits` впали з `491k/с` до **`172.8k/с`** (`-65%`), `cb` впав із `59 мс` до **`32.4 мс/с`**, `exec = 498.8 мс/с` (`xg = 275.0 мс/с`, чисте JIT-тіло `~191.4 мс/с`), `[perf:vu1] = 695.9 мс/с`.
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+  - **Новий головний ботлнек:** `xg = 275.0 мс/с` (~55% часу `exec`, ~40% всього VU1) — шлях передачі `XGKICK -> GifArbiter -> GS::AsyncCmd`.
+
 ## [2026-12-14] VU1-E1/E2 + Варіант 1 (`m_fdiv` JIT, zero-alloc 32 КБ `Path1` батч)
 
 **Тип доказу: аудит VU1 JIT ([`vu1_bottleneck_audit.md`](file:///C:/Users/ayare/.gemini/antigravity/brain/2d653659-3cdb-4878-a2cd-545e704325f8/vu1_bottleneck_audit.md)), профілювання `20261214T080218Z-e32cec23`, контрольні прогони `MainMenuBenchmark` та юніт-тести `PS2VU1`.**

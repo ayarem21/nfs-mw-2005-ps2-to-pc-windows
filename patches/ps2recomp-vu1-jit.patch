@@ -1621,10 +1621,10 @@ index bdfaeed..356fbb5 100644
  }
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h b/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h
 new file mode 100644
-index 0000000..79ff2c8
+index 0000000..7c7b85f
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h
-@@ -0,0 +1,2748 @@
+@@ -0,0 +1,3079 @@
 +#ifndef PS2_VU1_JIT_H
 +#define PS2_VU1_JIT_H
 +
@@ -2361,6 +2361,11 @@ index 0000000..79ff2c8
 +        const int32_t rel = static_cast<int32_t>(m_pos - (patchPos + 4u));
 +        std::memcpy(m_buf + patchPos, &rel, 4);
 +    }
++    void patchRel32To(size_t patchPos, size_t targetPos)
++    {
++        const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(targetPos) - static_cast<int64_t>(patchPos + 4u));
++        std::memcpy(m_buf + patchPos, &rel, 4);
++    }
 +
 +    void callAbs64(uint64_t fnAddr)
 +    {
@@ -2553,209 +2558,473 @@ index 0000000..79ff2c8
 +            uint8_t lLoOp = 0;
 +        };
 +
-+        std::vector<PairDesc> pairs;
-+        pairs.reserve(192);
-+
-+        bool seenEndTrigger = false;
-+        bool hasEbit = false;
-+        uint32_t curPc = startPc;
-+        uint32_t xgCount = 0;
-+        int32_t lastFmacIdx = -1;
-+
-+        for (uint32_t step = 0; step < 192u; ++step)
++        struct SuperNode
 +        {
-+            if (curPc + 8u > codeSize)
-+            {
-+                outBlock.failReason = 1u; outBlock.failPc = curPc;
-+                outBlock.failed = true;
-+                return false;
-+            }
-+            PairDesc p{};
-+            p.pc = curPc;
-+            std::memcpy(&p.lo, vuCode + curPc, 4u);
-+            std::memcpy(&p.hi, vuCode + curPc + 4u, 4u);
-+            if ((p.hi & 0x30000000u) != 0u) // D or T bit
-+            {
-+                outBlock.failReason = 2u; outBlock.failPc = curPc; outBlock.failWord = p.hi;
-+                outBlock.failed = true;
-+                return false;
-+            }
-+            p.iBit = (p.hi & 0x80000000u) != 0u;
-+            p.eBit = (p.hi & 0x40000000u) != 0u;
-+            if (p.eBit)
-+                hasEbit = true;
-+            p.uNop = isUpperNop(p.hi);
-+            p.lNop = p.iBit || isLowerNop(p.lo);
++            uint32_t startPc = 0u;
++            std::vector<PairDesc> pairs;
++            bool hasEbit = false;
++            bool hasAnyBranch = false;
++            bool hasCondBranch = false;
++            bool hasIndirectBranch = false;
++            uint32_t takenPc = 0u;
++            uint32_t fallthroughPc = 0u;
++            uint32_t totalCycles = 0u;
++            uint32_t xgCount = 0u;
++            int32_t lastFmacIdx = -1;
++            uint16_t firstVfRead[32][4]{};
++            uint16_t firstVfWrite[32][4]{};
++            uint16_t firstViRead[16]{};
++            uint16_t firstViWrite[16]{};
++            uint16_t firstFlagRead = 0xFFFFu;
++            uint16_t firstQRead = 0xFFFFu;
++            uint16_t firstPRead = 0xFFFFu;
++            uint16_t firstClipRead = 0xFFFFu;
++        };
 +
-+            if (!p.uNop)
++        auto decodeNode = [&](uint32_t blockStartPc, SuperNode &node, bool recordFail) -> bool {
++            node = {};
++            node.startPc = blockStartPc;
++            for (uint32_t r = 0; r < 32u; ++r)
++                for (uint32_t c = 0; c < 4u; ++c)
++                {
++                    node.firstVfRead[r][c] = 0xFFFFu;
++                    node.firstVfWrite[r][c] = 0xFFFFu;
++                }
++            for (uint32_t r = 0; r < 16u; ++r)
 +            {
-+                const uint8_t op = static_cast<uint8_t>(p.hi & 0x3Fu);
-+                p.uOp = op;
-+                p.uDest = DEST(p.hi);
-+                p.uFt = FT(p.hi);
-+                p.uFs = FS(p.hi);
-+                p.uFd = FD(p.hi);
-+                if (op <= 0x1Bu)
++                node.firstViRead[r] = 0xFFFFu;
++                node.firstViWrite[r] = 0xFFFFu;
++            }
++            node.pairs.reserve(64);
++            bool seenEndTrigger = false;
++            uint32_t curPc = blockStartPc;
++
++            for (uint32_t step = 0; step < 192u; ++step)
++            {
++                if (curPc + 8u > codeSize)
 +                {
-+                    p.uIsFmac = (op <= 0x0Fu || op >= 0x18u);
-+                    p.uIsBc = true;
-+                    p.uBc = op & 3u;
-+                    p.uHasAcc = (0x08u <= op && op <= 0x0Fu);
-+                    p.uSignB = (0x04u <= op && op <= 0x07u) || (0x0Cu <= op && op <= 0x0Fu) ? -1 : 1;
-+                    p.uIsMul = (0x08u <= op && op <= 0x0Fu) || (0x18u <= op && op <= 0x1Bu);
-+                }
-+                else if (op <= 0x2Fu)
-+                {
-+                    if (op == 0x2Eu) // OPMSUB not supported yet
-+                    {
-+                        outBlock.failReason = 3u; outBlock.failPc = curPc; outBlock.failWord = p.hi;
-+                        outBlock.failed = true;
-+                        return false;
-+                    }
-+                    if (op == 0x1Du || op == 0x1Fu || op == 0x2Bu || op == 0x2Fu)
-+                    {
-+                        p.uIsFmac = false; // MAX/MINI
-+                    }
-+                    else
-+                    {
-+                        p.uIsFmac = true;
-+                        p.uIsScalarQ = (op == 0x1Cu || op == 0x20u || op == 0x21u || op == 0x24u || op == 0x25u);
-+                        p.uIsScalarI = (op == 0x1Eu || op == 0x22u || op == 0x23u || op == 0x26u || op == 0x27u);
-+                        p.uHasAcc = (op == 0x21u || op == 0x23u || op == 0x25u || op == 0x27u || op == 0x29u || op == 0x2Du);
-+                        p.uSignB = (op == 0x24u || op == 0x25u || op == 0x26u || op == 0x27u || op == 0x2Cu || op == 0x2Du) ? -1 : 1;
-+                        p.uIsMul = (op == 0x1Cu || op == 0x1Eu || op == 0x21u || op == 0x23u || op == 0x25u || op == 0x27u || op == 0x29u || op == 0x2Au || op == 0x2Du);
-+                    }
-+                }
-+                else if (op >= 0x3Cu)
-+                {
-+                    const uint8_t sp = static_cast<uint8_t>((p.hi & 3u) | ((p.hi >> 4) & 0x7Cu));
-+                    p.uSp = sp;
-+                    if ((sp >= 0x10u && sp <= 0x17u) || sp == 0x1Du || sp == 0x1Fu) // ITOF0/4/12/15, FTOI0/4/12/15, ABS, CLIP
-+                    {
-+                        p.uIsFmac = false;
-+                    }
-+                    else if (sp <= 0x0Fu || (sp >= 0x18u && sp <= 0x1Cu) || sp == 0x1Eu ||
-+                             (sp >= 0x20u && sp <= 0x2Au) || (sp >= 0x2Cu && sp <= 0x2Du))
-+                    {
-+                        p.uIsFmac = true;
-+                        p.uIsAcc = true;
-+                        p.uIsBc = (sp <= 0x1Bu);
-+                        p.uBc = sp & 3u;
-+                        p.uIsScalarQ = (sp == 0x1Cu || sp == 0x20u || sp == 0x21u || sp == 0x24u || sp == 0x25u);
-+                        p.uIsScalarI = (sp == 0x1Eu || sp == 0x22u || sp == 0x23u || sp == 0x26u || sp == 0x27u);
-+                        p.uHasAcc = (0x08u <= sp && sp <= 0x0Fu) || (sp == 0x21u || sp == 0x23u || sp == 0x25u || sp == 0x27u || sp == 0x29u || sp == 0x2Du);
-+                        p.uSignB = (0x04u <= sp && sp <= 0x07u) || (0x0Cu <= sp && sp <= 0x0Fu) || (sp == 0x24u || sp == 0x25u || sp == 0x26u || sp == 0x27u || sp == 0x2Cu || sp == 0x2Du) ? -1 : 1;
-+                        p.uIsMul = (0x08u <= sp && sp <= 0x0Fu) || (0x18u <= sp && sp <= 0x1Bu) || (sp == 0x1Cu || sp == 0x1Eu || sp == 0x21u || sp == 0x23u || sp == 0x25u || sp == 0x27u || sp == 0x29u || sp == 0x2Au || sp == 0x2Du);
-+                    }
-+                    else
-+                    {
-+                        outBlock.failReason = 3u; outBlock.failPc = curPc; outBlock.failWord = p.hi;
-+                        outBlock.failed = true;
-+                        return false;
-+                    }
-+                }
-+                else
-+                {
-+                    outBlock.failReason = 3u; outBlock.failPc = curPc; outBlock.failWord = p.hi;
-+                    outBlock.failed = true;
++                    if (recordFail) { outBlock.failReason = 1u; outBlock.failPc = curPc; outBlock.failed = true; }
 +                    return false;
 +                }
-+                if (p.uIsFmac && p.uDest != 0u)
-+                    lastFmacIdx = static_cast<int32_t>(pairs.size());
-+            }
-+
-+            if (!p.lNop)
-+            {
-+                const uint32_t lo = p.lo;
-+                const uint8_t top = static_cast<uint8_t>((lo >> 25) & 0x7Fu);
-+                p.lLoTop = top;
-+                if (top != 0x40u)
++                PairDesc p{};
++                p.pc = curPc;
++                std::memcpy(&p.lo, vuCode + curPc, 4u);
++                std::memcpy(&p.hi, vuCode + curPc + 4u, 4u);
++                if ((p.hi & 0x30000000u) != 0u) // D or T bit
 +                {
-+                    // Lower Type 1 (opHi 0x00..0x2F)
-+                    p.lLoOp = top;
-+                    if (top == 0x00u || top == 0x01u || top == 0x04u || top == 0x05u || // LQ, SQ, ILW, ISW
-+                        top == 0x08u || top == 0x09u ||                                 // IADDIU, ISUBIU
-+                        top == 0x10u || top == 0x11u || top == 0x12u || top == 0x13u || // FCEQ, FCSET, FCAND, FCOR
-+                        top == 0x1Cu ||                                                 // FCGET
-+                        top == 0x20u || top == 0x21u || top == 0x24u || top == 0x25u || // B, BAL, JR, JALR
-+                        top == 0x28u || top == 0x29u || top == 0x2Cu || top == 0x2Du || // IBEQ, IBNE, IBLTZ, IBGTZ
-+                        top == 0x2Eu || top == 0x2Fu)                                 // IBLEZ, IBGEZ
-+                    {
-+                        if (top >= 0x20u)
-+                        {
-+                            p.lIsBranch = true;
-+                            p.lIsCondBranch = (top >= 0x28u);
-+                            p.lBranchOp = top;
-+                            p.lBranchTarget = static_cast<uint32_t>(static_cast<int32_t>(curPc) + 8 + static_cast<int32_t>(IMM11(lo)) * 8) & 0x3FFFu;
-+                        }
-+                    }
-+                    else
-+                    {
-+                        outBlock.failReason = 4u; outBlock.failPc = curPc; outBlock.failWord = lo;
-+                        outBlock.failed = true;
-+                        return false;
-+                    }
++                    if (recordFail) { outBlock.failReason = 2u; outBlock.failPc = curPc; outBlock.failWord = p.hi; outBlock.failed = true; }
++                    return false;
 +                }
-+                else
++                p.iBit = (p.hi & 0x80000000u) != 0u;
++                p.eBit = (p.hi & 0x40000000u) != 0u;
++                if (p.eBit)
++                    node.hasEbit = true;
++                p.uNop = isUpperNop(p.hi);
++                p.lNop = p.iBit || isLowerNop(p.lo);
++
++                if (!p.uNop)
 +                {
-+                    // Lower Type 0 (opHi == 0x40)
-+                    const uint8_t op = static_cast<uint8_t>(lo & 0x3Fu);
-+                    p.lLoOp = op;
-+                    if (op == 0x30u || op == 0x31u || op == 0x32u || op == 0x33u || op == 0x34u || op == 0x35u)
++                    const uint8_t op = static_cast<uint8_t>(p.hi & 0x3Fu);
++                    p.uOp = op;
++                    p.uDest = DEST(p.hi);
++                    p.uFt = FT(p.hi);
++                    p.uFs = FS(p.hi);
++                    p.uFd = FD(p.hi);
++                    if (op <= 0x1Bu)
 +                    {
-+                        // IADD, ISUB, IADDI, IAND, IOR
-+                        if (op == 0x33u) { outBlock.failReason = 5u; outBlock.failPc = curPc; outBlock.failWord = lo; outBlock.failed = true; return false; }
++                        p.uIsFmac = (op <= 0x0Fu || op >= 0x18u);
++                        p.uIsBc = true;
++                        p.uBc = op & 3u;
++                        p.uHasAcc = (0x08u <= op && op <= 0x0Fu);
++                        p.uSignB = (0x04u <= op && op <= 0x07u) || (0x0Cu <= op && op <= 0x0Fu) ? -1 : 1;
++                        p.uIsMul = (0x08u <= op && op <= 0x0Fu) || (0x18u <= op && op <= 0x1Bu);
++                    }
++                    else if (op <= 0x2Fu)
++                    {
++                        if (op == 0x2Eu)
++                        {
++                            if (recordFail) { outBlock.failReason = 3u; outBlock.failPc = curPc; outBlock.failWord = p.hi; outBlock.failed = true; }
++                            return false;
++                        }
++                        if (op == 0x1Du || op == 0x1Fu || op == 0x2Bu || op == 0x2Fu)
++                        {
++                            p.uIsFmac = false;
++                        }
++                        else
++                        {
++                            p.uIsFmac = true;
++                            p.uIsScalarQ = (op == 0x1Cu || op == 0x20u || op == 0x21u || op == 0x24u || op == 0x25u);
++                            p.uIsScalarI = (op == 0x1Eu || op == 0x22u || op == 0x23u || op == 0x26u || op == 0x27u);
++                            p.uHasAcc = (op == 0x21u || op == 0x23u || op == 0x25u || op == 0x27u || op == 0x29u || op == 0x2Du);
++                            p.uSignB = (op == 0x24u || op == 0x25u || op == 0x26u || op == 0x27u || op == 0x2Cu || op == 0x2Du) ? -1 : 1;
++                            p.uIsMul = (op == 0x1Cu || op == 0x1Eu || op == 0x21u || op == 0x23u || op == 0x25u || op == 0x27u || op == 0x29u || op == 0x2Au || op == 0x2Du);
++                        }
 +                    }
 +                    else if (op >= 0x3Cu)
 +                    {
-+                        const uint8_t sp = static_cast<uint8_t>((lo & 3u) | ((lo >> 4) & 0x7Cu));
-+                        p.lLoOp = sp;
-+                        // MOVE(0x30), MR32(0x31), LQI(0x34), SQI(0x35), LQD(0x36), SQD(0x37),
-+                        // DIV(0x38), SQRT(0x39), RSQRT(0x3A), WAITQ(0x3B),
-+                        // MTIR(0x3C), MFIR(0x3D), ILWR(0x3E), ISWR(0x3F), XTOP(0x68), XITOP(0x69), XGKICK(0x6C)
-+                        if (sp == 0x6Cu)
++                        const uint8_t sp = static_cast<uint8_t>((p.hi & 3u) | ((p.hi >> 4) & 0x7Cu));
++                        p.uSp = sp;
++                        if ((sp >= 0x10u && sp <= 0x17u) || sp == 0x1Du || sp == 0x1Fu)
 +                        {
-+                            ++xgCount;
++                            p.uIsFmac = false;
 +                        }
-+                        else if (sp != 0x30u && sp != 0x31u && sp != 0x34u && sp != 0x35u &&
-+                                 sp != 0x36u && sp != 0x37u && sp != 0x38u && sp != 0x39u &&
-+                                 sp != 0x3Au && sp != 0x3Bu && sp != 0x3Cu && sp != 0x3Du &&
-+                                 sp != 0x3Eu && sp != 0x3Fu && sp != 0x40u && sp != 0x41u &&
-+                                 sp != 0x42u && sp != 0x43u && sp != 0x64u && sp != 0x68u &&
-+                                 sp != 0x69u && sp != 0x73u)
++                        else if (sp <= 0x0Fu || (sp >= 0x18u && sp <= 0x1Cu) || sp == 0x1Eu ||
++                                 (sp >= 0x20u && sp <= 0x2Au) || (sp >= 0x2Cu && sp <= 0x2Du))
 +                        {
-+                            outBlock.failReason = 5u; outBlock.failPc = curPc; outBlock.failWord = lo;
-+                            outBlock.failed = true;
++                            p.uIsFmac = true;
++                            p.uIsAcc = true;
++                            p.uIsBc = (sp <= 0x1Bu);
++                            p.uBc = sp & 3u;
++                            p.uIsScalarQ = (sp == 0x1Cu || sp == 0x20u || sp == 0x21u || sp == 0x24u || sp == 0x25u);
++                            p.uIsScalarI = (sp == 0x1Eu || sp == 0x22u || sp == 0x23u || sp == 0x26u || sp == 0x27u);
++                            p.uHasAcc = (0x08u <= sp && sp <= 0x0Fu) || (sp == 0x21u || sp == 0x23u || sp == 0x25u || sp == 0x27u || sp == 0x29u || sp == 0x2Du);
++                            p.uSignB = (0x04u <= sp && sp <= 0x07u) || (0x0Cu <= sp && sp <= 0x0Fu) || (sp == 0x24u || sp == 0x25u || sp == 0x26u || sp == 0x27u || sp == 0x2Cu || sp == 0x2Du) ? -1 : 1;
++                            p.uIsMul = (0x08u <= sp && sp <= 0x0Fu) || (0x18u <= sp && sp <= 0x1Bu) || (sp == 0x1Cu || sp == 0x1Eu || sp == 0x21u || sp == 0x23u || sp == 0x25u || sp == 0x27u || sp == 0x29u || sp == 0x2Au || sp == 0x2Du);
++                        }
++                        else
++                        {
++                            if (recordFail) { outBlock.failReason = 3u; outBlock.failPc = curPc; outBlock.failWord = p.hi; outBlock.failed = true; }
 +                            return false;
 +                        }
 +                    }
 +                    else
 +                    {
-+                        outBlock.failReason = 5u; outBlock.failPc = curPc; outBlock.failWord = lo;
-+                        outBlock.failed = true;
++                        if (recordFail) { outBlock.failReason = 3u; outBlock.failPc = curPc; outBlock.failWord = p.hi; outBlock.failed = true; }
 +                        return false;
++                    }
++                    if (p.uIsFmac && p.uDest != 0u)
++                        node.lastFmacIdx = static_cast<int32_t>(node.pairs.size());
++                }
++
++                if (!p.lNop)
++                {
++                    const uint32_t lo = p.lo;
++                    const uint8_t top = static_cast<uint8_t>((lo >> 25) & 0x7Fu);
++                    p.lLoTop = top;
++                    if (top != 0x40u)
++                    {
++                        p.lLoOp = top;
++                        if (top == 0x00u || top == 0x01u || top == 0x04u || top == 0x05u ||
++                            top == 0x08u || top == 0x09u ||
++                            top == 0x10u || top == 0x11u || top == 0x12u || top == 0x13u ||
++                            top == 0x1Cu ||
++                            top == 0x20u || top == 0x21u || top == 0x24u || top == 0x25u ||
++                            top == 0x28u || top == 0x29u || top == 0x2Cu || top == 0x2Du ||
++                            top == 0x2Eu || top == 0x2Fu)
++                        {
++                            if (top >= 0x20u)
++                            {
++                                p.lIsBranch = true;
++                                p.lIsCondBranch = (top >= 0x28u);
++                                p.lBranchOp = top;
++                                p.lBranchTarget = static_cast<uint32_t>(static_cast<int32_t>(curPc) + 8 + static_cast<int32_t>(IMM11(lo)) * 8) & 0x3FFFu;
++                                if (!seenEndTrigger)
++                                {
++                                    node.hasAnyBranch = true;
++                                    node.hasCondBranch = p.lIsCondBranch;
++                                    node.hasIndirectBranch = (top == 0x24u || top == 0x25u);
++                                    node.takenPc = p.lBranchTarget;
++                                }
++                            }
++                        }
++                        else
++                        {
++                            if (recordFail) { outBlock.failReason = 4u; outBlock.failPc = curPc; outBlock.failWord = lo; outBlock.failed = true; }
++                            return false;
++                        }
++                    }
++                    else
++                    {
++                        const uint8_t op = static_cast<uint8_t>(lo & 0x3Fu);
++                        p.lLoOp = op;
++                        if (op == 0x30u || op == 0x31u || op == 0x32u || op == 0x34u || op == 0x35u)
++                        {
++                        }
++                        else if (op >= 0x3Cu)
++                        {
++                            const uint8_t sp = static_cast<uint8_t>((lo & 3u) | ((lo >> 4) & 0x7Cu));
++                            p.lLoOp = sp;
++                            if (sp == 0x6Cu)
++                            {
++                                ++node.xgCount;
++                            }
++                            else if (sp != 0x30u && sp != 0x31u && sp != 0x34u && sp != 0x35u &&
++                                     sp != 0x36u && sp != 0x37u && sp != 0x38u && sp != 0x39u &&
++                                     sp != 0x3Au && sp != 0x3Bu && sp != 0x3Cu && sp != 0x3Du &&
++                                     sp != 0x3Eu && sp != 0x3Fu && sp != 0x40u && sp != 0x41u &&
++                                     sp != 0x42u && sp != 0x43u && sp != 0x64u && sp != 0x68u &&
++                                     sp != 0x69u && sp != 0x73u)
++                            {
++                                if (recordFail) { outBlock.failReason = 5u; outBlock.failPc = curPc; outBlock.failWord = lo; outBlock.failed = true; }
++                                return false;
++                            }
++                        }
++                        else
++                        {
++                            if (recordFail) { outBlock.failReason = 5u; outBlock.failPc = curPc; outBlock.failWord = lo; outBlock.failed = true; }
++                            return false;
++                        }
++                    }
++                }
++
++                node.pairs.push_back(p);
++                if (seenEndTrigger)
++                    break;
++                if (p.eBit || p.lIsBranch)
++                    seenEndTrigger = true;
++                curPc += 8u;
++            }
++
++            if (node.pairs.empty() || !seenEndTrigger)
++            {
++                if (recordFail) { outBlock.failReason = 7u; outBlock.failPc = curPc; outBlock.failed = true; }
++                return false;
++            }
++            node.fallthroughPc = (node.pairs.back().pc + 8u) & 0x3FFFu;
++            return true;
++        };
++
++        auto analyzeNode = [&](SuperNode &node) {
++            int32_t vfReady[32][4]{};
++            int32_t qReady = 0;
++            bool pendQ = false;
++            int32_t pReady = 0;
++            bool pendP = false;
++            int32_t simT = 0;
++
++            auto stallVf = [&](uint8_t reg, uint8_t mask) {
++                if (reg == 0u || mask == 0u) return;
++                for (uint32_t c = 0; c < 4u; ++c)
++                    if ((mask & (1u << (3u - c))) != 0u && vfReady[reg][c] > simT)
++                        simT = vfReady[reg][c];
++            };
++            auto markVf = [&](uint8_t reg, uint8_t mask, bool isWrite) {
++                if (reg == 0u || mask == 0u) return;
++                for (uint32_t c = 0; c < 4u; ++c)
++                {
++                    if ((mask & (1u << (3u - c))) == 0u) continue;
++                    if (isWrite) {
++                        if (node.firstVfWrite[reg][c] == 0xFFFFu) node.firstVfWrite[reg][c] = static_cast<uint16_t>(simT);
++                    } else {
++                        if (node.firstVfRead[reg][c] == 0xFFFFu) node.firstVfRead[reg][c] = static_cast<uint16_t>(simT);
++                    }
++                }
++            };
++            auto markVi = [&](uint8_t reg, bool isWrite) {
++                if (reg == 0u || reg >= 16u) return;
++                if (isWrite) {
++                    if (node.firstViWrite[reg] == 0xFFFFu) node.firstViWrite[reg] = static_cast<uint16_t>(simT);
++                } else {
++                    if (node.firstViRead[reg] == 0xFFFFu) node.firstViRead[reg] = static_cast<uint16_t>(simT);
++                }
++            };
++
++            for (size_t idx = 0; idx < node.pairs.size(); ++idx)
++            {
++                const PairDesc &p = node.pairs[idx];
++                if (idx > 0u) ++simT;
++
++                if (!p.uNop)
++                {
++                    if (p.uOp >= 0x3Cu && ((p.uSp >= 0x10u && p.uSp <= 0x17u) || p.uSp == 0x1Du))
++                        stallVf(p.uFs, p.uDest);
++                    else if (p.uOp >= 0x3Cu && p.uSp == 0x1Fu)
++                    { stallVf(p.uFs, 0xEu); stallVf(p.uFt, 0x1u); }
++                    else if (p.uOp >= 0x3Cu && p.uSp == 0x2Eu)
++                    { stallVf(p.uFs, 0xEu); stallVf(p.uFt, 0xEu); }
++                    else
++                    {
++                        stallVf(p.uFs, p.uDest);
++                        if (p.uIsBc) stallVf(p.uFt, static_cast<uint8_t>(1u << (3u - p.uBc)));
++                        else if (!p.uIsScalarQ && !p.uIsScalarI && (p.uIsAcc || p.uOp >= 0x28u)) stallVf(p.uFt, p.uDest);
++                    }
++                    if (p.uIsScalarQ && pendQ && qReady > simT) simT = qReady;
++                }
++                if (!p.iBit && !p.lNop)
++                {
++                    const uint32_t lo = p.lo;
++                    const uint8_t lDest = DEST(lo);
++                    if (p.lLoTop == 0x01u) stallVf(LIS(lo), lDest);
++                    else if (p.lLoTop == 0x40u && (lo & 0x3Fu) >= 0x3Cu)
++                    {
++                        const uint8_t sp = p.lLoOp;
++                        if (sp == 0x30u || sp == 0x35u || sp == 0x37u) stallVf(LIS(lo), lDest);
++                        else if (sp == 0x31u) stallVf(LIS(lo), static_cast<uint8_t>(((lDest << 1) & 0xEu) | ((lDest >> 3) & 1u)));
++                        else if (sp == 0x38u || sp == 0x39u || sp == 0x3Au)
++                        {
++                            if (sp != 0x39u) stallVf(LIS(lo), static_cast<uint8_t>(1u << (3u - ((lo >> 21) & 3u))));
++                            stallVf(LIT(lo), static_cast<uint8_t>(1u << (3u - ((lo >> 23) & 3u))));
++                            if (pendQ && qReady > simT) simT = qReady;
++                        }
++                        else if (sp == 0x3Bu && pendQ && qReady > simT) simT = qReady;
++                        else if (sp == 0x3Cu || sp == 0x42u || sp == 0x43u) stallVf(LIS(lo), static_cast<uint8_t>(1u << (3u - ((lo >> 21) & 3u))));
++                        else if (sp == 0x73u) { stallVf(LIS(lo), 0xEu); if (pendP && pReady - 1 > simT) simT = pReady - 1; }
++                    }
++                }
++                if (pendQ && simT >= qReady) pendQ = false;
++                if (pendP && simT >= pReady) pendP = false;
++
++                if (!p.uNop)
++                {
++                    const uint8_t fsMask = (p.uOp >= 0x3Cu && p.uSp == 0x1Fu) ? 0xEu : p.uDest;
++                    markVf(p.uFs, fsMask, false);
++                    if (p.uIsBc) markVf(p.uFt, static_cast<uint8_t>(1u << (3u - p.uBc)), false);
++                    else if (p.uOp >= 0x3Cu && p.uSp == 0x1Fu) markVf(p.uFt, 0x1u, false);
++                    else if (!p.uIsScalarQ && !p.uIsScalarI && p.uOp >= 0x28u) markVf(p.uFt, p.uDest, false);
++                    if (!p.uIsAcc && !(p.uOp >= 0x3Cu && p.uSp == 0x1Fu))
++                    {
++                        const uint8_t wr = (p.uOp >= 0x3Cu) ? p.uFt : p.uFd;
++                        markVf(wr, p.uDest, true);
++                        if (wr != 0u && p.uDest != 0u)
++                            for (uint32_t c = 0; c < 4u; ++c)
++                                if (p.uDest & (1u << (3u - c))) vfReady[wr][c] = simT + 4;
++                    }
++                    if (p.uIsScalarQ && node.firstQRead == 0xFFFFu) node.firstQRead = static_cast<uint16_t>(simT);
++                }
++                if (!p.iBit && !p.lNop)
++                {
++                    const uint32_t lo = p.lo;
++                    const uint8_t lDest = DEST(lo);
++                    if (p.lLoTop == 0x00u)
++                    {
++                        markVf(LIT(lo), lDest, true); markVi(VIS(lo), false);
++                        if (LIT(lo) != 0u && lDest != 0u)
++                            for (uint32_t c = 0; c < 4u; ++c)
++                                if (lDest & (1u << (3u - c))) vfReady[LIT(lo)][c] = simT + 4;
++                    }
++                    else if (p.lLoTop == 0x01u) { markVf(LIS(lo), lDest, false); markVi(VIT(lo), false); }
++                    else if (p.lLoTop == 0x04u || p.lLoTop == 0x08u || p.lLoTop == 0x09u) { markVi(VIS(lo), false); markVi(VIT(lo), true); }
++                    else if (p.lLoTop == 0x05u) { markVi(VIS(lo), false); markVi(VIT(lo), false); }
++                    else if (p.lLoTop == 0x10u || p.lLoTop == 0x12u || p.lLoTop == 0x13u) { if (node.firstClipRead == 0xFFFFu) node.firstClipRead = static_cast<uint16_t>(simT); }
++                    else if (p.lLoTop == 0x1Cu) { markVi(VIT(lo), true); if (node.firstClipRead == 0xFFFFu) node.firstClipRead = static_cast<uint16_t>(simT); }
++                    else if (p.lLoTop == 0x21u || p.lLoTop == 0x25u) { if (p.lLoTop == 0x25u) markVi(VIS(lo), false); markVi(VIT(lo), true); }
++                    else if (p.lLoTop == 0x24u) markVi(VIS(lo), false);
++                    else if (p.lLoTop >= 0x28u) { markVi(VIS(lo), false); if (p.lLoTop <= 0x29u) markVi(VIT(lo), false); }
++                    else if (p.lLoTop == 0x40u && (lo & 0x3Fu) < 0x3Cu) { markVi(VIS(lo), false); if ((lo & 0x3Fu) != 0x32u) markVi(VIT(lo), false); markVi(((lo & 0x3Fu) == 0x32u) ? VIT(lo) : VID(lo), true); }
++                    else if (p.lLoTop == 0x40u && (lo & 0x3Fu) >= 0x3Cu)
++                    {
++                        const uint8_t sp = p.lLoOp;
++                        if (sp == 0x30u || sp == 0x31u)
++                        {
++                            markVf(LIS(lo), 0xFu, false); markVf(LIT(lo), lDest, true);
++                            if (LIT(lo) != 0u && lDest != 0u)
++                                for (uint32_t c = 0; c < 4u; ++c)
++                                    if (lDest & (1u << (3u - c))) vfReady[LIT(lo)][c] = simT + 4;
++                        }
++                        else if (sp == 0x34u || sp == 0x36u)
++                        {
++                            markVf(LIT(lo), lDest, true); markVi(VIS(lo), true); markVi(VIS(lo), false);
++                            if (LIT(lo) != 0u && lDest != 0u)
++                                for (uint32_t c = 0; c < 4u; ++c)
++                                    if (lDest & (1u << (3u - c))) vfReady[LIT(lo)][c] = simT + 4;
++                        }
++                        else if (sp == 0x35u || sp == 0x37u) { markVf(LIS(lo), lDest, false); markVi(VIT(lo), true); markVi(VIT(lo), false); }
++                        else if (sp == 0x38u || sp == 0x39u || sp == 0x3Au) { markVf(LIS(lo), 0xFu, false); markVf(LIT(lo), 0xFu, false); if (node.firstQRead == 0xFFFFu) node.firstQRead = static_cast<uint16_t>(simT); pendQ = true; qReady = simT + (sp == 0x3Au ? 13 : 7); }
++                        else if (sp == 0x3Bu) { if (node.firstQRead == 0xFFFFu) node.firstQRead = static_cast<uint16_t>(simT); }
++                        else if (sp == 0x3Cu) { markVf(LIS(lo), lDest, false); markVi(VIT(lo), true); }
++                        else if (sp == 0x3Du)
++                        {
++                            markVf(LIT(lo), lDest, true); markVi(VIS(lo), false);
++                            if (LIT(lo) != 0u && lDest != 0u)
++                                for (uint32_t c = 0; c < 4u; ++c)
++                                    if (lDest & (1u << (3u - c))) vfReady[LIT(lo)][c] = simT + 4;
++                        }
++                        else if (sp == 0x3Eu) markVi(VIS(lo), false), markVi(VIT(lo), true);
++                        else if (sp == 0x3Fu || sp == 0x6Cu) markVi(VIS(lo), false), markVi(VIT(lo), false);
++                        else if (sp == 0x40u || sp == 0x41u)
++                        {
++                            markVf(LIT(lo), lDest, true);
++                            if (LIT(lo) != 0u && lDest != 0u)
++                                for (uint32_t c = 0; c < 4u; ++c)
++                                    if (lDest & (1u << (3u - c))) vfReady[LIT(lo)][c] = simT + 4;
++                        }
++                        else if (sp == 0x64u)
++                        {
++                            markVf(LIT(lo), lDest, true);
++                            if (node.firstPRead == 0xFFFFu) node.firstPRead = static_cast<uint16_t>(simT);
++                            if (LIT(lo) != 0u && lDest != 0u)
++                                for (uint32_t c = 0; c < 4u; ++c)
++                                    if (lDest & (1u << (3u - c))) vfReady[LIT(lo)][c] = simT + 4;
++                        }
++                        else if (sp == 0x42u || sp == 0x43u) markVf(LIS(lo), 0xFu, false);
++                        else if (sp == 0x73u) { markVf(LIS(lo), 0xFu, false); pendP = true; pReady = simT + 24; }
++                        else if (sp == 0x68u || sp == 0x69u) markVi(VIT(lo), true);
 +                    }
 +                }
 +            }
++            node.totalCycles = static_cast<uint32_t>(simT + 1);
++        };
 +
-+            pairs.push_back(p);
-+            if (seenEndTrigger)
-+                break;
-+            if (p.eBit || p.lIsBranch)
-+                seenEndTrigger = true;
-+            curPc += 8u;
-+        }
-+
-+        if (pairs.empty() || !seenEndTrigger)
++        std::vector<SuperNode> nodes;
++        nodes.reserve(12);
 +        {
-+            outBlock.failReason = 7u; outBlock.failPc = curPc;
-+            outBlock.failed = true;
-+            return false;
++            SuperNode n0;
++            if (!decodeNode(startPc, n0, true))
++                return false;
++            analyzeNode(n0);
++            nodes.push_back(std::move(n0));
 +        }
++
++        static const bool superblockEnabled = [] {
++            const char *v = std::getenv("NFSMW_VU1_SUPERBLOCK");
++            return v == nullptr || v[0] != '0';
++        }();
++        if (superblockEnabled)
++        {
++            constexpr size_t kMaxSuperNodes = 12u;
++            constexpr size_t kMaxSuperPairs = 256u;
++            size_t totalPairs = nodes[0].pairs.size();
++            auto findNodeByPc = [&](uint32_t pc) -> int32_t {
++                for (size_t i = 0; i < nodes.size(); ++i)
++                    if (nodes[i].startPc == pc)
++                        return static_cast<int32_t>(i);
++                return -1;
++            };
++            for (size_t q = 0; q < nodes.size() && nodes.size() < kMaxSuperNodes; ++q)
++            {
++                if (nodes[q].hasEbit || nodes[q].hasIndirectBranch)
++                    continue;
++                uint32_t targets[2]{};
++                size_t numTargets = 0u;
++                if (nodes[q].hasAnyBranch)
++                {
++                    targets[numTargets++] = nodes[q].takenPc;
++                    if (nodes[q].hasCondBranch)
++                        targets[numTargets++] = nodes[q].fallthroughPc;
++                }
++                else
++                {
++                    targets[numTargets++] = nodes[q].fallthroughPc;
++                }
++                for (size_t ti = 0; ti < numTargets && nodes.size() < kMaxSuperNodes; ++ti)
++                {
++                    const uint32_t tgt = targets[ti];
++                    if (tgt >= codeSize || (tgt & 7u) != 0u || findNodeByPc(tgt) >= 0)
++                        continue;
++                    SuperNode cand;
++                    if (decodeNode(tgt, cand, false) && totalPairs + cand.pairs.size() <= kMaxSuperPairs)
++                    {
++                        analyzeNode(cand);
++                        totalPairs += cand.pairs.size();
++                        nodes.push_back(std::move(cand));
++                    }
++                }
++            }
++        }
++
++        std::memcpy(outBlock.firstVfRead, nodes[0].firstVfRead, sizeof(outBlock.firstVfRead));
++        std::memcpy(outBlock.firstVfWrite, nodes[0].firstVfWrite, sizeof(outBlock.firstVfWrite));
++        std::memcpy(outBlock.firstViRead, nodes[0].firstViRead, sizeof(outBlock.firstViRead));
++        std::memcpy(outBlock.firstViWrite, nodes[0].firstViWrite, sizeof(outBlock.firstViWrite));
++        outBlock.firstFlagRead = nodes[0].firstFlagRead;
++        outBlock.firstQRead = nodes[0].firstQRead;
++        outBlock.cycles = nodes[0].totalCycles;
++        outBlock.pairCount = static_cast<uint32_t>(nodes[0].pairs.size());
++        outBlock.endedByEbit = nodes[0].hasEbit;
 +
 +        size_t avail = 0;
 +        uint8_t *buf = pool.allocCursor(avail);
-+        if (!buf || avail < 16384u)
++        if (!buf || avail < (nodes.size() > 1u ? 65536u : 16384u))
 +        {
 +            outBlock.failed = true;
 +            return false;
@@ -2836,11 +3105,32 @@ index 0000000..79ff2c8
 +        e.movReg64MemDisp(R::R12, R::RBP, kOffVuData);
 +        e.movReg32MemDisp(R::R13, R::RBP, kOffDataMask);
 +        e.movReg64MemDisp(R::R14, R::RBP, kOffBudgetEnd);
-+        const size_t selfLoopEntry = e.size();
++
++        std::vector<size_t> nodeEntries(nodes.size(), 0u);
++        std::vector<std::pair<size_t, size_t>> forwardJumps;
++        std::vector<size_t> epilogueJumps;
++        auto findNodeIdx = [&](uint32_t pc) -> int32_t {
++            for (size_t i = 0; i < nodes.size(); ++i)
++                if (nodes[i].startPc == pc)
++                    return static_cast<int32_t>(i);
++            return -1;
++        };
++
++        for (size_t nodeIdx = 0; nodeIdx < nodes.size(); ++nodeIdx)
++        {
++        const SuperNode &curNode = nodes[nodeIdx];
++        const auto &pairs = curNode.pairs;
++        const bool hasEbit = curNode.hasEbit;
++        const int32_t lastFmacIdx = curNode.lastFmacIdx;
++        const uint32_t xgCount = curNode.xgCount;
++        (void)xgCount;
++        nodeEntries[nodeIdx] = e.size();
++
 +        e.xorReg32Reg32(R::R15, R::R15); // stickyStatus accumulator in R15D
 +        e.movMemDispImm32(R::RBP, kOffSticky, 0u);
 +        e.movMemDispImm32(R::RBP, kOffHasFlag, 0u);
 +        e.movMemDispImm8(R::RBP, kOffHasPendingQ, 0u);
++        e.movMemDispImm8(R::RBP, kOffHasPendingP, 0u);
 +        e.movMemDispImm8(R::RBP, kOffHasPending, 0u);
 +        e.movMemDispImm32(R::RSP, kStackBranchTaken, 0u);
 +        e.movReg32MemDisp(R::EAX, R::RBX, kStClip);
@@ -2860,7 +3150,6 @@ index 0000000..79ff2c8
 +        int32_t xgT = 0;
 +        bool hasAnyBranch = false;
 +        bool branchInDelay = false;
-+        bool mayQueuePending = false;
 +
 +        auto checkVfStall = [&](uint8_t reg, uint8_t mask) {
 +            if (reg == 0u || mask == 0u) return;
@@ -2870,35 +3159,9 @@ index 0000000..79ff2c8
 +                    t = vfReadyT[reg][c];
 +            }
 +        };
-+        auto markVfUse = [&](uint8_t reg, uint8_t laneMask, bool isWrite) {
-+            if (reg == 0u || laneMask == 0u) return;
-+            for (uint32_t c = 0u; c < 4u; ++c)
-+            {
-+                if ((laneMask & (1u << (3u - c))) == 0u)
-+                    continue;
-+                if (isWrite) {
-+                    if (outBlock.firstVfWrite[reg][c] == 0xFFFFu)
-+                        outBlock.firstVfWrite[reg][c] = static_cast<uint16_t>(t);
-+                } else {
-+                    if (outBlock.firstVfRead[reg][c] == 0xFFFFu)
-+                        outBlock.firstVfRead[reg][c] = static_cast<uint16_t>(t);
-+                }
-+            }
-+        };
-+        auto markViUse = [&](uint8_t reg, bool isWrite) {
-+            if (reg == 0u || reg >= 16u) return;
-+            if (isWrite) {
-+                if (outBlock.firstViWrite[reg] == 0xFFFFu)
-+                    outBlock.firstViWrite[reg] = static_cast<uint16_t>(t);
-+            } else {
-+                if (outBlock.firstViRead[reg] == 0xFFFFu)
-+                    outBlock.firstViRead[reg] = static_cast<uint16_t>(t);
-+            }
-+        };
-+        auto markQRead = [&]() {
-+            if (outBlock.firstQRead == 0xFFFFu)
-+                outBlock.firstQRead = static_cast<uint16_t>(t);
-+        };
++        auto markVfUse = [&](uint8_t, uint8_t, bool) {};
++        auto markViUse = [&](uint8_t, bool) {};
++        auto markQRead = [&]() {};
 +
 +        auto emitMaskedStoreXmmToMem = [&](R base, int32_t disp, uint8_t xmm, uint8_t mask) {
 +            if (mask == 0xFu)
@@ -4049,194 +4312,264 @@ index 0000000..79ff2c8
 +            e.patchRel32(skipXgEnd);
 +        }
 +
-+        // Flush remaining Q / P / CLIP at end of block
-+        if (hasPendingQ)
-+        {
-+            e.movReg32MemDisp(R::EAX, R::RBP, kOffPendingQVal);
-+            e.movMemDispReg32(R::RBX, kStQ, R::EAX);
-+            e.movMemDispImm8(R::RBP, kOffHasPendingQ, 0u);
-+        }
-+        if (hasPendingP)
-+        {
-+            const int32_t remP = pReadyT - static_cast<int32_t>(totalCycles);
-+            if (remP <= 0)
++        auto canDirectCommitEdge = [&](const SuperNode &dst) -> bool {
++            if (hasEbit)
++                return false;
++            if (hasPendingQ)
 +            {
-+                e.movReg32MemDisp(R::EAX, R::RBP, kOffPendingPVal);
-+                e.movMemDispReg32(R::RBX, kStP, R::EAX);
-+                e.movMemDispImm8(R::RBP, kOffHasPendingP, 0u);
++                const int32_t remQ = qReadyT - static_cast<int32_t>(totalCycles);
++                if (remQ > 0 && (remQ > static_cast<int32_t>(dst.totalCycles) || remQ > static_cast<int32_t>(dst.firstQRead)))
++                    return false;
 +            }
-+            else if (cb.queueP)
++            if (hasPendingP)
 +            {
-+                e.vzeroupper();
-+                e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
-+                e.movssXmmMemDisp(1, R::RBP, kOffPendingPVal);
-+                e.movReg32Imm32(R::R8, static_cast<uint32_t>(remP));
-+                e.callAbs64(reinterpret_cast<uint64_t>(cb.queueP));
-+                e.movMemDispImm8(R::RBP, kOffHasPendingP, 0u);
-+                e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
-+                mayQueuePending = true;
++                const int32_t remP = pReadyT - static_cast<int32_t>(totalCycles);
++                if (remP > 0 && (remP > static_cast<int32_t>(dst.totalCycles) || remP > static_cast<int32_t>(dst.firstPRead)))
++                    return false;
 +            }
-+        }
-+        for (const auto &pc : pendingClip)
-+        {
-+            const int32_t rem = pc.readyT - static_cast<int32_t>(totalCycles);
-+            if (rem <= 0)
++            for (const auto &pc : pendingClip)
 +            {
-+                e.movReg32MemDisp(R::EAX, R::RSP, pc.stackOff);
-+                e.movMemDispReg32(R::RBX, kStClip, R::EAX);
++                const int32_t rem = pc.readyT - static_cast<int32_t>(totalCycles);
++                if (rem > 0 && (rem > static_cast<int32_t>(dst.totalCycles) || rem > static_cast<int32_t>(dst.firstClipRead)))
++                    return false;
 +            }
-+            else if (cb.queueClip)
++            for (const auto &pi : pendingVi)
 +            {
-+                e.vzeroupper();
-+                e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
-+                e.movReg32MemDisp(R::RDX, R::RSP, pc.stackOff);
-+                e.movReg32Imm32(R::R8, static_cast<uint32_t>(rem));
-+                e.callAbs64(reinterpret_cast<uint64_t>(cb.queueClip));
-+                e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
-+                mayQueuePending = true;
++                const int32_t rem = pi.readyT - static_cast<int32_t>(totalCycles);
++                if (rem > 0)
++                {
++                    const uint32_t firstUse = std::min<uint32_t>(dst.firstViRead[pi.reg], dst.firstViWrite[pi.reg]);
++                    if (rem > static_cast<int32_t>(dst.totalCycles) || rem > static_cast<int32_t>(firstUse))
++                        return false;
++                }
 +            }
-+        }
++            for (const auto &pv : pendingVf)
++            {
++                const int32_t rem = pv.readyT - static_cast<int32_t>(totalCycles);
++                if (rem > 0)
++                {
++                    if (rem > static_cast<int32_t>(dst.totalCycles))
++                        return false;
++                    for (uint32_t c = 0u; c < 4u; ++c)
++                    {
++                        if ((pv.lanes & (1u << (3u - c))) == 0u)
++                            continue;
++                        const uint32_t firstUse = std::min<uint32_t>(dst.firstVfRead[pv.reg][c], dst.firstVfWrite[pv.reg][c]);
++                        if (rem > static_cast<int32_t>(firstUse))
++                            return false;
++                    }
++                }
++            }
++            if (flagReadyT >= 0)
++            {
++                const int32_t rem = flagReadyT - static_cast<int32_t>(totalCycles);
++                if (rem > 0 && (rem > static_cast<int32_t>(dst.totalCycles) || rem > static_cast<int32_t>(dst.firstFlagRead)))
++                    return false;
++            }
++            return true;
++        };
 +
-+        // Flush/queue remaining VI
-+        for (const auto &pi : pendingVi)
-+        {
-+            const int32_t rem = pi.readyT - static_cast<int32_t>(totalCycles);
-+            if (rem <= 0)
++        auto emitFlushOrQueue = [&](bool directCommit) {
++            if (hasPendingQ)
 +            {
-+                e.movReg32MemDisp(R::EAX, R::RSP, pi.stackOff);
-+                e.movMemDispReg32(R::RBX, kStVi + static_cast<int32_t>(pi.reg) * 4, R::EAX);
++                e.movReg32MemDisp(R::EAX, R::RBP, kOffPendingQVal);
++                e.movMemDispReg32(R::RBX, kStQ, R::EAX);
++                e.movMemDispImm8(R::RBP, kOffHasPendingQ, 0u);
 +            }
-+            else if (cb.queueVi)
++            if (hasPendingP)
 +            {
-+                e.vzeroupper();
-+                e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
-+                e.movReg32Imm32(R::RDX, pi.reg);
-+                e.movReg32MemDisp(R::R8, R::RSP, pi.stackOff);
-+                e.movReg32Imm32(R::R9, static_cast<uint32_t>(rem));
-+                e.callAbs64(reinterpret_cast<uint64_t>(cb.queueVi));
-+                e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
-+                mayQueuePending = true;
++                const int32_t remP = pReadyT - static_cast<int32_t>(totalCycles);
++                if (remP <= 0 || directCommit)
++                {
++                    e.movReg32MemDisp(R::EAX, R::RBP, kOffPendingPVal);
++                    e.movMemDispReg32(R::RBX, kStP, R::EAX);
++                    e.movMemDispImm8(R::RBP, kOffHasPendingP, 0u);
++                }
++                else if (cb.queueP)
++                {
++                    e.vzeroupper();
++                    e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
++                    e.movssXmmMemDisp(1, R::RBP, kOffPendingPVal);
++                    e.movReg32Imm32(R::R8, static_cast<uint32_t>(remP));
++                    e.callAbs64(reinterpret_cast<uint64_t>(cb.queueP));
++                    e.movMemDispImm8(R::RBP, kOffHasPendingP, 0u);
++                    e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
++                }
 +            }
-+        }
-+        // Flush/queue remaining VF
-+        for (const auto &pv : pendingVf)
-+        {
-+            const int32_t rem = pv.readyT - static_cast<int32_t>(totalCycles);
-+            if (rem <= 0)
++            for (const auto &pc : pendingClip)
 +            {
-+                e.movupsXmmMemDisp(0, R::RSP, pv.stackOff);
-+                emitMaskedStoreXmmToMem(R::RBX, kStVf + static_cast<int32_t>(pv.reg) * 16, 0, pv.lanes);
++                const int32_t rem = pc.readyT - static_cast<int32_t>(totalCycles);
++                if (rem <= 0 || directCommit)
++                {
++                    e.movReg32MemDisp(R::EAX, R::RSP, pc.stackOff);
++                    e.movMemDispReg32(R::RBX, kStClip, R::EAX);
++                }
++                else if (cb.queueClip)
++                {
++                    e.vzeroupper();
++                    e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
++                    e.movReg32MemDisp(R::RDX, R::RSP, pc.stackOff);
++                    e.movReg32Imm32(R::R8, static_cast<uint32_t>(rem));
++                    e.callAbs64(reinterpret_cast<uint64_t>(cb.queueClip));
++                    e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
++                }
 +            }
-+            else if (cb.queueVf)
++            for (const auto &pi : pendingVi)
 +            {
-+                e.vzeroupper();
-+                e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
-+                e.movReg32Imm32(R::RDX, pv.reg);
-+                e.movReg32Imm32(R::R8, pv.lanes);
-+                e.leaReg64MemDisp(R::R9, R::RSP, pv.stackOff);
-+                // 5th arg rem on stack [rsp + 0x20]
-+                e.movMemDispImm32(R::RSP, 0x20, static_cast<uint32_t>(rem));
-+                e.callAbs64(reinterpret_cast<uint64_t>(cb.queueVf));
-+                e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
-+                mayQueuePending = true;
++                const int32_t rem = pi.readyT - static_cast<int32_t>(totalCycles);
++                if (rem <= 0 || directCommit)
++                {
++                    e.movReg32MemDisp(R::EAX, R::RSP, pi.stackOff);
++                    e.movMemDispReg32(R::RBX, kStVi + static_cast<int32_t>(pi.reg) * 4, R::EAX);
++                }
++                else if (cb.queueVi)
++                {
++                    e.vzeroupper();
++                    e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
++                    e.movReg32Imm32(R::RDX, pi.reg);
++                    e.movReg32MemDisp(R::R8, R::RSP, pi.stackOff);
++                    e.movReg32Imm32(R::R9, static_cast<uint32_t>(rem));
++                    e.callAbs64(reinterpret_cast<uint64_t>(cb.queueVi));
++                    e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
++                }
 +            }
-+        }
++            for (const auto &pv : pendingVf)
++            {
++                const int32_t rem = pv.readyT - static_cast<int32_t>(totalCycles);
++                if (rem <= 0 || directCommit)
++                {
++                    e.movupsXmmMemDisp(0, R::RSP, pv.stackOff);
++                    emitMaskedStoreXmmToMem(R::RBX, kStVf + static_cast<int32_t>(pv.reg) * 16, 0, pv.lanes);
++                }
++                else if (cb.queueVf)
++                {
++                    e.vzeroupper();
++                    e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
++                    e.movReg32Imm32(R::RDX, pv.reg);
++                    e.movReg32Imm32(R::R8, pv.lanes);
++                    e.leaReg64MemDisp(R::R9, R::RSP, pv.stackOff);
++                    e.movMemDispImm32(R::RSP, 0x20, static_cast<uint32_t>(rem));
++                    e.callAbs64(reinterpret_cast<uint64_t>(cb.queueVf));
++                    e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
++                }
++            }
++            if (flagReadyT >= 0)
++            {
++                const int32_t rem = flagReadyT - static_cast<int32_t>(totalCycles);
++                if (rem <= 0 || directCommit)
++                {
++                    e.movReg32MemDisp(R::EAX, R::RBP, kOffLastMac);
++                    e.movMemDispReg32(R::RBX, kStMac, R::EAX);
++                    e.movReg32MemDisp(R::EAX, R::RBP, kOffLastStatus);
++                    e.andReg32Imm32(R::EAX, 0xFu);
++                    e.movReg32MemDisp(R::ECX, R::RBP, kOffSticky);
++                    e.orReg32Reg32(R::ECX, R::R15);
++                    e.orReg32Reg32(R::EAX, R::ECX);
++                    e.movReg32MemDisp(R::ECX, R::RBX, kStStatus);
++                    e.andReg32Imm32(R::ECX, 0xFF0u);
++                    e.orReg32Reg32(R::EAX, R::ECX);
++                    e.movMemDispReg32(R::RBX, kStStatus, R::EAX);
++                }
++                else if (cb.queueFlags)
++                {
++                    e.movReg32MemDisp(R::EAX, R::RBX, kStStatus);
++                    e.movReg32MemDisp(R::ECX, R::RBP, kOffSticky);
++                    e.orReg32Reg32(R::ECX, R::R15);
++                    e.orReg32Reg32(R::EAX, R::ECX);
++                    e.movMemDispReg32(R::RBX, kStStatus, R::EAX);
 +
-+        // Commit/queue flags
-+        if (flagReadyT >= 0)
-+        {
-+            const int32_t rem = flagReadyT - static_cast<int32_t>(totalCycles);
-+            if (rem <= 0)
++                    e.vzeroupper();
++                    e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
++                    e.movReg32MemDisp(R::RDX, R::RBP, kOffLastMac);
++                    e.movReg32MemDisp(R::R8, R::RBP, kOffLastStatus);
++                    e.movReg32MemDisp(R::R9, R::RBP, kOffLastExtra);
++                    e.movMemDispImm32(R::RSP, 0x20, static_cast<uint32_t>(rem));
++                    e.callAbs64(reinterpret_cast<uint64_t>(cb.queueFlags));
++                    e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
++                }
++            }
++            else
 +            {
-+                // Apply lastMac, lastStatus, stickyStatus to state
-+                e.movReg32MemDisp(R::EAX, R::RBP, kOffLastMac);
-+                e.movMemDispReg32(R::RBX, kStMac, R::EAX);
-+                e.movReg32MemDisp(R::EAX, R::RBP, kOffLastStatus);
-+                e.andReg32Imm32(R::EAX, 0xFu);
 +                e.movReg32MemDisp(R::ECX, R::RBP, kOffSticky);
 +                e.orReg32Reg32(R::ECX, R::R15);
-+                e.orReg32Reg32(R::EAX, R::ECX);
-+                e.movReg32MemDisp(R::ECX, R::RBX, kStStatus);
-+                e.andReg32Imm32(R::ECX, 0xFF0u);
-+                e.orReg32Reg32(R::EAX, R::ECX);
-+                e.movMemDispReg32(R::RBX, kStStatus, R::EAX);
-+            }
-+            else if (cb.queueFlags)
-+            {
-+                // Apply stickyStatus to state->status, then queue lastMac/lastStatus
++                e.testReg32Reg32(R::ECX, R::ECX);
++                auto skipSt = e.jccRel32Placeholder(X64Emitter::CC_E);
 +                e.movReg32MemDisp(R::EAX, R::RBX, kStStatus);
-+                e.movReg32MemDisp(R::ECX, R::RBP, kOffSticky);
-+                e.orReg32Reg32(R::ECX, R::R15);
 +                e.orReg32Reg32(R::EAX, R::ECX);
 +                e.movMemDispReg32(R::RBX, kStStatus, R::EAX);
-+
-+                e.vzeroupper();
-+                e.movReg64MemDisp(R::RCX, R::RBP, kOffInterp);
-+                e.movReg32MemDisp(R::RDX, R::RBP, kOffLastMac);
-+                e.movReg32MemDisp(R::R8, R::RBP, kOffLastStatus);
-+                e.movReg32MemDisp(R::R9, R::RBP, kOffLastExtra);
-+                e.movMemDispImm32(R::RSP, 0x20, static_cast<uint32_t>(rem));
-+                e.callAbs64(reinterpret_cast<uint64_t>(cb.queueFlags));
-+                e.movMemDispImm8(R::RBP, kOffHasPending, 1u);
-+                mayQueuePending = true;
++                e.patchRel32(skipSt);
 +            }
-+        }
-+        else
-+        {
-+            // No lastFmac, only intermediate stickyStatus possible
-+            e.movReg32MemDisp(R::ECX, R::RBP, kOffSticky);
-+            e.orReg32Reg32(R::ECX, R::R15);
-+            e.testReg32Reg32(R::ECX, R::ECX);
-+            auto skipSt = e.jccRel32Placeholder(X64Emitter::CC_E);
-+            e.movReg32MemDisp(R::EAX, R::RBX, kStStatus);
-+            e.orReg32Reg32(R::EAX, R::ECX);
-+            e.movMemDispReg32(R::RBX, kStStatus, R::EAX);
-+            e.patchRel32(skipSt);
-+        }
++            // Restore hardwired VF0 & VI0
++            e.movMemDispImm32(R::RBX, kStVf + 0, 0u);
++            e.movMemDispImm32(R::RBX, kStVf + 4, 0u);
++            e.movMemDispImm32(R::RBX, kStVf + 8, 0u);
++            e.movMemDispImm32(R::RBX, kStVf + 12, 0x3F800000u);
++            e.movMemDispImm32(R::RBX, kStVi + 0, 0u);
++        };
 +
-+        // Next PC
-+        const uint32_t fallthroughPc = (pairs.back().pc + 8u) & 0x3FFFu;
-+        if (hasAnyBranch)
++        auto emitEdgeExit = [&](bool isTaken, uint32_t staticTargetPc, bool useRuntimeTarget) {
++            const int32_t targetIdx = (!useRuntimeTarget && !hasEbit) ? findNodeIdx(staticTargetPc) : -1;
++            if (targetIdx >= 0 && canDirectCommitEdge(nodes[static_cast<size_t>(targetIdx)]))
++            {
++                emitFlushOrQueue(true);
++                if (isTaken)
++                    e.movMemDispImm32(R::RBX, kStBranchTarget, staticTargetPc);
++                e.movReg64MemDisp(R::RAX, R::RBP, kOffCycle);
++                e.addReg64Imm32(R::RAX, static_cast<int32_t>(nodes[static_cast<size_t>(targetIdx)].totalCycles));
++                e.cmpReg64Reg64(R::RAX, R::R14);
++                auto overBudget = e.jccRel32Placeholder(X64Emitter::CC_G);
++                if (static_cast<size_t>(targetIdx) <= nodeIdx)
++                    e.jmpRel32Target(nodeEntries[static_cast<size_t>(targetIdx)]);
++                else
++                    forwardJumps.push_back({e.jmpRel32Placeholder(), static_cast<size_t>(targetIdx)});
++                e.patchRel32(overBudget);
++                e.movMemDispImm32(R::RBP, kOffExitPc, staticTargetPc);
++                e.movMemDispImm32(R::RBX, kStPc, staticTargetPc);
++                epilogueJumps.push_back(e.jmpRel32Placeholder());
++                return;
++            }
++            emitFlushOrQueue(false);
++            if (useRuntimeTarget)
++            {
++                e.movReg32MemDisp(R::EAX, R::RSP, kStackBranchTarget);
++                e.movMemDispReg32(R::RBX, kStBranchTarget, R::EAX);
++                e.movMemDispReg32(R::RBP, kOffExitPc, R::EAX);
++                e.movMemDispReg32(R::RBX, kStPc, R::EAX);
++            }
++            else
++            {
++                if (isTaken)
++                    e.movMemDispImm32(R::RBX, kStBranchTarget, staticTargetPc);
++                e.movMemDispImm32(R::RBP, kOffExitPc, staticTargetPc);
++                e.movMemDispImm32(R::RBX, kStPc, staticTargetPc);
++            }
++            epilogueJumps.push_back(e.jmpRel32Placeholder());
++        };
++
++        const uint32_t fallthroughPc = curNode.fallthroughPc;
++        if (hasAnyBranch && curNode.hasCondBranch)
 +        {
 +            e.movReg32MemDisp(R::EAX, R::RSP, kStackBranchTaken);
 +            e.testReg32Reg32(R::EAX, R::EAX);
-+            auto notBr = e.jccRel32Placeholder(X64Emitter::CC_E);
-+            e.movReg32MemDisp(R::EAX, R::RSP, kStackBranchTarget);
-+            e.movMemDispReg32(R::RBX, kStBranchTarget, R::EAX);
-+            auto donePc = e.jmpRel32Placeholder();
-+            e.patchRel32(notBr);
-+            e.movReg32Imm32(R::EAX, fallthroughPc);
-+            e.patchRel32(donePc);
-+            e.movMemDispReg32(R::RBP, kOffExitPc, R::EAX);
-+            e.movMemDispReg32(R::RBX, kStPc, R::EAX);
++            auto notTaken = e.jccRel32Placeholder(X64Emitter::CC_E);
++            emitEdgeExit(true, curNode.takenPc, false);
++            e.patchRel32(notTaken);
++            emitEdgeExit(false, fallthroughPc, false);
++        }
++        else if (hasAnyBranch)
++        {
++            emitEdgeExit(true, curNode.takenPc, curNode.hasIndirectBranch);
 +        }
 +        else
 +        {
-+            e.movMemDispImm32(R::RBP, kOffExitPc, fallthroughPc);
-+            e.movMemDispImm32(R::RBX, kStPc, fallthroughPc);
++            emitEdgeExit(false, fallthroughPc, false);
 +        }
++        } // end for nodeIdx
 +
-+        // Restore hardwired VF0 & VI0
-+        e.movMemDispImm32(R::RBX, kStVf + 0, 0u);
-+        e.movMemDispImm32(R::RBX, kStVf + 4, 0u);
-+        e.movMemDispImm32(R::RBX, kStVf + 8, 0u);
-+        e.movMemDispImm32(R::RBX, kStVf + 12, 0x3F800000u);
-+        e.movMemDispImm32(R::RBX, kStVi + 0, 0u);
-+
-+        // Self-loop fast path: jump directly to selfLoopEntry without returning to C++/chain runner
-+        if (!hasEbit && !mayQueuePending && (hasAnyBranch || fallthroughPc == startPc))
-+        {
-+            e.movReg32MemDisp(R::EAX, R::RBP, kOffExitPc);
-+            e.cmpReg32Imm32(R::EAX, startPc);
-+            auto notSelf = e.jccRel32Placeholder(X64Emitter::CC_NE);
-+            e.movReg64MemDisp(R::RAX, R::RBP, kOffCycle);
-+            e.addReg64Imm32(R::RAX, static_cast<int32_t>(totalCycles));
-+            e.cmpReg64Reg64(R::RAX, R::R14);
-+            auto overBudget = e.jccRel32Placeholder(X64Emitter::CC_G);
-+            e.jmpRel32Target(selfLoopEntry);
-+            e.patchRel32(notSelf);
-+            e.patchRel32(overBudget);
-+        }
++        for (const auto &fj : forwardJumps)
++            e.patchRel32To(fj.first, nodeEntries[fj.second]);
++        for (size_t ej : epilogueJumps)
++            e.patchRel32(ej);
 +
 +        // Epilogue
 +        e.vzeroupper();
@@ -4258,8 +4591,6 @@ index 0000000..79ff2c8
 +        }
 +        pool.commit(e.size());
 +        outBlock.fn = reinterpret_cast<JitBlockFn>(buf);
-+        outBlock.cycles = totalCycles;
-+        outBlock.pairCount = static_cast<uint32_t>(pairs.size());
 +        outBlock.valid = true;
 +        return true;
 +    }
