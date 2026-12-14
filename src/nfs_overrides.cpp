@@ -2893,7 +2893,7 @@ void updateNfsPadData(uint8_t *rdram) {
   // Auto-pulse START and CROSS only during automated benchmark/auto-input runs.
   static const bool s_autoInput = [] {
     const char *v1 = std::getenv("NFSMW_AUTO_INPUT");
-    const char *v2 = std::getenv("NFSMW_MAIN_MENU_BENCHMARK");
+    const char *v2 = std::getenv("NFSMW_BENCH_MAIN_MENU");
     return (v1 && v1[0] == '1') || (v2 && v2[0] == '1');
   }();
   if (s_autoInput && !g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 180u &&
