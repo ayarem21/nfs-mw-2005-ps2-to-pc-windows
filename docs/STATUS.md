@@ -13,6 +13,17 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Нативні `bMemSet` (`0x0015E070`) та `bMemZero` (`0x002A98B0`)
+
+**Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T123428Z-2a5c1ae9`) та `[perf:ee-loop]`.**
+
+- **Зміни ([`nfs_overrides.cpp`](../src/nfs_overrides.cpp), [`known_stubs.md`](known_stubs.md)):**
+  - `0x0015E070` (`bMemSet`): нативний `std::memset` у межах RDRAM без `eeCheckpointDue()`.
+  - `0x002A98B0` (`bMemZero`): маршрутизація tail-jump у `override_sub_0015E070` із `val=0`.
+- **Перевірка (`EXE SHA: aebca7e78187d609a1062d73a8397f2985a07189e8476f8f9c1a9a092fcbae39`):**
+  - `0x0015E100` повністю зник із `[perf:ee-loop]`; сумарна частота чекпойнтів `eeCheckpointDue()` (`chks`) знизилася до **`233k–270k/с`** (проти `348k–401k/с` до EE-оверрайдів).
+  - `MainMenuBenchmark` 22 с ([20261214T123428Z-2a5c1ae9](../logs/runs/20261214T123428Z-2a5c1ae9/summary.md)): **`12.751 ID/с`** (`p50=13.0`, `p95=13.906`, `p99=13.981`, `58 змін пікселів`, `115` нових ID, `0` пропущених, `VU1 = 5533.1 мс / 9.030 с` ≈ `612.7 мс/с`, `error=0`).
+
 ## [2026-12-14] Нативні `0x001F30B8` + `eModel::AttachReplacementTextureTable` (`0x001F3490`)
 
 **Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T122945Z-d908bfb5`, `20261214T123153Z-56401170`) та `[perf:ee-loop]`.**

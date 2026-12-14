@@ -70,6 +70,8 @@ void sub_001F35D8_0x1f35d8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_0015DF60_0x15df60(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
+void sub_0015E070_0x15e070(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
 void sub_004A8558_0x4a8558(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_002DC658_0x2dc658(uint8_t *rdram, R5900Context *ctx,
@@ -9993,6 +9995,35 @@ void override_sub_0015DF60(uint8_t *rdram, R5900Context *ctx,
   ::sub_0015DF60_0x15df60(rdram, ctx, runtime);
 }
 
+// 0x0015E070: bMemSet(dst, val, size)
+void override_sub_0015E070(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t dstAddr = getRegU32(ctx, 4);
+  const int val = static_cast<int>(getRegU32(ctx, 5) & 0xFFu);
+  const int32_t size = static_cast<int32_t>(getRegU32(ctx, 6));
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (size <= 0) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t uSize = static_cast<uint32_t>(size);
+  if (isValidGuestPtr(dstAddr) && getGuestMaxRemainingBytes(dstAddr) >= uSize) {
+    std::memset(getGuestPtr(rdram, dstAddr), val, uSize);
+    ctx->pc = ra;
+    return;
+  }
+  ctx->pc = 0x0015E070u;
+  ::sub_0015E070_0x15e070(rdram, ctx, runtime);
+}
+
+// 0x002A98B0: bMemZero(dst, size)
+void override_sub_002A98B0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  SET_GPR_U64(ctx, 6, getRegU32(ctx, 5));
+  SET_GPR_U64(ctx, 5, 0u);
+  override_sub_0015E070(rdram, ctx, runtime);
+}
+
 // 0x001F30B8: Replacement texture table registration (182-slot table at 0x00551B28)
 void override_sub_001F30B8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
@@ -11090,6 +11121,8 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x0015DF60u, override_sub_0015DF60);
   runtime.registerFunction(0x001F30B8u, override_sub_001F30B8);
   runtime.registerFunction(0x001F3490u, override_sub_001F3490);
+  runtime.registerFunction(0x0015E070u, override_sub_0015E070);
+  runtime.registerFunction(0x002A98B0u, override_sub_002A98B0);
 }
 } // namespace nfsmw
 
