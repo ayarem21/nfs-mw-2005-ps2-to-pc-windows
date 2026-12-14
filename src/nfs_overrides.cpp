@@ -2890,14 +2890,17 @@ void updateNfsPadData(uint8_t *rdram) {
 
   ++g_nfsPadFrameCounter;
 
-  // Auto-pulse START and CROSS during automated benchmark/headless runs
-  // After frame 180 (~3 seconds), pulse START to skip intro logos & advance
-  // past splash
-  if (!g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 180u &&
+  // Auto-pulse START and CROSS only during automated benchmark/auto-input runs.
+  static const bool s_autoInput = [] {
+    const char *v1 = std::getenv("NFSMW_AUTO_INPUT");
+    const char *v2 = std::getenv("NFSMW_MAIN_MENU_BENCHMARK");
+    return (v1 && v1[0] == '1') || (v2 && v2[0] == '1');
+  }();
+  if (s_autoInput && !g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 180u &&
       (g_nfsPadFrameCounter % 120u) < 40u) {
     btn &= ~(1u << 3); // Pulse Start
   }
-  if (!g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 360u &&
+  if (s_autoInput && !g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 360u &&
       ((g_nfsPadFrameCounter + 60u) % 120u) < 40u) {
     btn &= ~(1u << 14); // Pulse Cross
   }
