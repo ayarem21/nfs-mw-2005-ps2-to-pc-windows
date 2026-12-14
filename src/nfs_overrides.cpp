@@ -10,6 +10,7 @@
 #include "ps2_stubs.h"
 #include "runtime/ps2_memory.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -3095,6 +3096,8 @@ void override_sub_004947E0(uint8_t *rdram, R5900Context *ctx,
   ::sub_004947E0_0x4947e0(rdram, ctx, runtime);
 }
 
+extern "C" std::atomic<uint64_t> g_ps2EngineFrameCount;
+
 // 0x002088A8: GS VSync wait and display frame buffer flip
 void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
@@ -3112,6 +3115,7 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
   // NFSMW-Port (R1): frame publication must not depend on NFSMW_PERF.
   if (callerRa == 0x0020DB04u) {
     runtime->gs().submitDisplayFlip(true, applyDisplay);
+    g_ps2EngineFrameCount.fetch_add(1, std::memory_order_relaxed);
   } else {
     applyDisplay();
   }
@@ -9845,6 +9849,29 @@ void override_sub_00162B68(uint8_t *rdram, R5900Context *ctx,
   ctx->pc = ra;
 }
 
+// 0x00162C20: bStrCpy (dst = a0, src = a1, returns dst)
+void override_sub_00162C20(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t dstAddr = getRegU32(ctx, 4);
+  const uint32_t srcAddr = getRegU32(ctx, 5);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (isValidGuestPtr(dstAddr) && isValidGuestPtr(srcAddr)) {
+    char *dst = reinterpret_cast<char *>(getGuestPtr(rdram, dstAddr));
+    const char *src = reinterpret_cast<const char *>(getGuestPtr(rdram, srcAddr));
+    const size_t maxDst = getGuestMaxRemainingBytes(dstAddr);
+    const size_t maxSrc = getGuestMaxRemainingBytes(srcAddr);
+    const size_t limit = (maxDst < maxSrc) ? maxDst : maxSrc;
+    if (limit > 0u) {
+      const size_t len = strnlen(src, limit - 1u);
+      std::memcpy(dst, src, len);
+      dst[len] = '\0';
+    }
+  }
+  setReturnU32(ctx, dstAddr);
+  ctx->pc = ra;
+}
+
 // 0x001FA728: GetTextureInfo fast-path (256-slot direct cache at 0x005521D0)
 void override_sub_001FA728(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
@@ -10765,6 +10792,7 @@ void applyNfsOverrides(PS2Runtime &runtime) {
 
   // Bob Jenkins string hashing overrides
   runtime.registerFunction(0x00162B68u, override_sub_00162B68);
+  runtime.registerFunction(0x00162C20u, override_sub_00162C20);
   runtime.registerFunction(0x002A6358u, override_bStringHash);
   runtime.registerFunction(0x00154FA8u, override_bStringHash);
   runtime.registerFunction(0x002A60D0u, override_bStringHash32_raw);

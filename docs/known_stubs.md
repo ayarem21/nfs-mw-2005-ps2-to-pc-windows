@@ -234,6 +234,10 @@
 4. **stub_null_call** — ніколи не прибирати poison-pointer stubs (вони захищають від MSVC heap corruption при `free()`).
 5. **override_strcmp / Sony newlib** — не чіпати `0x004A73C8`, `0x004A6AD8` без аудиту InputMapping.
 
+## Аудит 2026-12-14
+
+Додано нативний string-override `0x00162C20` (`override_sub_00162C20`, `bStrCpy`).
+
 ## Аудит 2026-12-04
 
 Overrides не додано й не видалено. GS wrappers перевірено за рядками 3073–3190 і registrations 10582–10594. PERF-залежний flip та ручні VBlank writers лишаються завданнями [R1/R8](ROADMAP.md). Решта цього історичного реєстру не є повним повторним аудитом усіх registrations.

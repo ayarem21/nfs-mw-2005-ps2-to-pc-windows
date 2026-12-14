@@ -13,6 +13,23 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Оптимізація VU1 JIT чейну (`resolvePending`, inline AVX2 `CLIP`, `flushPipelines`), нативний `bStrCpy` і FPS HUD (**`18.433 ID/с`**, `p99=19.9`)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T135031Z-f19851fa`, `20261214T135102Z-a5622ca1`, `20261214T135705Z-4acb768b`, `20261214T140019Z-7987361b`, `20261214T140321Z-ecdc8050`, `20261214T140651Z-d0eaa141`), юніт-тести `PS2VU1`.**
+
+- **VU1 JIT та рантайм (`ps2_vu1_core.cpp`, `ps2_vu1_jit.h`, `r0a-source-audit`):**
+  - `compileChainRunner` + `cb.resolvePending`: усунуто ~228k–246k/с зайвих виходів із `s_vu1ChainFn` у `VU1Interpreter::run()` (`hits = 54,996` при `mscal = 54,391`, `interp = 0`).
+  - `VU1Interpreter::run()`: замінено занулення стекового `VU1State replayInState{}` (~1 КБ на кожен `MSCAL`) та `JitContext jitCtx{}` (176 Б, 305k/с) на ліниву алокацію та явну ініціалізацію полів; додано `early-out` у `s_prepareJitBlock` для `m_vfWritePipeline`, `m_viWritePipeline`, `m_flagPipeline`.
+  - `flushPipelines()`: замінено поцикловий `while (pipelinesPending()) advanceOneCycle()` на пакетний `XGKICK`-прогін за розміром GIF-тега.
+  - `CLIP` у `ps2_vu1_jit.h`: замінено 1.65M/с C++ викликів `cb.evalClip` (+ `vzeroupper()`) на inline AVX2 (`vpshufd` + `vpxor` + `vpcmpgtd` + `vmovmskps`).
+- **Нативний EE (`nfs_overrides.cpp`) та FPS HUD (`ps2_debug_panel.cpp`):**
+  - Зареєстровано `override_sub_00162C20` (`bStrCpy`, `0x00162C20`) через `strnlen` + `std::memcpy` у межах RDRAM.
+  - Додано компактний діагностичний FPS HUD у правий верхній кут (`FPS: <ігровий> (<мс>) | Pres: <покази>`, перемикання на `F2`, `NFSMW_FPS_HUD=0` для вимкнення) через `extern "C" g_ps2EngineFrameCount` у `eDisplayFrame` (`0x0020DB04`).
+- **Перевірка (`EXE SHA: e54c9a3cdcab84351c3232356cbdbc27d085e47362343e5195e0602b1b3c6943`):**
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій після `resolvePending`, `flushPipelines` і inline `CLIP`).
+  - Чистий `MainMenuBenchmark` 22 с ([20261214T140651Z-d0eaa141](../logs/runs/20261214T140651Z-d0eaa141/summary.md)): **`18.433 ID/с`** (`p50=18.962`, **`p95=19.5`**, **`p99=19.9`**, `101` зміна пікселів, `203` нових ID за `11.013 с`, `0` пропущених ID, **`EE frame = 211` ітерацій** за `11.300 с`, `VU1 = 5622.96 мс / 10.020 с`, `error=0`).
+  - Наступні резерви для виходу на 25–30+ FPS: у EE — `epRenderStripsLit` (`0x002092C0`), `ActionQueue::IO_UpdateFromDevice` (`0x002FFDE8`) / `FetchCurrentValues` (`0x002FFBC0`), `eRenderTarget::UpdateGifTagsOLD` (`0x001FEBC8`); у VU1 — оптимізація 642k/с `advanceXg`, `compileBlock` (`~791/с`, 30 мс/с) та зменшення 228k/с викликів `resolvePending`.
+
 ## [2026-12-14] Закриття VU1 fallback'ів (`fallbacks=0`, **`17.191 ID/с`**, `p99=18.891`) + експеримент `NFSMW_ASYNC_VU1`
 
 **Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T131949Z-e3c747d1`, `20261214T132620Z-2c2f14fc`, `20261214T132754Z-d1e0b014`), профіль `NFSMW_VU1_JIT_PROF=1` та юніт-тести `PS2VU1`.**
