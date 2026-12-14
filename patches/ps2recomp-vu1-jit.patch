@@ -11,7 +11,7 @@ index 9a8a8e4..e733d6d 100644
  
  #endif
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index bdfaeed..143db9b 100644
+index bdfaeed..5bee84f 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -3,6 +3,7 @@
@@ -45,7 +45,9 @@ index bdfaeed..143db9b 100644
          const uint32_t qwordOffset = m_xgkick.copiedBytes;
 -        for (uint32_t i = 0; i < 16u; ++i)
 +        if (m_xgkick.currentTagEnd > qwordOffset)
-+        {
+         {
+-            const uint32_t source = (m_xgkick.sourceAddress + m_xgkick.copiedBytes + i) % m_activeVuDataSize;
+-            m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
 +            const uint32_t maxBytesByCredit = (m_xgkick.cycleCredit >> 1) * 16u;
 +            const uint32_t remTagBytes = m_xgkick.currentTagEnd - qwordOffset;
 +            const uint32_t copyBytes = std::min(maxBytesByCredit, remTagBytes);
@@ -106,9 +108,7 @@ index bdfaeed..143db9b 100644
 +            }
 +        }
 +        else
-         {
--            const uint32_t source = (m_xgkick.sourceAddress + m_xgkick.copiedBytes + i) % m_activeVuDataSize;
--            m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
++        {
 +            for (uint32_t i = 0; i < 16u; ++i)
 +            {
 +                const uint32_t source = (m_xgkick.sourceAddress + qwordOffset + i) % m_activeVuDataSize;
@@ -642,7 +642,7 @@ index bdfaeed..143db9b 100644
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
      uint16_t traceRing[32]{};
-@@ -3073,9 +3426,704 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3073,9 +3426,634 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          const char *v = std::getenv("NFSMW_VU1_HOT_BLOCKS");
          return v == nullptr || v[0] != '0';
      }();
@@ -1037,9 +1037,6 @@ index bdfaeed..143db9b 100644
 +                (!m_activeFlagCount || jb.firstFlagRead >= 4u))
 +            {
 +                bool vfReadyOk = true;
-+                int extVfIdx = -1;
-+                int extViIdx = -1;
-+                uint32_t extStallVal = 0u;
 +                if (m_activeVfWriteCount != 0u || m_activeViWriteCount != 0u || m_fdiv.valid)
 +                {
 +                    uint64_t stallTarget = m_cycle;
@@ -1067,9 +1064,8 @@ index bdfaeed..143db9b 100644
 +                    }
 +                    if (stallTarget > m_cycle && stallTarget + jb.cycles <= budgetEnd)
 +                        advanceTo(stallTarget);
-+                    for (size_t i = 0; i < m_vfWritePipeline.size(); ++i)
++                    for (const PendingVfWrite &w : m_vfWritePipeline)
 +                    {
-+                        const PendingVfWrite &w = m_vfWritePipeline[i];
 +                        if (!w.valid)
 +                            continue;
 +                        for (uint32_t c = 0u; c < 4u; ++c)
@@ -1077,22 +1073,10 @@ index bdfaeed..143db9b 100644
 +                            if ((w.laneMask & laneForComponent(c)) == 0u)
 +                                continue;
 +                            const uint32_t firstUse = std::min<uint32_t>(jb.firstVfRead[w.reg][c], jb.firstVfWrite[w.reg][c]);
-+                            const uint64_t needCycle = m_cycle + std::min<uint32_t>(firstUse, jb.minExitCycles);
-+                            if (w.readyCycle > needCycle)
++                            if (w.readyCycle > m_cycle + firstUse || w.readyCycle > m_cycle + jb.minExitCycles)
 +                            {
-+                                const uint64_t stallNeeded = w.readyCycle - needCycle;
-+                                if (jb.canExtPending && firstUse >= 1u && stallNeeded <= 16u &&
-+                                    (extVfIdx == static_cast<int>(i) || (extVfIdx < 0 && extViIdx < 0)))
-+                                {
-+                                    extVfIdx = static_cast<int>(i);
-+                                    if (stallNeeded > extStallVal)
-+                                        extStallVal = static_cast<uint32_t>(stallNeeded);
-+                                }
-+                                else
-+                                {
-+                                    vfReadyOk = false;
-+                                    break;
-+                                }
++                                vfReadyOk = false;
++                                break;
 +                            }
 +                        }
 +                        if (!vfReadyOk)
@@ -1100,83 +1084,29 @@ index bdfaeed..143db9b 100644
 +                    }
 +                    if (vfReadyOk)
 +                    {
-+                        for (size_t i = 0; i < m_viWritePipeline.size(); ++i)
++                        for (const PendingViWrite &w : m_viWritePipeline)
 +                        {
-+                            const PendingViWrite &w = m_viWritePipeline[i];
 +                            if (!w.valid)
 +                                continue;
 +                            const uint32_t firstUse = std::min<uint32_t>(jb.firstViRead[w.reg], jb.firstViWrite[w.reg]);
-+                            const uint64_t needCycle = m_cycle + std::min<uint32_t>(firstUse, jb.minExitCycles);
-+                            if (w.readyCycle > needCycle)
++                            if (w.readyCycle > m_cycle + firstUse || w.readyCycle > m_cycle + jb.minExitCycles)
 +                            {
-+                                const uint64_t stallNeeded = w.readyCycle - needCycle;
-+                                if (jb.canExtPending && firstUse >= 1u && stallNeeded <= 16u &&
-+                                    extVfIdx < 0 && extViIdx < 0)
-+                                {
-+                                    extViIdx = static_cast<int>(i);
-+                                    extStallVal = static_cast<uint32_t>(stallNeeded);
-+                                }
-+                                else
-+                                {
-+                                    vfReadyOk = false;
-+                                    break;
-+                                }
++                                vfReadyOk = false;
++                                break;
 +                            }
 +                        }
 +                    }
 +                    if (vfReadyOk && m_fdiv.valid && m_fdiv.readyCycle > m_cycle + jb.firstQRead)
 +                        vfReadyOk = false;
 +                }
-+                if (vfReadyOk && m_cycle + jb.cycles + extStallVal <= budgetEnd)
++                if (vfReadyOk && m_cycle + jb.cycles <= budgetEnd)
 +                {
-+                    vu1_jit::JitContext jitCtx{};
-+                    if (extVfIdx >= 0)
-+                    {
-+                        const PendingVfWrite &ew = m_vfWritePipeline[static_cast<size_t>(extVfIdx)];
-+                        uint8_t activeLanes = 0u;
-+                        for (uint32_t c = 0u; c < 4u; ++c)
-+                        {
-+                            if ((ew.laneMask & laneForComponent(c)) != 0u &&
-+                                m_vfLatestWrite[ew.reg][c] == ew.sequence)
-+                            {
-+                                activeLanes |= laneForComponent(c);
-+                                jitCtx.extVfVal[c] = ew.value[c];
-+                            }
-+                        }
-+                        if (activeLanes != 0u)
-+                        {
-+                            jitCtx.hasExtPending = 1u;
-+                            jitCtx.extIsVi = 0u;
-+                            jitCtx.extReg = static_cast<uint8_t>(ew.reg);
-+                            jitCtx.extLanes = activeLanes;
-+                            jitCtx.extStall = static_cast<uint8_t>(extStallVal);
-+                        }
-+                    }
-+                    else if (extViIdx >= 0)
-+                    {
-+                        const PendingViWrite &ew = m_viWritePipeline[static_cast<size_t>(extViIdx)];
-+                        if (m_viLatestWrite[ew.reg] == ew.sequence)
-+                        {
-+                            jitCtx.hasExtPending = 1u;
-+                            jitCtx.extIsVi = 1u;
-+                            jitCtx.extReg = static_cast<uint8_t>(ew.reg);
-+                            jitCtx.extStall = static_cast<uint8_t>(extStallVal);
-+                            jitCtx.extViVal = static_cast<int16_t>(ew.value);
-+                        }
-+                    }
-+
 +                    if (m_activeVfWriteCount != 0u)
 +                    {
-+                        for (size_t i = 0; i < m_vfWritePipeline.size(); ++i)
++                        for (PendingVfWrite &w : m_vfWritePipeline)
 +                        {
-+                            PendingVfWrite &w = m_vfWritePipeline[i];
 +                            if (!w.valid)
 +                                continue;
-+                            if (static_cast<int>(i) == extVfIdx)
-+                            {
-+                                w = {};
-+                                continue;
-+                            }
 +                            for (uint32_t c = 0; c < 4u; ++c)
 +                            {
 +                                if ((w.laneMask & laneForComponent(c)) != 0u &&
@@ -1191,12 +1121,11 @@ index bdfaeed..143db9b 100644
 +                    }
 +                    if (m_activeViWriteCount != 0u)
 +                    {
-+                        for (size_t i = 0; i < m_viWritePipeline.size(); ++i)
++                        for (PendingViWrite &w : m_viWritePipeline)
 +                        {
-+                            PendingViWrite &w = m_viWritePipeline[i];
 +                            if (!w.valid)
 +                                continue;
-+                            if (static_cast<int>(i) != extViIdx && m_viLatestWrite[w.reg] == w.sequence)
++                            if (m_viLatestWrite[w.reg] == w.sequence)
 +                                m_state.vi[w.reg] = static_cast<int16_t>(w.value);
 +                            w = {};
 +                        }
@@ -1221,6 +1150,7 @@ index bdfaeed..143db9b 100644
 +                    }
 +                    m_maxPendingReadyCycle = 0u;
 +
++                    vu1_jit::JitContext jitCtx{};
 +                    jitCtx.state = &m_state;
 +                    jitCtx.vuData = vuData;
 +                    jitCtx.dataMask = dataSize - 1u;
@@ -1347,7 +1277,7 @@ index bdfaeed..143db9b 100644
          const bool hotEnabled = hotBlocksEnabled && m_hotBlockEnabled && s_vu1Prof.hotBlocksEnv && !capture && !profilePairs;
          if (hotEnabled)
          {
-@@ -3316,20 +4364,30 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3316,20 +4294,30 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                      progressXgkick();
                              };
  
@@ -1384,7 +1314,7 @@ index bdfaeed..143db9b 100644
                              ftoi0(10, 10);
                              ftoi0(11, 11);
                              ftoi0(12, 12);
-@@ -3339,40 +4397,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3339,40 +4327,40 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lq(20, 9, 0);
                              lq(21, 9, 2);
                              lq(22, 9, 3);
@@ -1441,7 +1371,7 @@ index bdfaeed..143db9b 100644
                              maxBc(13, 13, vf[0][0]);
                              maxBc(14, 14, vf[0][0]);
                              maxBc(15, 15, vf[0][0]);
-@@ -3383,10 +4441,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3383,10 +4371,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              miniBc(15, 15, 1.0f);
                              miniBc(16, 16, 1.0f);
                              m_state.i = 255.0f;
@@ -1456,7 +1386,7 @@ index bdfaeed..143db9b 100644
  
                              // 0x2120..0x2178
                              advanceXg(38u);
-@@ -3398,19 +4456,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3398,19 +4386,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lqi(3, 6);
                              ftoi0(16, 16);
                              lqi(17, 8);
@@ -1483,7 +1413,7 @@ index bdfaeed..143db9b 100644
                              const bool loop = static_cast<int16_t>(vi[11]) > 0;
                              fmacBc(acc, 0xFu, vf[2], vf[5][2], acc);
                              vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -3623,37 +4681,44 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3623,37 +4611,44 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                  std::memcpy(vuData + addr, vf[fs], 16);
                              };
  
@@ -1551,7 +1481,7 @@ index bdfaeed..143db9b 100644
                              maxBc(13, 20, vf[0][0]);
                              maxBc(14, 21, vf[0][0]);
                              maxBc(15, 22, vf[0][0]);
-@@ -3665,10 +4730,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3665,10 +4660,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              miniBc(15, 15, kClamp099);
                              miniBc(16, 16, kClamp099);
                              m_state.i = 128.0f;
@@ -1566,7 +1496,7 @@ index bdfaeed..143db9b 100644
  
                              // 0x1D88..0x1DD8
                              ftoi0(13, 13);
-@@ -3679,17 +4744,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3679,17 +4674,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              lqi(3, 8);
                              ftoi0(16, 16);
                              lqi(17, 9);
@@ -1590,7 +1520,7 @@ index bdfaeed..143db9b 100644
                              const bool loop = static_cast<int16_t>(vi[11]) > 0;
                              fmacBc(acc, 0xFu, vf[1], vf[4][2], nullptr);
                              vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -3977,38 +5042,48 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -3977,38 +4972,48 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              vi[it] = static_cast<int16_t>(vi[it] + 1);
                          };
  
@@ -1660,7 +1590,7 @@ index bdfaeed..143db9b 100644
  
                          // 0x1878..0x1910
                          vi[11] = static_cast<int16_t>(vi[11] - 4);
-@@ -4016,17 +5091,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4016,17 +5021,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          lqi(1, 9);
                          lqi(2, 9);
                          lqi(3, 9);
@@ -1684,7 +1614,7 @@ index bdfaeed..143db9b 100644
                          sqi(12, 10);
                          itof0(4, 4);
                          itof0(5, 5);
-@@ -4035,8 +5110,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4035,8 +5040,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          constexpr float kScaleInv127 = 0.007874015718698502f; // 0x3C010204
                          maxI(20, 20, kMin001);
                          m_state.i = kScaleInv127;
@@ -1695,7 +1625,7 @@ index bdfaeed..143db9b 100644
                          const bool loop = static_cast<int16_t>(vi[11]) > 0;
                          fmacBc(vf[6], 0xFu, vf[6], kScaleInv127, nullptr);
                          sqi(20, 6);
-@@ -4741,6 +5816,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -4741,6 +5746,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
              if (m_xgkick.active && pos < 460) pos += std::snprintf(buf + pos, sizeof(buf) - pos, " XG");
              s_vu1Prof.open0F90Seg(buf, m_cycle);
          }
@@ -1703,7 +1633,7 @@ index bdfaeed..143db9b 100644
          const uint64_t pairStartCycle = vu1Prof ? m_cycle : 0u;
          if (vu1Prof) [[unlikely]]
          {
-@@ -5082,4 +6158,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -5082,4 +6088,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      if (useVuRounding && previousRoundingMode != -1)
          std::fesetround(previousRoundingMode);
  #endif
@@ -1782,10 +1712,10 @@ index bdfaeed..143db9b 100644
  }
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h b/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h
 new file mode 100644
-index 0000000..7bfa9c9
+index 0000000..29894ea
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_jit.h
-@@ -0,0 +1,3208 @@
+@@ -0,0 +1,3136 @@
 +#ifndef PS2_VU1_JIT_H
 +#define PS2_VU1_JIT_H
 +
@@ -1869,13 +1799,6 @@ index 0000000..7bfa9c9
 +    uint8_t pad3;             // +159
 +    float pendingPVal;        // +160
 +    uint64_t budgetEnd;       // +168
-+    uint8_t hasExtPending;    // +176
-+    uint8_t extIsVi;          // +177
-+    uint8_t extReg;           // +178
-+    uint8_t extLanes;         // +179
-+    uint32_t extStall;        // +180
-+    float extVfVal[4];        // +184
-+    int32_t extViVal;         // +200
 +};
 +
 +using JitBlockFn = void (*)(JitContext *ctx);
@@ -2562,7 +2485,6 @@ index 0000000..7bfa9c9
 +    bool valid = false;
 +    bool failed = false;
 +    bool endedByEbit = false;
-+    bool canExtPending = false;
 +    uint8_t failReason = 0u;
 +    uint32_t failPc = 0u;
 +    uint32_t failWord = 0u;
@@ -3247,7 +3169,6 @@ index 0000000..7bfa9c9
 +        }
 +        outBlock.pairCount = static_cast<uint32_t>(nodes[0].pairs.size());
 +        outBlock.endedByEbit = nodes[0].hasEbit;
-+        outBlock.canExtPending = (nodes[0].pairs.size() >= 2u);
 +
 +        size_t avail = 0;
 +        uint8_t *buf = pool.allocCursor(avail);
@@ -3278,13 +3199,6 @@ index 0000000..7bfa9c9
 +        constexpr int32_t kOffHasPendingP = static_cast<int32_t>(offsetof(JitContext, hasPendingP));
 +        constexpr int32_t kOffXgkickActive = static_cast<int32_t>(offsetof(JitContext, xgkickActive));
 +        constexpr int32_t kOffBudgetEnd = static_cast<int32_t>(offsetof(JitContext, budgetEnd));
-+        constexpr int32_t kOffHasExtPending = static_cast<int32_t>(offsetof(JitContext, hasExtPending));
-+        constexpr int32_t kOffExtIsVi = static_cast<int32_t>(offsetof(JitContext, extIsVi));
-+        constexpr int32_t kOffExtReg = static_cast<int32_t>(offsetof(JitContext, extReg));
-+        constexpr int32_t kOffExtLanes = static_cast<int32_t>(offsetof(JitContext, extLanes));
-+        constexpr int32_t kOffExtStall = static_cast<int32_t>(offsetof(JitContext, extStall));
-+        constexpr int32_t kOffExtVfVal = static_cast<int32_t>(offsetof(JitContext, extVfVal));
-+        constexpr int32_t kOffExtViVal = static_cast<int32_t>(offsetof(JitContext, extViVal));
 +        constexpr int32_t kOffProgEnded = static_cast<int32_t>(offsetof(JitContext, programEnded));
 +        constexpr int32_t kOffHasPending = static_cast<int32_t>(offsetof(JitContext, hasPendingState));
 +
@@ -3676,62 +3590,6 @@ index 0000000..7bfa9c9
 +                    }
 +                }
 +                pendingClip.swap(stillClip);
-+            }
-+
-+            // Apply external pending VF/VI write at idx == 1 (1-cycle delay before second pair)
-+            if (nodeIdx == 0u && idx == 1u)
-+            {
-+                e.movzx8Reg32MemDisp(R::EAX, R::RBP, kOffHasExtPending);
-+                e.testReg32Reg32(R::EAX, R::EAX);
-+                auto skipExt = e.jccRel32Placeholder(X64Emitter::CC_E);
-+
-+                e.movzx8Reg32MemDisp(R::ECX, R::RBP, kOffExtStall);
-+                e.testReg32Reg32(R::ECX, R::ECX);
-+                auto noExtStall = e.jccRel32Placeholder(X64Emitter::CC_E);
-+                e.movReg64MemDisp(R::RAX, R::RBP, kOffCycle);
-+                e.addReg64Reg64(R::RAX, R::RCX);
-+                e.movMemDispReg64(R::RBP, kOffCycle, R::RAX);
-+                e.movMemDispReg64(R::RBX, kStCycles, R::RAX);
-+                if (cb.advanceXg)
-+                {
-+                    e.movzx8Reg32MemDisp(R::EAX, R::RBP, kOffXgkickActive);
-+                    e.testReg32Reg32(R::EAX, R::EAX);
-+                    auto skipExtXg = e.jccRel32Placeholder(X64Emitter::CC_E);
-+                    e.vzeroupper();
-+                    e.movReg32Reg32(R::RDX, R::ECX);
-+                    e.movReg64Reg64(R::RCX, R::RBP);
-+                    e.callAbs64(reinterpret_cast<uint64_t>(cb.advanceXg));
-+                    e.patchRel32(skipExtXg);
-+                }
-+                e.patchRel32(noExtStall);
-+
-+                e.movzx8Reg32MemDisp(R::EAX, R::RBP, kOffExtIsVi);
-+                e.testReg32Reg32(R::EAX, R::EAX);
-+                auto extIsVfBranch = e.jccRel32Placeholder(X64Emitter::CC_E);
-+
-+                e.movzx8Reg32MemDisp(R::EAX, R::RBP, kOffExtReg);
-+                e.shlReg32Imm8(R::EAX, 2);
-+                e.addReg64Reg64(R::RAX, R::RBX);
-+                e.movReg32MemDisp(R::ECX, R::RBP, kOffExtViVal);
-+                e.movMemDispReg32(R::RAX, kStVi, R::ECX);
-+                auto doneExtApply = e.jmpRel32Placeholder();
-+
-+                e.patchRel32(extIsVfBranch);
-+                e.movzx8Reg32MemDisp(R::EAX, R::RBP, kOffExtReg);
-+                e.shlReg32Imm8(R::EAX, 4);
-+                e.addReg64Reg64(R::RAX, R::RBX);
-+                e.movzx8Reg32MemDisp(R::ECX, R::RBP, kOffExtLanes);
-+                for (uint32_t c = 0u; c < 4u; ++c)
-+                {
-+                    e.testReg32Imm32(R::ECX, 1u << (3u - c));
-+                    auto skipLane = e.jccRel32Placeholder(X64Emitter::CC_E);
-+                    e.movReg32MemDisp(R::EDX, R::RBP, kOffExtVfVal + static_cast<int32_t>(c) * 4);
-+                    e.movMemDispReg32(R::RAX, kStVf + static_cast<int32_t>(c) * 4, R::EDX);
-+                    e.patchRel32(skipLane);
-+                }
-+                e.patchRel32(doneExtApply);
-+                e.movMemDispImm8(R::RBP, kOffHasExtPending, 0u);
-+                e.patchRel32(skipExt);
 +            }
 +
 +            // Commit ready VF
