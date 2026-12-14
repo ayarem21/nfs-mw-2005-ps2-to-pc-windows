@@ -13,6 +13,20 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-14] Закриття VU1 fallback'ів (`fallbacks=0`, **`17.191 ID/с`**, `p99=18.891`) + експеримент `NFSMW_ASYNC_VU1`
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T131949Z-e3c747d1`, `20261214T132620Z-2c2f14fc`, `20261214T132754Z-d1e0b014`), профіль `NFSMW_VU1_JIT_PROF=1` та юніт-тести `PS2VU1`.**
+
+- **Асинхронний VU1 (SPSC-черга на 256 завдань, `NFSMW_ASYNC_VU1`, вимкнено за замовчуванням):**
+  - Експеримент показав (`20261214T131949Z-e3c747d1`): при `48k–50k MSCAL/с` і подвійній буферизації `TOPS` EE-потік витрачає `wait_full=141.6 мс/с` + `wait_top=528.6 мс/с` на очікування третього буфера та cross-core L1/L2 cache ping-pong 16 КБ `VU1Data`, що знижує темп (`11.236–12.299 ID/с` vs `13.430 ID/с` синхронно). Тому `NFSMW_ASYNC_VU1` залишено вимкненим за замовчуванням (`1` лише за явною змінною).
+- **Усунення всіх VU1 JIT fallback'ів (`ps2_vu1_core.cpp`, оновлено [`ps2recomp-vu1-jit.patch`](../patches/ps2recomp-vu1-jit.patch)):**
+  - Дамп `[fb-dump]` (`20261214T132154Z-d7acd0d6`) підтвердив, що `100%` із `100k–118k/с` fallback'ів становили лише 2 переходи: `0x1000`/`0x1008` (`JR vi15` + `NOP (MOVE vf0, vf0)`) та `0x0540`/`0x0548` (`ILW.z vi2` + `IADDIU vi1`).
+  - Додано загальний C++ `tryFastFallback()` (до 4 кроків поспіль без входу у важкий інтерпретатор для `upper==NOP` з `JR+NOP`, `ILW` і `IADDIU` зі збереженням точних `advanceTo()` і `queueViWrite()`).
+- **Перевірка (`EXE SHA: 19a25175fda20e3e18f71076137e2ba0017f87478f58756dc9b029dbfea81a41`):**
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+  - Профіль `NFSMW_VU1_JIT_PROF=1` ([20261214T132620Z-2c2f14fc](../logs/runs/20261214T132620Z-2c2f14fc/summary.md)): **`fallbacks = 0`** (зі `118k/с` до `0/с`!), пропускна здатність VU1 зросла до **`72.4–74.6M cyc/s`** (`59k–60.9k mscal/s`), `14.884 ID/с` (`p95=16.59`, `p99=16.904`).
+  - Чистий `MainMenuBenchmark` 22 с ([20261214T132754Z-d1e0b014](../logs/runs/20261214T132754Z-d1e0b014/summary.md)): **`17.191 ID/с`** (`p50=17.0`, **`p95=18.531`**, **`p99=18.891`**, `86 змін пікселів`, `172` нових ID, `0` пропущених ID, **`EE frame = 176` ітерацій** за `10.210 с`, `VU1 = 5858.71 мс / 10.020 с`, `error=0`).
+
 ## [2026-12-14] Нативні `bMemSet` (`0x0015E070`) та `bMemZero` (`0x002A98B0`)
 
 **Тип доказу: контрольний прогін `MainMenuBenchmark` (`20261214T123428Z-2a5c1ae9`) та `[perf:ee-loop]`.**
