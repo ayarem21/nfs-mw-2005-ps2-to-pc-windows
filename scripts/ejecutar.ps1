@@ -91,8 +91,12 @@ try {
             Write-Host "Процес зупинено після $Segundos секунд." -ForegroundColor Green
         }
     } else {
-        & $exe.FullName @runArgs 2>&1 | Tee-Object -FilePath $logOut
-        $exitCode = $LASTEXITCODE
+        $cmdLine = "`"$elf`""
+        if ($ArgsAdicionales) {
+            $cmdLine += " " + ($ArgsAdicionales -join " ")
+        }
+        $proc = Start-Process -FilePath $exe.FullName -ArgumentList $cmdLine -Wait -PassThru -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+        $exitCode = $proc.ExitCode
         if ($exitCode -ne 0) {
             Write-Warning "Процес завершився з кодом $exitCode"
         }
