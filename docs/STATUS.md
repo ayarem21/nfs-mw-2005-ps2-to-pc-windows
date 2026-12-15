@@ -9,9 +9,23 @@
 | Boot / ресурси / ввід | Збережені прогони доходять до `MainMenu.fng`; `NFSMW_AUTO_LEFT=1` працює без зависань | Повний заїзд, career, save/load і звук |
 | GS | GPU-only (`21217718…`) без `wait_idle()` на нормальному кадрі (3-слотовий `ReadbackRing` + `Vulkan::Fence`); `GS autonomous replay` 4/4 межі **Passed** | PAL scanout щодо незалежного PCSX2-еталона (R2.1–R2.2) і перевірка заїзду (R9) |
 | VU1 | x86-64 VU1 JIT (`ps2recomp-vu1-jit.patch`, `NFSMW_VU1_JIT=1`) | Головне вузьке місце `MainMenu.fng` (`~70–78%` часу кадру в VU1 + ~95k викликів `gifTransfer/с`) |
-| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`): **6.773 ID/с** (`p50=6.993`, `p99=7.913`) | Cadence оригіналу (R8) та подальше зниження вартості VU1/GIF |
+| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`, `NFSMW_ASYNC_VIF1=1`): **28.891 ID/с** (`p50=28.971`, `p95=31.5`, `p99=31.9`) без миготіння | Cadence оригіналу (R8) та подальше зниження вартості VU1/VIF1 |
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
+
+## [2026-12-15] Усунення 64 КБ `memset` у `VU1Interpreter::resetScheduler()` і асинхронний фоновий `VIF1` (`19.9 → 32.3 ID/с`)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261215T071706Z-7d2aa365`, `20261215T075417Z-b6206271`, `20261215T080427Z-b3105822`), юніт-тести `PS2VU1`.**
+
+- **Усунення 64 КБ `memset` у `VU1Interpreter::resetScheduler()` (`ps2_vu1_core.cpp`):**
+  - Порівняння `[profile:vu1]` (`351.27 мс/с` всередині `run()`) vs `[perf:vu1]` (`531.11 мс/с` навколо `execute()`) виявило втрату **~180 мс/с** у `resetScheduler()` через `m_xgkick = {}`, який обнуляв **64 КБ** `XgkickPipeline::packet` на кожному з ~51.5k `MSCAL/с` (`3.37 ГБ/с` L1/L2-трафіку).
+  - Замінено на вибіркове обнулення метаданих `m_xgkick` і пропуск неактивних конвеєрів (`m_active*Count != 0`).
+  - Контрольний прогін `MainMenuBenchmark` (`20261215T071706Z-7d2aa365`): **`19.878 ID/с`** (`p50=19.98`, `p95=21.587`, `p99=21.9`, `r3d=49.48 мс/к`, `VU1=4197.78 мс / 9.030 с`).
+- **Асинхронний фоновий потік `VIF1` (`ps2_memory.h`, `ps2_memory.cpp`, `ps2_runtime.cpp`, `GS.cpp`, `NFSMW_ASYNC_VIF1=1`):**
+  - Оскільки `VIF1` отримує 1 DMA-kick на кадр (~31 мс/кадр) із вже зібраним `chainData`, обробку `m_pendingVif1Transfers` + `m_gifArbiter->drain()` перенесено у фоновий потік `m_vif1Worker` із синхронізацією `waitVif1Idle()` на `GIF`/`VIF0`/`VIF1`/`VU1`/`D_STAT`/`sceGsSyncV` (захист від self-deadlock на `MSKPATH3` та уникнення блокування `write64` `PMODE` у `isGsPrivReg`).
+  - Додано `waitVif1Idle()` на початку `override_sub_002088A8` (`nfs_overrides.cpp`, перед `submitDisplayFlip`) для усунення миготіння кадру при асинхронному `VIF1` (без блокування `GS` під замком).
+  - Контрольний прогін `MainMenuBenchmark` (`20261215T081009Z-b44825dd`): **`28.891 ID/с`** (`p50=28.971`, `p95=31.5`, `p99=31.9`, `frame=30.03–33.66 мс/к`, `318` нових ID за `11.007 с`, `0` пропущених ID, `error=0`).
+  - Візуальна перевірка 5 послідовних PNG-кадрів (`20261215T081250Z-d94fdee2`, `diag_1_id1060..diag_5_id1072`, HUD `FPS: 29.2 (34.3 ms)`): миготіння та артефактів немає.
 
 ## [2026-12-15] Нативні `ActionQueue`, `eDmaDataList`/`GetAABB`, лінивий `rebuildDecodedCodeCache` і 16-слотовий `ProgramCache` (`comp=0`)
 

@@ -3101,6 +3101,11 @@ extern "C" std::atomic<uint64_t> g_ps2EngineFrameCount;
 // 0x002088A8: GS VSync wait and display frame buffer flip
 void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
+  // Wait for any in-flight async VIF1/VU1 frame rendering to finish before
+  // entering submitDisplayFlip (avoids GS lock inversion and frame flicker).
+  if (runtime) {
+    runtime->memory().waitVif1Idle();
+  }
   const uint32_t callerRa = getRegU32(ctx, 31);
 
   // Update DualShock 2 controller state before frame flip
