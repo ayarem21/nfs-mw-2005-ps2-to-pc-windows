@@ -1,8 +1,10 @@
-# Need for Speed: Most Wanted (2005) — PS2 PAL → Native PC Port
+# Need for Speed: Most Wanted (2005) — PS2 to PC | Windows x64
 
 🌐 **Language:** [Українська](../README.md) | **English**
 
-Native PC port of **Need for Speed: Most Wanted — Black Edition (PS2, PAL `SLES-53857`)**, built by static recompilation of MIPS R5900 into C++20 using [PS2Recomp](https://github.com/ran-j/PS2Recomp) and the hardware Vulkan renderer [paraLLEl-GS](https://github.com/Themaister/parallel-gs).
+**An experimental native Windows x64 port of Need for Speed: Most Wanted (NFSMW, 2005)** based on the PlayStation 2 Black Edition (PAL, `SLES-53857`). The project uses [PS2Recomp](https://github.com/ran-j/PS2Recomp) for static recompilation from MIPS R5900 to C++20 and [paraLLEl-GS](https://github.com/Themaister/parallel-gs) for Vulkan rendering.
+
+**You can explore the interactive 3D menu. Races are not playable yet.** Building the port requires files from your own copy of the game. [Build instructions](#building) · [Test results](STATUS.md) · [Roadmap](ROADMAP.md)
 
 > **⚠️ Legal Disclaimer:**
 > This repository contains **only the port's source code, configurations, scripts, and patches**.
@@ -13,9 +15,9 @@ Native PC port of **Need for Speed: Most Wanted — Black Edition (PS2, PAL `SLE
 
 ## Current Project Status
 
-- **Stage:** experimental development. The port boots into the interactive 3D `MainMenu.fng` with working keyboard controls (navigation, `Enter` on the *Press Start* screen and in submenus).
-- **Menu Performance:** in the `MainMenuBenchmark` run, the port reaches **`34.218 ID/s`** (`p50=34.965`, `p95=36.0`, `p99=36.0`) with zero flicker or visual artifacts (via VU1 JIT with native `float32`, async `VIF1` and `gifWorker` threads, and a 3-slot `ReadbackRing`). Target cadence is **50 FPS (PAL)**.
-- **Known Limitations / Blockers:** selecting *Quick Race* currently hangs/crashes on the `BootFE → InGame` transition ([`sub_00317D10`](STATUS.md)); full gameplay racing, audio, and save/load are not yet working.
+- Keyboard input works on the *Press Start* screen, in the main menu (`MainMenu.fng`) and in submenus.
+- [Menu benchmark](STATUS.md) `20261215T131436Z-29260e77` recorded 445 new IDs in 13.005 seconds (**34.218 IDs/s**). In-race FPS remains unmeasured.
+- Selecting *Quick Race* causes a hang or crash during the `BootFE → InGame` transition. Audio and save/load support remain unverified.
 - **Renderer:** GPU-only `GSParallelBackend` (Vulkan / `paraLLEl-GS`) + built-in x86-64/AVX2 **VU1 JIT**.
 - **Diagnostics:** an on-screen FPS / frame-time HUD is available in the top-right corner (`F2` to toggle, `NFSMW_FPS_HUD=0` to disable).
 - **Detailed reports & plans:** see [STATUS.md](STATUS.md), [CURRENT_ISSUE.md](CURRENT_ISSUE.md), [ROADMAP.md](ROADMAP.md), and [ARCHITECTURE.md](ARCHITECTURE.md).

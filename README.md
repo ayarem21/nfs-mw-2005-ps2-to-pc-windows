@@ -1,8 +1,10 @@
-# Need for Speed: Most Wanted (2005) — PS2 PAL → Native PC Port
+# Need for Speed: Most Wanted (2005) — PS2 to PC | Windows x64
 
 🌐 **Мова:** **Українська** | [English](docs/README.en.md)
 
-Нативний ПК-порт гри **Need for Speed: Most Wanted — Black Edition (PS2, PAL `SLES-53857`)**, створений шляхом статичної рекомпіляції MIPS R5900 у C++20 за допомогою [PS2Recomp](https://github.com/ran-j/PS2Recomp) та апаратного рендера [paraLLEl-GS](https://github.com/Themaister/parallel-gs) (Vulkan).
+**Експериментальний порт NFS Most Wanted 2005 (NFSMW) для Windows x64** на основі версії Black Edition для PlayStation 2 (PAL, `SLES-53857`). [PS2Recomp](https://github.com/ran-j/PS2Recomp) статично перекомпілює код MIPS R5900 у C++20. За графіку відповідає [paraLLEl-GS](https://github.com/Themaister/parallel-gs) через Vulkan.
+
+**Можна дослідити інтерактивне 3D-меню. Заїзди поки недоступні.** Для збірки потрібні файли з власної копії гри. [Інструкція зі збірки](#збірка-build) · [Журнал тестів](docs/STATUS.md) · [План робіт](docs/ROADMAP.md)
 
 > **⚠️ Юридичне застереження (Legal Disclaimer):**
 > Цей репозиторій містить **виключно вихідний код порту, конфігурації, скрипти та патчі**.
@@ -13,9 +15,9 @@
 
 ## Поточний стан проєкту
 
-- **Етап:** експериментальна розробка. Порт завантажується до інтерактивного 3D-меню `MainMenu.fng` з працюючим керуванням клавіатурою (навігація, `Enter` на екрані *Press Start* та в підменю).
-- **Продуктивність у меню:** у контрольному прогоні `MainMenu.fng` (`MainMenuBenchmark`) досягнуто **`34.218 ID/с`** (`p50=34.965`, `p95=36.0`, `p99=36.0`) без артефактів і миготіння (за рахунок VU1 JIT із нативним `float32`, асинхронних `VIF1` і `gifWorker` потоків та 3-слотового `ReadbackRing`). Цільовий темп — **50 FPS (PAL)**.
-- **Відомі обмеження / блокери:** після вибору швидкої гонки (*Quick Race*) гра зупиняється/крашиться на переході `BootFE → InGame` ([`sub_00317D10`](docs/STATUS.md)); повноцінний заїзд, звук та save/load ще не працюють.
+- Клавіатура працює на екрані *Press Start*, у головному меню (`MainMenu.fng`) та підменю.
+- У [тесті меню](docs/STATUS.md) `20261215T131436Z-29260e77` лічильник зафіксував 445 нових ID за 13,005 с (**34,218 ID/с**). FPS у гонці ще не виміряно.
+- Після вибору *Quick Race* гра зависає або аварійно завершується під час переходу `BootFE → InGame`. Звук, збереження та завантаження прогресу ще не перевірено повністю.
 - **Рендер:** GPU-only бекенд `GSParallelBackend` (Vulkan / `paraLLEl-GS`) + вбудований x86-64/AVX2 **VU1 JIT**.
 - **Діагностика:** у верхньому правому куті доступний лічильник FPS/часу кадру (`F2` — перемкнути, `NFSMW_FPS_HUD=0` — вимкнути).
 - **Детальні звіти та плани:** див. [STATUS.md](docs/STATUS.md), [CURRENT_ISSUE.md](docs/CURRENT_ISSUE.md), [ROADMAP.md](docs/ROADMAP.md) та [ARCHITECTURE.md](docs/ARCHITECTURE.md).
