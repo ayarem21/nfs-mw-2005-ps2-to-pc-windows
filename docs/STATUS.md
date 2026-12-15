@@ -9,9 +9,21 @@
 | Boot / ресурси / ввід | Збережені прогони доходять до `MainMenu.fng`; `NFSMW_AUTO_LEFT=1` працює без зависань | Повний заїзд, career, save/load і звук |
 | GS | GPU-only (`21217718…`) без `wait_idle()` на нормальному кадрі (3-слотовий `ReadbackRing` + `Vulkan::Fence`); `GS autonomous replay` 4/4 межі **Passed** | PAL scanout щодо незалежного PCSX2-еталона (R2.1–R2.2) і перевірка заїзду (R9) |
 | VU1 | x86-64 VU1 JIT (`ps2recomp-vu1-jit.patch`, `NFSMW_VU1_JIT=1`) | Головне вузьке місце `MainMenu.fng` (`~70–78%` часу кадру в VU1 + ~95k викликів `gifTransfer/с`) |
-| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`, `NFSMW_ASYNC_VIF1=1`): **30.454 ID/с** (`p50=30.77`, `p95=32.338`, `p99=32.841`) без миготіння | Cadence оригіналу (R8) та подальше зниження вартості VU1/VIF1 |
+| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`, `NFSMW_ASYNC_VIF1=1`, `NFSMW_ASYNC_GS_GIF=1`, `NFSMW_VU1_FAST_F32=1`): **34.218 ID/с** (`p50=34.965`, `p95=36.0`, `p99=36.0`) без миготіння | Cadence оригіналу (R8) та вихід на 50 FPS PAL |
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
+
+## [2026-12-15] Батчинг + фоновий `gifWorker` у `GSParallelBackend` та нативний `float32` у `VU1` JIT (**`30.45 → 34.22 ID/с`**)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261215T130804Z-6d21903d`, `20261215T130924Z-6db461d0`, `20261215T131436Z-29260e77`, `EXE SHA: 73921cff66ec3e7ba5ffbe2bfb39501e7bda888797efd62f7cf6b54bc689a88b`), профілі `NFSMW_GS_GPU_PROF=1` (`20261215T130015Z-c320cb76`) та `NFSMW_VU1_JIT_PROF=1` (`20261215T131111Z-668196ab`).**
+
+- **Асинхронний батчений `gifWorker` (`gs_parallel_backend.cpp`, `r0a-source-audit`):**
+  - Профіль `c320cb76` показав `gif_ms=447.53 мс/с` (`68,387` викликів/с) на потоці `VIF1`.
+  - Додано 64 КБ буферизацію та фоновий `gifWorker` (`NFSMW_ASYNC_GS_GIF=1`) із `vkCtx.set_num_thread_indices(4)` і унікальними thread-індексами `Granite` + атомарним кешем `cachedFramePsm`/`cachedFrameFbp`: **`31.543 ID/с`** (`p95=33.98`, `6db461d0`).
+- **Нативний 128-бітний `float32` шлях у `VU1` JIT (`ps2_vu1_jit.h`, `r0a-source-audit`):**
+  - Профіль `668196ab` (`NFSMW_VU1_JIT_PROF=1`) підтвердив 100% виконання в JIT (`fallbacks=0`, `comp=0`, `interp=0`), де кожна `FMAC`-інструкція робила `vcvtps2pd`/`vcvtpd2ps` конверсію через `YMM`.
+  - Додано нативний `XMM` `float32` емітер (`vmulpsXmm`/`vaddpsXmm`/`vsubpsXmm`, `NFSMW_VU1_FAST_F32=1` за замовчуванням).
+  - Контрольний `MainMenuBenchmark` (`20261215T131436Z-29260e77`): **`34.218 ID/с`** (`p50=34.965`, `p95=36.0`, `p99=36.0`, `445` нових ID за `13.005 с`, `0` пропущених ID, `VU1 = 7105.66 мс / 13.000 с`, `r3d = 27.65 мс/к`, `error=0`).
 
 ## [2026-12-15] Усунення розсинхрону черги вводу (`ActionQueue::Flush`, `head=0`) і перехід на `Enter` з першого натискання
 
