@@ -236,7 +236,7 @@
 
 ## Аудит 2026-12-14
 
-Додано нативний string-override `0x00162C20` (`override_sub_00162C20`, `bStrCpy`).
+Додано нативний string-override `0x00162C20` (`override_sub_00162C20`, `bStrCpy`), оверрайди вводу `0x002FFBC0` (`ActionQueue::FetchCurrentValues`) і `0x002FFDE8` (`ActionQueue::IO_UpdateFromDevice`), а також рендер-хелпери `0x001FC5E8` (`eDmaDataList::Init`), `0x001FC6A8` (`SetLocalWorldMatrix`), `0x001FC738` (`SetLightMaterial`), `0x001FC7C8` (`SetLightContext`), `0x001FC890` (`SetBoneMatrixPack`) і `0x00215E78` (`eStripData::GetAABB`).
 
 ## Аудит 2026-12-04
 

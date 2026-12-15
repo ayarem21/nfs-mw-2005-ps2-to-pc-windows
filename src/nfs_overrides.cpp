@@ -9872,6 +9872,357 @@ void override_sub_00162C20(uint8_t *rdram, R5900Context *ctx,
   ctx->pc = ra;
 }
 
+static void actionQueueFetchCurrentValuesImpl(uint8_t *rdram, R5900Context *ctx,
+                                              PS2Runtime *runtime,
+                                              uint32_t queueAddr,
+                                              uint32_t devAddr) {
+  auto readF32 = [&](uint32_t addr) -> float {
+    uint32_t bits = readGuest32(rdram, addr);
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
+  };
+  auto writeF32 = [&](uint32_t addr, float f) {
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &f, sizeof(bits));
+    writeGuest32(rdram, addr, bits);
+  };
+
+  if (!isValidGuestPtr(queueAddr + 0x274u) || !isValidGuestPtr(devAddr + 0x34u))
+    return;
+  const uint32_t listPtr = readGuest32(rdram, queueAddr + 0x274u);
+  if (!isValidGuestPtr(listPtr + 4u))
+    return;
+  const uint32_t tail = readGuest32(rdram, listPtr + 4u);
+  if (!isValidGuestPtr(tail))
+    return;
+  uint32_t node = readGuest32(rdram, tail);
+  if (node == tail || !isValidGuestPtr(node))
+    return;
+
+  bool numInputsKnown = false;
+  int32_t numInputs = 0;
+  uint32_t devEntriesBase = 0u;
+
+  while (node != tail && isValidGuestPtr(node)) {
+    const uint32_t s1 = node + 8u;
+    const int32_t inputIdx = static_cast<int32_t>(readGuest32(rdram, s1 + 0x10u));
+    uint32_t entry = 0u;
+    if (inputIdx >= 0) {
+      if (!numInputsKnown) {
+        numInputsKnown = true;
+        const uint32_t vtbl = readGuest32(rdram, devAddr + 0x34u);
+        if (isValidGuestPtr(vtbl + 0x34u)) {
+          const int16_t adj = static_cast<int16_t>(readGuest32(rdram, vtbl + 0x30u) & 0xFFFFu);
+          const uint32_t fnAddr = readGuest32(rdram, vtbl + 0x34u);
+          const uint32_t savedA0 = getRegU32(ctx, 4);
+          const uint32_t savedRa = getRegU32(ctx, 31);
+          setRegU32(ctx, 4, static_cast<uint32_t>(static_cast<int32_t>(devAddr) + adj));
+          setRegU32(ctx, 31, 0x002FFC18u);
+          ctx->pc = fnAddr;
+          if (runtime->dispatchGuestBranch(rdram, ctx, fnAddr, 0x002FFC10u, 0x002FFC18u,
+                                           PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+            numInputs = static_cast<int32_t>(getRegU32(ctx, 2));
+          }
+          setRegU32(ctx, 4, savedA0);
+          setRegU32(ctx, 31, savedRa);
+        }
+        devEntriesBase = readGuest32(rdram, devAddr + 0x20u);
+      }
+      if (inputIdx < numInputs && isValidGuestPtr(devEntriesBase)) {
+        entry = devEntriesBase + static_cast<uint32_t>(inputIdx) * 16u;
+      }
+    }
+
+    if (entry == 0u) {
+      writeGuest32(rdram, s1 + 0x14u, 0xBF800000u); // -1.0f
+      writeGuest32(rdram, s1 + 0x18u, 0xBF800000u); // -1.0f
+    } else {
+      const uint32_t mode = readGuest32(rdram, s1 + 0x00u);
+      if (mode < 5u) {
+        const uint32_t valPtr = readGuest32(rdram, entry + 0x0Cu);
+        if (isValidGuestPtr(valPtr)) {
+          const float val = readF32(valPtr);
+          if (mode == 0u) {
+            const float lower = readF32(s1 + 0x04u);
+            const float upper = readF32(s1 + 0x08u);
+            const float range = (1.0f - upper) - lower;
+            float out = 0.0f;
+            if (range > 1e-6f) {
+              out = (val - lower) / range;
+              if (out > 1.0f) out = 1.0f;
+              if (out < 0.0f) out = 0.0f;
+            }
+            writeF32(s1 + 0x18u, out);
+          } else if (mode == 1u || mode == 2u) {
+            writeF32(s1 + 0x18u, (val >= 0.5f) ? 1.0f : 0.0f);
+          } else {
+            const float thresh = readF32(s1 + 0x04u);
+            writeF32(s1 + 0x18u, (val >= thresh) ? 1.0f : 0.0f);
+          }
+        }
+      }
+    }
+    node = readGuest32(rdram, node);
+  }
+}
+
+// 0x002FFBC0: ActionQueue::FetchCurrentValues
+void override_sub_002FFBC0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t queueAddr = getRegU32(ctx, 4);
+  const uint32_t devAddr = getRegU32(ctx, 5);
+  const uint32_t ra = getRegU32(ctx, 31);
+  actionQueueFetchCurrentValuesImpl(rdram, ctx, runtime, queueAddr, devAddr);
+  ctx->pc = ra;
+}
+
+// 0x002FFDE8: ActionQueue::IO_UpdateFromDevice
+void override_sub_002FFDE8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t queueAddr = getRegU32(ctx, 4);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (!isValidGuestPtr(queueAddr + 0x274u)) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t listPtr = readGuest32(rdram, queueAddr + 0x274u);
+  const uint32_t enabled = readGuest32(rdram, queueAddr + 0x270u);
+  const int32_t devIdx = static_cast<int32_t>(readGuest32(rdram, queueAddr + 0x26Cu));
+  if (listPtr == 0u || enabled == 0u || devIdx < 0) {
+    ctx->pc = ra;
+    return;
+  }
+
+  ctx->pc = 0x00303830u;
+  setRegU32(ctx, 31, 0x002FFE30u);
+  if (!runtime->dispatchGuestBranch(rdram, ctx, 0x00303830u, 0x002FFE28u, 0x002FFE30u,
+                                    PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t ioMod = getRegU32(ctx, 2);
+  if (!isValidGuestPtr(ioMod + 8u + static_cast<uint32_t>(devIdx) * 4u)) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t devAddr = readGuest32(rdram, ioMod + 8u + static_cast<uint32_t>(devIdx) * 4u);
+  if (devAddr == 0u || !isValidGuestPtr(devAddr + 0x2Cu)) {
+    ctx->pc = ra;
+    return;
+  }
+
+  actionQueueFetchCurrentValuesImpl(rdram, ctx, runtime, queueAddr, devAddr);
+
+  auto readF32 = [&](uint32_t addr) -> float {
+    uint32_t bits = readGuest32(rdram, addr);
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
+  };
+  auto writeF32 = [&](uint32_t addr, float f) {
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &f, sizeof(bits));
+    writeGuest32(rdram, addr, bits);
+  };
+
+  if (!isValidGuestPtr(listPtr + 4u)) {
+    ctx->pc = ra;
+    return;
+  }
+  const uint32_t tail = readGuest32(rdram, listPtr + 4u);
+  uint32_t node = readGuest32(rdram, tail);
+  uint32_t firstNode = node;
+
+  const uint32_t savedSp = getRegU32(ctx, 29);
+  const uint32_t scratchSp = savedSp - 0x20u;
+
+  while (node != tail && isValidGuestPtr(node)) {
+    const uint32_t s0 = node + 8u;
+    const float curVal = readF32(s0 + 0x18u);
+    if (curVal >= 0.0f) {
+      const float prevVal = readF32(s0 + 0x14u);
+      float diff = curVal - prevVal;
+      if (diff < 0.0f) diff = -diff;
+      if (diff > 1e-6f) {
+        if (readGuest32(rdram, node + 0x08u) == 0u) {
+          bool suppressed = false;
+          const uint32_t actionId = readGuest32(rdram, s0 + 0x0Cu);
+          uint32_t p = firstNode;
+          while (p != node && p != tail && isValidGuestPtr(p)) {
+            if (readGuest32(rdram, p + 8u + 0x0Cu) == actionId &&
+                readGuest32(rdram, p + 0x08u) == 0u &&
+                curVal < readF32(p + 8u + 0x18u)) {
+              suppressed = true;
+              break;
+            }
+            p = readGuest32(rdram, p);
+          }
+          if (!suppressed) {
+            const uint32_t mode = readGuest32(rdram, s0 + 0x00u);
+            uint32_t outId = 0u;
+            float outVal = 0.0f;
+            if (mode == 0u) {
+              outId = actionId;
+              outVal = curVal;
+            } else if (mode == 1u || mode == 3u) {
+              if (curVal >= 0.5f && prevVal < 0.5f && prevVal >= 0.0f) {
+                outId = actionId;
+                outVal = curVal;
+              }
+            } else if (mode == 2u || mode == 4u) {
+              if (curVal < 0.5f && prevVal >= 0.5f) {
+                outId = actionId;
+                outVal = curVal;
+              }
+            }
+            if (outId != 0u) {
+              writeGuest32(rdram, scratchSp + 0u, outId);
+              writeGuest32(rdram, scratchSp + 4u, readGuest32(rdram, devAddr + 0x2Cu));
+              writeF32(scratchSp + 8u, outVal);
+              setRegU32(ctx, 29, scratchSp);
+              setRegU32(ctx, 4, queueAddr);
+              setRegU32(ctx, 5, scratchSp);
+              setRegU32(ctx, 31, 0x00300048u);
+              ctx->pc = 0x00300128u;
+              runtime->dispatchGuestBranch(rdram, ctx, 0x00300128u, 0x00300040u, 0x00300048u,
+                                           PS2Runtime::GuestBranchKind::DirectCall, "JAL");
+              setRegU32(ctx, 29, savedSp);
+            }
+          }
+        }
+        writeF32(s0 + 0x14u, curVal);
+      }
+    }
+    node = readGuest32(rdram, node);
+  }
+
+  ctx->pc = ra;
+}
+
+static inline uint32_t allocDynamicFrameMem(uint8_t *rdram, uint32_t bytes) {
+  const uint32_t cur = readGuest32(rdram, 0x00544B8Cu);
+  const uint32_t end = readGuest32(rdram, 0x00544B90u);
+  const uint32_t next = cur + bytes;
+  if (next < end) {
+    writeGuest32(rdram, 0x00544B8Cu, next);
+    return cur;
+  }
+  writeGuest32(rdram, 0x00544B9Cu, 1u);
+  writeGuest32(rdram, 0x00544BA0u, readGuest32(rdram, 0x00544BA0u) + bytes);
+  return 0u;
+}
+
+static inline void dmaDataListInitImpl(uint8_t *rdram, uint32_t listAddr) {
+  writeGuest32(rdram, listAddr + 0x18u, 0u);
+  writeGuest32(rdram, listAddr + 0x00u, 0u);
+  writeGuest32(rdram, listAddr + 0x04u, listAddr);
+  writeGuest32(rdram, listAddr + 0x08u, 0u);
+  writeGuest32(rdram, listAddr + 0x0Cu, 0u);
+  writeGuest32(rdram, listAddr + 0x10u, 0u);
+  writeGuest32(rdram, listAddr + 0x14u, 0u);
+}
+
+static inline void dmaDataListAppendImpl(uint8_t *rdram, uint32_t listAddr,
+                                         uint16_t type, uint16_t flags,
+                                         uint16_t size, uint32_t dataPtr) {
+  const uint32_t node = allocDynamicFrameMem(rdram, 16u);
+  if (node == 0u)
+    return;
+  const uint32_t tail = readGuest32(rdram, listAddr + 4u);
+  writeGuest32(rdram, tail + 0u, node);
+  writeGuest32(rdram, listAddr + 4u, node);
+  writeGuest32(rdram, node + 0u, 0u);
+  writeGuest16(rdram, node + 4u, type);
+  writeGuest16(rdram, node + 6u, flags);
+  writeGuest16(rdram, node + 8u, size);
+  writeGuest32(rdram, node + 12u, dataPtr);
+}
+
+// 0x001FC5E8: eDmaDataList::Init
+void override_sub_001FC5E8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t listAddr = getRegU32(ctx, 4);
+  if (isValidGuestPtr(listAddr + 0x18u))
+    dmaDataListInitImpl(rdram, listAddr);
+  ctx->pc = getRegU32(ctx, 31);
+}
+
+// 0x001FC6A8: eDmaDataList::SetLocalWorldMatrix
+void override_sub_001FC6A8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t listAddr = getRegU32(ctx, 4);
+  const uint32_t matAddr = getRegU32(ctx, 5);
+  if (isValidGuestPtr(listAddr + 0x10u) && readGuest32(rdram, listAddr + 0x10u) != matAddr) {
+    writeGuest32(rdram, listAddr + 0x10u, matAddr);
+    dmaDataListAppendImpl(rdram, listAddr, 0xCu, 0x34Du, 4u, matAddr);
+  }
+  ctx->pc = getRegU32(ctx, 31);
+}
+
+// 0x001FC738: eDmaDataList::SetLightMaterial
+void override_sub_001FC738(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t listAddr = getRegU32(ctx, 4);
+  const uint32_t matAddr = getRegU32(ctx, 5);
+  if (isValidGuestPtr(listAddr + 0x08u) && readGuest32(rdram, listAddr + 0x08u) != matAddr) {
+    writeGuest32(rdram, listAddr + 0x08u, matAddr);
+    dmaDataListAppendImpl(rdram, listAddr, 2u, 0x35Bu, 6u, matAddr);
+  }
+  ctx->pc = getRegU32(ctx, 31);
+}
+
+// 0x001FC7C8: eDmaDataList::SetLightContext
+void override_sub_001FC7C8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t listAddr = getRegU32(ctx, 4);
+  const uint32_t lctxAddr = getRegU32(ctx, 5);
+  if (isValidGuestPtr(lctxAddr) && readGuest32(rdram, lctxAddr) == 0u &&
+      isValidGuestPtr(listAddr + 0x0Cu) && readGuest32(rdram, listAddr + 0x0Cu) != lctxAddr) {
+    writeGuest32(rdram, listAddr + 0x0Cu, lctxAddr);
+    dmaDataListAppendImpl(rdram, listAddr, 3u, 0x367u, 0x12u, lctxAddr + 0x10u);
+  }
+  ctx->pc = getRegU32(ctx, 31);
+}
+
+// 0x001FC890: eDmaDataList::SetBoneMatrixPack
+void override_sub_001FC890(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t listAddr = getRegU32(ctx, 4);
+  const uint32_t packAddr = getRegU32(ctx, 5);
+  if (isValidGuestPtr(listAddr + 0x18u) && readGuest32(rdram, listAddr + 0x18u) != packAddr) {
+    writeGuest32(rdram, listAddr + 0x18u, packAddr);
+    dmaDataListAppendImpl(rdram, listAddr, 9u, 0u, 0u, packAddr);
+  }
+  ctx->pc = getRegU32(ctx, 31);
+}
+
+// 0x00215E78: eStripData::GetAABB
+void override_sub_00215E78(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  (void)runtime;
+  const uint32_t stripAddr = getRegU32(ctx, 4);
+  const uint32_t minOut = getRegU32(ctx, 5);
+  const uint32_t maxOut = getRegU32(ctx, 6);
+  if (isValidGuestPtr(stripAddr + 0x38u) && isValidGuestPtr(minOut + 0xCu) && isValidGuestPtr(maxOut + 0xCu)) {
+    const uint32_t base = stripAddr + 0x20u;
+    writeGuest32(rdram, minOut + 0x0u, readGuest32(rdram, base + 0x00u));
+    writeGuest32(rdram, minOut + 0x4u, readGuest32(rdram, base + 0x04u));
+    writeGuest32(rdram, minOut + 0x8u, readGuest32(rdram, base + 0x08u));
+    writeGuest32(rdram, minOut + 0xCu, 0u);
+    writeGuest32(rdram, maxOut + 0x0u, readGuest32(rdram, base + 0x0Cu));
+    writeGuest32(rdram, maxOut + 0x4u, readGuest32(rdram, base + 0x10u));
+    writeGuest32(rdram, maxOut + 0x8u, readGuest32(rdram, base + 0x14u));
+    writeGuest32(rdram, maxOut + 0xCu, 0u);
+  }
+  ctx->pc = getRegU32(ctx, 31);
+}
+
 // 0x001FA728: GetTextureInfo fast-path (256-slot direct cache at 0x005521D0)
 void override_sub_001FA728(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
@@ -10793,6 +11144,14 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   // Bob Jenkins string hashing overrides
   runtime.registerFunction(0x00162B68u, override_sub_00162B68);
   runtime.registerFunction(0x00162C20u, override_sub_00162C20);
+  runtime.registerFunction(0x002FFBC0u, override_sub_002FFBC0);
+  runtime.registerFunction(0x002FFDE8u, override_sub_002FFDE8);
+  runtime.registerFunction(0x001FC5E8u, override_sub_001FC5E8);
+  runtime.registerFunction(0x001FC6A8u, override_sub_001FC6A8);
+  runtime.registerFunction(0x001FC738u, override_sub_001FC738);
+  runtime.registerFunction(0x001FC7C8u, override_sub_001FC7C8);
+  runtime.registerFunction(0x001FC890u, override_sub_001FC890);
+  runtime.registerFunction(0x00215E78u, override_sub_00215E78);
   runtime.registerFunction(0x002A6358u, override_bStringHash);
   runtime.registerFunction(0x00154FA8u, override_bStringHash);
   runtime.registerFunction(0x002A60D0u, override_bStringHash32_raw);

@@ -13,6 +13,22 @@
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
 
+## [2026-12-15] Нативні `ActionQueue`, `eDmaDataList`/`GetAABB`, лінивий `rebuildDecodedCodeCache` і 16-слотовий `ProgramCache` (`comp=0`)
+
+**Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261215T065426Z-a71a1f95`, `20261215T065500Z-a4b033bf`, `20261215T070401Z-e50dc1fa`, `20261215T070854Z-f60eb60a`, `20261215T070927Z-90c145c4`), юніт-тести `PS2VU1`.**
+
+- **Нативні EE-оверрайди (`nfs_overrides.cpp`):**
+  - `0x002FFBC0` (`ActionQueue::FetchCurrentValues`) і `0x002FFDE8` (`ActionQueue::IO_UpdateFromDevice`): перенесено на нативний C++ обхід списку вводу без `eeCheckpointDue()` та з одноразовим запитом `GetNumInputs()` на пристрій; обидві функції та `0x00162C38` (`bStrCpy`) повністю зникли з топів `[perf:ee-loop]` (`20261215T065500Z-a4b033bf`).
+  - `0x001FC5E8` (`eDmaDataList::Init`), `0x001FC6A8` (`SetLocalWorldMatrix`), `0x001FC738` (`SetLightMaterial`), `0x001FC7C8` (`SetLightContext`), `0x001FC890` (`SetBoneMatrixPack`), `0x00215E78` (`eStripData::GetAABB`): нативні C++ реалізації з прямим алокатором кадру (`0x00544B8C`..`0x00544BA0`).
+  - Експериментальний оверрайд `epRenderStripsLit` (`0x002092C0`) викликав зависання на 1-му кадрі (`20261215T065933Z-cec0a258`, `20261215T070211Z-2e15cb76`) і був повністю вилучений.
+- **VU1 JIT (`ps2_vu1_core.cpp`, `r0a-source-audit`):**
+  - Перенесено `rebuildDecodedCodeCache()` на лінивий виклик лише при реальному вході в інтерпретатор (усунуто ~1.64M декодувань пар/с на JIT-шляху; час VU1 на сплеш-екрані знизився з ~45 мс/с до ~23 мс/с).
+  - Додано 16-слотовий LRU-кеш `s_vu1ProgCaches` за 64-бітним хешем мікрокоду (`codeHash`) замість інвалідації при кожному `MPG` (`codeGeneration++`): перекомпіляції на меню впали з `791/с` (`30.3 мс/с`) до **`comp = 0 (0.0ms)`** ([20261215T070927Z-90c145c4](../logs/runs/20261215T070927Z-90c145c4/stdout.log)).
+  - Додано пропуск `commitReadyPipelines()` на вході в `run()`, коли конвеєри порожні.
+- **Перевірка (`EXE SHA: 9d486567f1ec85b64bf6399a80c15458bcd923e40917bcebad9b22e2b968ea88`):**
+  - `PS2VU1` (`NFSMW_VU1_JIT=1`): **44 Passed / 6 Failed** (без регресій).
+  - `MainMenuBenchmark` 22 с ([20261215T070854Z-f60eb60a](../logs/runs/20261215T070854Z-f60eb60a/summary.md)): **`14.419 ID/с`** (`p50=14.0`, `p95=15.6`, `p99=15.92`, `65` змін пікселів, `130` нових ID за `9.016 с`, `0` пропущених ID, `VU1 = 4944.9 мс / 9.040 с` ≈ `547 мс/с`, `error=0`). (Розкид `14.4–18.4 ID/с` між вікнами зумовлений різною щільністю геометрії при обертанні камери в `MainMenu.fng`).
+
 ## [2026-12-14] Оптимізація VU1 JIT чейну (`resolvePending`, inline AVX2 `CLIP`, `flushPipelines`), нативний `bStrCpy` і FPS HUD (**`18.433 ID/с`**, `p99=19.9`)
 
 **Тип доказу: контрольні прогони `MainMenuBenchmark` (`20261214T135031Z-f19851fa`, `20261214T135102Z-a5622ca1`, `20261214T135705Z-4acb768b`, `20261214T140019Z-7987361b`, `20261214T140321Z-ecdc8050`, `20261214T140651Z-d0eaa141`), юніт-тести `PS2VU1`.**
