@@ -2803,39 +2803,67 @@ static uint32_t g_nfsPadDataAddr[2] = {0u, 0u};
 static uint32_t g_nfsPadFrameCounter = 0u;
 static bool g_holdMenuBenchmarkInput = false;
 
+#include <chrono>
+static bool g_splashExited = false;
+
 void updateNfsPadData(uint8_t *rdram) {
   uint16_t btn = 0xFFFFu; // active low (0 = pressed, 1 = released)
 
 #ifdef _WIN32
-  const bool kEnter = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
-  const bool kSpace = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
-  const bool kEsc = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-  const bool kBack = (GetAsyncKeyState(VK_BACK) & 0x8000) != 0;
-  const bool kTab = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
-  const bool kUp = (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
-  const bool kDown = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
-  const bool kLeft = (GetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
-  const bool kRight = (GetAsyncKeyState(VK_RIGHT) & 0x8000) != 0;
-  const bool kW = (GetAsyncKeyState('W') & 0x8000) != 0;
-  const bool kS = (GetAsyncKeyState('S') & 0x8000) != 0;
-  const bool kA = (GetAsyncKeyState('A') & 0x8000) != 0;
-  const bool kD = (GetAsyncKeyState('D') & 0x8000) != 0;
-  const bool kX = (GetAsyncKeyState('X') & 0x8000) != 0;
-  const bool kZ = (GetAsyncKeyState('Z') & 0x8000) != 0;
-  const bool kC = (GetAsyncKeyState('C') & 0x8000) != 0;
-  const bool kV = (GetAsyncKeyState('V') & 0x8000) != 0;
-  const bool kQ = (GetAsyncKeyState('Q') & 0x8000) != 0;
-  const bool kE = (GetAsyncKeyState('E') & 0x8000) != 0;
-  const bool kShift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-  const bool kCtrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-  const bool kR = (GetAsyncKeyState('R') & 0x8000) != 0;
-  const bool kP = (GetAsyncKeyState('P') & 0x8000) != 0;
+  using Clock = std::chrono::steady_clock;
+  const auto now = Clock::now();
+  auto pollKey = [&](int vk, Clock::time_point &holdUntil) -> bool {
+    const SHORT st = GetAsyncKeyState(vk);
+    if ((st & 0x8000) != 0) {
+      holdUntil = now + std::chrono::milliseconds(80);
+      return true;
+    }
+    if ((st & 0x0001) != 0) {
+      if (now >= holdUntil) {
+        holdUntil = now + std::chrono::milliseconds(80);
+      }
+      return true;
+    }
+    return now < holdUntil;
+  };
 
-  // Start (bit 3) - Enter, Space, P
-  if (kEnter || kSpace || kP)
+  static Clock::time_point hEnter{}, hSpace{}, hEsc{}, hBack{}, hTab{};
+  static Clock::time_point hUp{}, hDown{}, hLeft{}, hRight{};
+  static Clock::time_point hW{}, hS{}, hA{}, hD{}, hX{}, hZ{}, hC{}, hV{};
+  static Clock::time_point hQ{}, hE{}, hShift{}, hCtrl{}, hR{}, hP{};
+  static Clock::time_point h1{}, h3{};
+
+  const bool kEnter = pollKey(VK_RETURN, hEnter);
+  const bool kSpace = pollKey(VK_SPACE, hSpace);
+  const bool kEsc = pollKey(VK_ESCAPE, hEsc);
+  const bool kBack = pollKey(VK_BACK, hBack);
+  const bool kTab = pollKey(VK_TAB, hTab);
+  const bool kUp = pollKey(VK_UP, hUp);
+  const bool kDown = pollKey(VK_DOWN, hDown);
+  const bool kLeft = pollKey(VK_LEFT, hLeft);
+  const bool kRight = pollKey(VK_RIGHT, hRight);
+  const bool kW = pollKey('W', hW);
+  const bool kS = pollKey('S', hS);
+  const bool kA = pollKey('A', hA);
+  const bool kD = pollKey('D', hD);
+  const bool kX = pollKey('X', hX);
+  const bool kZ = pollKey('Z', hZ);
+  const bool kC = pollKey('C', hC);
+  const bool kV = pollKey('V', hV);
+  const bool kQ = pollKey('Q', hQ);
+  const bool kE = pollKey('E', hE);
+  const bool kShift = pollKey(VK_SHIFT, hShift);
+  const bool kCtrl = pollKey(VK_CONTROL, hCtrl);
+  const bool kR = pollKey('R', hR);
+  const bool kP = pollKey('P', hP);
+  const bool k1 = pollKey('1', h1);
+  const bool k3 = pollKey('3', h3);
+
+  // Start (bit 3) - Space, P, or Enter while on splash screen
+  if (kSpace || kP || (kEnter && !g_splashExited))
     btn &= ~(1u << 3);
-  // Select (bit 0) - Tab, Backspace, R
-  if (kTab || kBack || kR)
+  // Select (bit 0) - Tab, R
+  if (kTab || kR)
     btn &= ~(1u << 0);
 
   // D-Pad: Arrow keys / WASD
@@ -2849,16 +2877,16 @@ void updateNfsPadData(uint8_t *rdram) {
     btn &= ~(1u << 7); // Left
 
   // Action buttons:
-  // Cross (bit 14) - Enter, Space, X, W, Up (Confirm / Accelerate)
-  if (kX || kEnter || kSpace || kW || kUp)
+  // Cross (bit 14) - X, or Enter after leaving splash screen
+  if (kX || (kEnter && g_splashExited))
     btn &= ~(1u << 14);
-  // Square (bit 15) - Z, S, Down (Brake / Reverse)
-  if (kZ || kS || kDown)
+  // Square (bit 15) - Z (Brake / Reverse)
+  if (kZ)
     btn &= ~(1u << 15);
   // Circle (bit 13) - C, Ctrl (Handbrake / Cancel)
   if (kC || kCtrl)
     btn &= ~(1u << 13);
-  // Triangle (bit 12) - V, Esc, Back (Camera / Back)
+  // Triangle (bit 12) - V, Esc, Backspace (Camera / Back)
   if (kV || kEsc || kBack)
     btn &= ~(1u << 12);
 
@@ -2870,10 +2898,10 @@ void updateNfsPadData(uint8_t *rdram) {
   if (kE)
     btn &= ~(1u << 11);
   // L2 (bit 8) - '1'
-  if (GetAsyncKeyState('1') & 0x8000)
+  if (k1)
     btn &= ~(1u << 8);
   // R2 (bit 9) - '3'
-  if (GetAsyncKeyState('3') & 0x8000)
+  if (k3)
     btn &= ~(1u << 9);
 #endif
 
@@ -4520,6 +4548,9 @@ void override_sub_00267EA0(uint8_t *rdram, R5900Context *ctx,
   ::sub_00267EA0_0x267ea0(rdram, ctx, runtime);
   if (ctx->pc == ra && isValidGuestPtr(obj)) {
     const uint32_t new2C = readGuest32(rdram, obj + 0x2Cu);
+    if (msg == 0x406415E3u) {
+      g_splashExited = true;
+    }
     if (new2C != prev2C) {
       std::printf("[nfsmw-splash] flag2C changed %u -> %u after msg=0x%08X!\n",
                   prev2C, new2C, msg);
@@ -7376,6 +7407,7 @@ void override_sub_003002F0(uint8_t *rdram, R5900Context *ctx,
   if (isValidGuestPtr(a0)) {
     writeGuest32(rdram, a0 + 4u, 0u);
     writeGuest32(rdram, a0 + 8u, 0xFFFFFFFFu); // v1 = -1
+    writeGuest32(rdram, a0 + 0x0Cu, 0u);       // head = 0 (delay slot 0x30030C)
   }
 
   uint32_t a1 = 0u;
@@ -7431,6 +7463,7 @@ void override_sub_00300300(uint8_t *rdram, R5900Context *ctx,
 
   if (isValidGuestPtr(v0)) {
     writeGuest32(rdram, v0 + 4u, v1);
+    writeGuest32(rdram, v0 + 8u, 0u); // head = 0 (delay slot 0x30030C)
   }
 
   if (a1 == 0u || !isValidGuestPtr(a1)) {

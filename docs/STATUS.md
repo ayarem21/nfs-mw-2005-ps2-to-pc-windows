@@ -9,9 +9,23 @@
 | Boot / ресурси / ввід | Збережені прогони доходять до `MainMenu.fng`; `NFSMW_AUTO_LEFT=1` працює без зависань | Повний заїзд, career, save/load і звук |
 | GS | GPU-only (`21217718…`) без `wait_idle()` на нормальному кадрі (3-слотовий `ReadbackRing` + `Vulkan::Fence`); `GS autonomous replay` 4/4 межі **Passed** | PAL scanout щодо незалежного PCSX2-еталона (R2.1–R2.2) і перевірка заїзду (R9) |
 | VU1 | x86-64 VU1 JIT (`ps2recomp-vu1-jit.patch`, `NFSMW_VU1_JIT=1`) | Головне вузьке місце `MainMenu.fng` (`~70–78%` часу кадру в VU1 + ~95k викликів `gifTransfer/с`) |
-| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`, `NFSMW_ASYNC_VIF1=1`): **28.891 ID/с** (`p50=28.971`, `p95=31.5`, `p99=31.9`) без миготіння | Cadence оригіналу (R8) та подальше зниження вартості VU1/VIF1 |
+| Продуктивність | Splash `flips` зріс з `58–66` до `81–108` (`readback_ms` удвічі менший); `MainMenu.fng` (`NFSMW_VU1_JIT=1`, `NFSMW_GS_PIPELINED_READBACK=1`, `NFSMW_ASYNC_VIF1=1`): **30.454 ID/с** (`p50=30.77`, `p95=32.338`, `p99=32.841`) без миготіння | Cadence оригіналу (R8) та подальше зниження вартості VU1/VIF1 |
 | Тести | `PS2VU1` (`NFSMW_VU1_JIT=1`): **44/50 Passed**; `PS2GS` (`r4-replay-verify.bin`): 1:1 GPU replay **Passed** | Повний прогін `ps2x_tests.exe` після R6/R7 та переведення старих GS CPU-тестів |
 | Відтворюваність | 37 патчів у `compilar.ps1` (включно з `ps2recomp-vu1-jit.patch` і `ps2recomp-gs-readback-ring.patch`, перевірено `git apply --check`) | Повна чиста перезбірка з нуля (R0a merge) |
+
+## [2026-12-15] Усунення розсинхрону черги вводу (`ActionQueue::Flush`, `head=0`) і перехід на `Enter` з першого натискання
+
+**Тип доказу: аналіз MIPS/C++ коду, контрольний тест сплеш-екрана (`20261215T124327Z-af080550`) та `MainMenuBenchmark` (`20261215T124518Z-46cd7d8b`, `EXE SHA: ef9502ebc5923de7833ca39fe09cf11b1d0966b7f25877bac9a43fc1c1457af4`).**
+
+- **Першопричина «настакування» та ігнорування `Enter`:**
+  - Оверрайди `override_sub_003002F0` (`ActionQueue::Flush`) та `override_sub_00300300` (`nfs_overrides.cpp`) скидали `count=0` і `tail=-1`, але пропускали скидання `head=0` (`a0+0x0C` / `v0+0x08`) у гілці, де список пристроїв ініціалізований (`a1 != 0 && headNode != 0`), тоді як оригінальний MIPS delay slot `0x30030C: sw $zero, 0x8($v0)` виконувався завжди.
+  - Через це після кожного `Flush` (`PushScreen`, `JoyEnable`/`JoyDisable`) кільцевий буфер `ActionQueue` (`0x006340A0`) отримував зсув `head != (tail + 1) % 50` (до 7+ слотів), і `cFEngJoyInput::HandleJoy` (`0x0023FD50`) читав старі/порожні слоти замість нових подій клавіатури.
+- **Виправлення (`nfs_overrides.cpp`):**
+  - Додано безумовне скидання `head=0` в `override_sub_003002F0` та `override_sub_00300300`.
+  - Прибрано перекриття `kW`/`kUp` з `Cross` і `kS`/`kDown` з `Square` у `updateNfsPadData()`; додано 80мс latch через `GetAsyncKeyState` (`0x0001`) та перемикання `Enter` (`Start` до виходу зі сплешу → `Cross` після `msg=0x406415E3` у `override_sub_00267EA0`).
+- **Перевірка:**
+  - `NFSMW_TEST_SPLASH_ENTER=1` ([20261215T124327Z-af080550](../logs/runs/20261215T124327Z-af080550/stdout.log)): перше ж натискання після `flag2C=1` миттєво надіслало `msg=0x406415E3` і перевело в `MainMenu.fng` (`MC_Main.fng` → `MainMenu.fng`).
+  - Чистий `MainMenuBenchmark` ([20261215T124518Z-46cd7d8b](../logs/runs/20261215T124518Z-46cd7d8b/summary.md)): **`30.454 ID/с`** (`p50=30.77`, `p95=32.338`, `p99=32.841`, `427` нових ID за `14.021 с`, `0` пропущених ID, `VU1 = 6930.23 мс / 13.010 с`, `error=0`).
 
 ## [2026-12-15] Усунення 64 КБ `memset` у `VU1Interpreter::resetScheduler()` і асинхронний фоновий `VIF1` (`19.9 → 32.3 ID/с`)
 
