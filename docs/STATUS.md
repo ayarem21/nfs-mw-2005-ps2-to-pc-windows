@@ -1,6 +1,14 @@
 # Поточний стан і журнал досліджень
 
-Оновлено **2026-12-14**. Ціль: `SLES-53857`, European Black Edition, штатний темп PAL і правильне зображення. [План реалізації](ROADMAP.md) · [Блокери](CURRENT_ISSUE.md) · [Гіпотези](HYPOTHESES.md).
+Оновлено **2026-12-21**. Ціль: `SLES-53857`, European Black Edition, штатний темп PAL і правильне зображення. [Матриця можливостей (CAPABILITIES)](CAPABILITIES.md) · [Активні Change Packs](packs/) · [Гіпотези](HYPOTHESES.md).
+
+> **Формат журналу:** сюди додаємо лише короткий підсумок сесії/паку (3–6 рядків + посилання на прогони), а детальні дослідження виносимо в `docs/research/<topic>/`. Історичні [ROADMAP](ROADMAP.md) та [CURRENT_ISSUE](CURRENT_ISSUE.md) замінено на [CAPABILITIES.md](CAPABILITIES.md) + тимчасові Change Packs.
+
+## [2026-12-21] Перехід на Living Capabilities + Transient Change Packs
+
+- Створено єдину матрицю зрілості [CAPABILITIES.md](CAPABILITIES.md) із git-якорями доменів та скрипт перевірки [check_docs.py](../scripts/check_docs.py).
+- Відкрито перший пакет [pack-01-menu-50fps-and-artifacts.md](packs/pack-01-menu-50fps-and-artifacts.md) (`VU1` трикутні артефакти в `MainMenu.fng` + вихід на 50 FPS PAL).
+- Зафіксовано останній базовий прогін `MainMenuBenchmark`: `37.771 ID/с` (`p50=38.0`, `0` skipped ID у `20261215T133409Z-6cfb3e9b`).
 
 ## Актуальне резюме
 

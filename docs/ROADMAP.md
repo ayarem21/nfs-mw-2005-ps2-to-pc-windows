@@ -1,3 +1,5 @@
+> **[АРХІВ / ЗАМІНЕНО 2026-12-21]:** Актуальний стан порту див. у [CAPABILITIES.md](CAPABILITIES.md), а поточні задачі — у [packs/](packs/). Цей файл збережено для історичних посилань.
+
 # План: правильний Vulkan-рендер і штатний темп PAL
 
 Оновлено 2026-12-08 після завершення **R6 (x86-64 VU1 JIT, `ps2recomp-vu1-jit.patch`, 7.898 ID/с)**. Старіший опис нижче фіксує базовий план; актуальні прогони й SHA — [STATUS](STATUS.md), блокери — [CURRENT_ISSUE](CURRENT_ISSUE.md), зовнішні аналоги — [RESEARCH_EXAMPLES](RESEARCH_EXAMPLES.md).
