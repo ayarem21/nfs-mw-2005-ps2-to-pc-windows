@@ -11,12 +11,12 @@
 
 | Домен / Топік | Зрілість | Перевірка | Поточний стан і докази | Активний пак / Наступне |
 |---|---|---|---|---|
-| **1. EE / Kernel / Scheduler** | `L1` | `LIVE` | Гостьові дедлайни в `EeScheduler` (`PS2RuntimeInterrupt` 10/10), SLES-53857 завантажується до `MainMenu.fng`. Проблемне місце: `epRenderStripsLit` (`0x002092C0`) ~200–258 мс/с на EE (`eeCheckpointDue`). | [pack-01](packs/pack-01-menu-50fps-and-artifacts.md) |
-| **2. VU1 JIT & Pipeline** | `L1` | `PART` | 100% JIT без fallback (`FAST_F32=1`, `LAZY_FLAGS=1`, `DIRECT_EXIT_COMMIT=1`), `PS2VU1` тести. Відомий блокер: розтягнуті трикутники на фоні `MainMenu.fng` + звузити `directExitCommit` до безпечних виходів (`hasEbit`). | [pack-01](packs/pack-01-menu-50fps-and-artifacts.md) |
-| **3. GS / GSParallelBackend / VSync** | `L1` | `PART` | Vulkan `paraLLEl-GS` із 3-слотовим `ReadbackRing`, PAL `512x512`, відсутнє миготіння в `MainMenu.fng`. `NFSMW_ASYNC_GS_GIF=2` (`gifWorker`) дає ~+4 ID/с, але інколи зависає на `Loading.fng`. | [pack-01](packs/pack-01-menu-50fps-and-artifacts.md) |
+| **1. EE / Kernel / Scheduler** | `L1` | `LIVE` | Гостьові дедлайни в `EeScheduler` (`PS2RuntimeInterrupt` 10/10), `inline eeCheckpointDue()` (16x batching, чекпоїнти знижено 15x). Проблемне місце: `0x00209470` (`epRenderStripsLit`) ~135–217 мс/с. | — |
+| **2. VU1 JIT & Pipeline** | `L1` | `LIVE` | 100% JIT без fallback (`FAST_F32=1`, `DIRECT_EXIT_COMMIT=1`, `EAGER_XGKICK=1`, `checkViStall` для `pendingVi`). Трикутні артефакти в `MainMenu.fng` усунуто. | — |
+| **3. GS / GSParallelBackend / VSync** | `L1` | `LIVE` | Vulkan `paraLLEl-GS` + `FLAG_VSYNC_HINT` у вікні Raylib (без розривів кадрів), `gifWorker` (16 КБ / 1 мс, 8 Granite-індексів) стабільно проходить `Loading.fng`. | — |
 | **4. Input / ActionQueue / Pad** | `L2` | `LIVE` | Фікс `head = 0` у `ActionQueue::Flush` (`0x003002F0`/`0x00300300`), 80 мс latch, `Enter` → `Cross` після Splash (`6df4be1`). `Splash` → `MainMenu` з першого натискання. | — |
-| **5. Frontend (Splash / MainMenu.fng)** | `L1` | `LIVE` | `37.771 ID/с` (`p50=38.0`, HUD `38.7 FPS / 25.8 ms`, `0` skipped ID у `20261215T133409Z-6cfb3e9b`). Потрібно: прибрати трикутні артефакти й дотягнути до 50 FPS PAL (`<= 20.0 ms/f`). | [pack-01](packs/pack-01-menu-50fps-and-artifacts.md) |
-| **6. InGame / Quick Race (`BootFE → InGame`)** | `L0` | `LIVE` | Зависає при переході з `MainMenu` у Quick Race (`sub_00317D10` після повернення `FEManager::StopFE`). | Черга (`pack-02`) |
+| **5. Frontend (Splash / MainMenu.fng)** | `L1` | `LIVE` | `Splash` рівні `50.0 FPS PAL` (`skipped=0`, точний 20 мс пейсер у `0x002088A8`); `MainMenu.fng` чистий без артефактів (~27.1 ID/с у бенчмарку, до 48–49 FPS на старті). | — |
+| **6. InGame / Quick Race (`BootFE → InGame`)** | `L0` | `LIVE` | Зависає при переході з `MainMenu` у Quick Race (`sub_00317D10` після повернення `FEManager::StopFE`). | [pack-02](packs/pack-02-quick-race-boot.md) |
 | **7. Audio / SPU2 / IOP** | `L0` | `PART` | Базові IOP RPC та SPU2 не блокують `MainMenu`, але повноцінне тестування геймплейного звуку й стрімінгу ще попереду. | Черга (`pack-03`) |
 | **8. Build / Tooling / Diagnostics** | `L2` | `LIVE` | `ejecutar.ps1 -RecordRun`, `run_report.py`, `recomp_helper` callgraph/memory-refs, `check_docs.py`. | — |
 

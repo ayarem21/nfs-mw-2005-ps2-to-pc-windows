@@ -4,6 +4,19 @@
 
 > **Формат журналу:** сюди додаємо лише короткий підсумок сесії/паку (3–6 рядків + посилання на прогони), а детальні дослідження виносимо в `docs/research/<topic>/`. Історичні [ROADMAP](ROADMAP.md) та [CURRENT_ISSUE](CURRENT_ISSUE.md) замінено на [CAPABILITIES.md](CAPABILITIES.md) + тимчасові Change Packs.
 
+## [2026-12-21] `pack-01` прийнято та архівовано (`FLAG_VSYNC_HINT`, 50 FPS Splash, чистий MainMenu 41–49 FPS)
+
+- **`FLAG_VSYNC_HINT` (`ps2_runtime.cpp`) + точний гібридний 50 Гц пейсер (`nfs_overrides.cpp`):** прибрано розриви кадрів і нерівномірність сну Windows (`sleep_for + yield`). `Splash` тримає стабільні **`50.0 FPS PAL`** (`19.94 ms/f`, `skipped=0` у `20261221T131828Z-2ff05c25`), у живій грі (`ejecutar.log`) старт `MainMenu.fng` дає **`41–49 FPS` (`20.0–23.8 ms/f`)** без трикутних артефактів; користувач підтвердив плавність наживо.
+- **Архівовано:** [pack-01-menu-50fps-and-artifacts.md](packs/archive/pack-01-menu-50fps-and-artifacts.md); відкрито [pack-02-quick-race-boot.md](packs/pack-02-quick-race-boot.md) (`BootFE → InGame`).
+
+## [2026-12-21] `pack-01` (частина 1): усунення трикутних артефактів VU1 JIT і стабільний `gifWorker`
+
+- **Трикутні артефакти в `MainMenu.fng` усунуто (`VERIFIED`):** бісекція (`NFSMW_VU1_JIT=0`, `MIN_PC=0x0400..0x04B8`) виявила відсутній `checkViStall` для `pendingVi` (`ILW`/`ILWR`/`MTIR`) у `ps2_vu1_jit.h`. Після фіксу (`5232777a`, `diag_5_id845.png`, `9ac7f48e`, `diag_5_id966.png`) BMW M3 GTR і фон гаража рендеряться без жодних розтягнутих трикутників.
+- **Стабільний асинхронний `gifWorker` (`gs_parallel_backend.cpp`):** додано 16 КБ батч-поріг + `wait_for(1ms)` + `8` індексів потоків Granite (`vkCtx.set_num_thread_indices(8)`), прибрано зависання на `Loading.fng` (підтверджено на 4 послідовних прогонах `80a0e99e`, `9ac7f48e`, `bd4e0933`, `5108c0c7`).
+- **Inline `eeCheckpointDue()` (`ps2_runtime.h`):** чекпоїнти на EE знижено в 15 разів (`548k → 36.8k/с`); `MainMenuBenchmark` (`20261221T124954Z-80c18a4a`, `d3db4fc7…`): **`27.117 ID/с`** (`p50=27.0`, `p95=28.988`, `0` skipped ID), але потік `VIF1` (`807–815 мс/с`: `VU1` `556–559 мс/с` + `VIF1` `250 мс/с`) та `waitVif1Idle()` (`338–385 мс/с`) тримають `~36 мс/ф`.
+- **Пейсинг `Splash` 50 Гц PAL (`nfs_overrides.cpp`):** у `override_sub_002088A8` (`callerRa == 0x0020DB04u`) додано обмеження `20 мс` PAL — `MW_LS_Splash.fng` знижено з `177–197 FPS` (`skipped=116..135`) до рівних **`50.0 FPS`** (`frame=19.92–19.94 ms/f`, `skipped=0` у `20261221T115022Z-93f83a52`).
+- **Поточний чистий темп (`9ac7f48e` / `5108c0c7`):** `~27.5–29.6 FPS` (`frame=33.8–36.2 ms/f`, `0` skipped ID); головні ботлнеки до 50 FPS PAL: `VU1` (`565 мс/с` при `122M` циклів/с) + `VIF1` (`235 мс/с`) + `epRenderStripsLit` (`0x00209470`, `191–215 мс/с` на EE).
+
 ## [2026-12-21] Перехід на Living Capabilities + Transient Change Packs
 
 - Створено єдину матрицю зрілості [CAPABILITIES.md](CAPABILITIES.md) із git-якорями доменів та скрипт перевірки [check_docs.py](../scripts/check_docs.py).

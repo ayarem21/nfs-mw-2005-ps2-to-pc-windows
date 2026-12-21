@@ -3149,6 +3149,29 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
   if (callerRa == 0x0020DB04u) {
     runtime->gs().submitDisplayFlip(true, applyDisplay);
     g_ps2EngineFrameCount.fetch_add(1, std::memory_order_relaxed);
+
+    // NFSMW-Port: Pace uncapped 2D screens (e.g., MW_LS_Splash.fng) to PAL 50 Hz (20 ms)
+    // so animations don't run at 170+ FPS with erratic frame drops.
+    static const bool uncappedVblank = [] {
+      const char *v = std::getenv("NFSMW_UNCAPPED_VBLANK");
+      return v && v[0] == '1';
+    }();
+    if (!uncappedVblank) {
+      static auto s_nextPalFrame = std::chrono::steady_clock::now();
+      auto now = std::chrono::steady_clock::now();
+      constexpr auto kPalPeriod = std::chrono::microseconds(20000);
+      if (now < s_nextPalFrame) {
+        const auto rem = s_nextPalFrame - now;
+        if (rem > std::chrono::milliseconds(2)) {
+          std::this_thread::sleep_for(rem - std::chrono::milliseconds(2));
+        }
+        while (std::chrono::steady_clock::now() < s_nextPalFrame) {
+          std::this_thread::yield();
+        }
+        now = std::chrono::steady_clock::now();
+      }
+      s_nextPalFrame = (now - s_nextPalFrame < kPalPeriod) ? (s_nextPalFrame + kPalPeriod) : (now + kPalPeriod);
+    }
   } else {
     applyDisplay();
   }
