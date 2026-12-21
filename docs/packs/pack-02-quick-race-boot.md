@@ -11,9 +11,13 @@
 
 ## 1. Explore (Факти та невідоме)
 
-- `[VERIFIED]` У попередніх сесіях зафіксовано зависання при запуску Quick Race після натискання в `MainMenu.fng` (`BootFE → InGame` у `sub_00317D10` після повернення `FEManager::StopFE`).
-- `[UNKNOWN]` На якій саме адресі / функції (`PC` або потік `EeScheduler` / `WaitSema` / завантаження ресурсів `ZZDATA`) зупиняється виконання під час запуску Quick Race?
-- `[UNKNOWN]` Чи пов'язано зависання з `EeScheduler` / `CDVD` / `IOP RPC` чи з гостьовою функцією в `sub_00317D10`?
+- `[VERIFIED]` У прогоні `20261221T133537Z-b239f300` і `20261221T135601Z-096c4ef7` виявлено перше зависання в `sub_002A10F0` (`FEMinList::RemHead`), спричинене викликом нативного `sub_00162500_0x162500` (`MemoryPool::Free`) через неперехоплені `builtin_vec_delete` (`0x003217A0` / `0x003217A8`). Глобально перенаправлено `sub_00162500_0x162500` на `override_sub_00162500`.
+- `[VERIFIED]` Виправлено зникнення меню після `MC_Main.fng` (`MemoryCard::EndBootSequence` `0x002471E8` при відкритті `MainMenu.fng` + обмеження `skip-list` лише стадією до `MainMenu.fng`).
+- `[VERIFIED]` У `20261221T161057Z-e7e89243` зафіксовано зависання в `SNDAEMS_removemodulebank` (`0x004597E0`, цикл `0xFFFFFFB0` при порожньому списку/відсутньому банку). Додано перевірку списку в `override_sub_004597E0` / `override_sub_001A7BB8`.
+- `[VERIFIED]` У `20261221T161419Z-e5be9e07` зафіксовано `[guest-branch:missing-target]` на `0x002690A0` (злита функція всередині `0x00269058..0x002690B8`). Розділено в `funcmap.csv` + `override_sub_002690A0`.
+- `[VERIFIED]` У `20261221T161707Z-af341ca8` гра дійшла до екрана завантаження гонки (`LoadingControllerScreen` / `CONTROLS` на `50.0 FPS | Pres: 50`), де в іншому потоці виявлено черговий `[guest-branch:missing-target]` на `0x003A5C20` (всередині `0x003A5C18..0x003A5C30`).
+- `[VERIFIED]` Попередній аудит `SLES_538.57` показав до 745 вказівників (vtable/колбеки + jump-tables), що потрапляють усередину функцій `funcmap.csv`, і потребують системного розділення `funcmap.csv` та регенерації замість точкових оверрайдів.
+- `[UNKNOWN]` Чому `LoadingControllerScreen` (`CONTROLS`) рендерить чорний фон замість фонових текстур завантаження.
 
 ---
 

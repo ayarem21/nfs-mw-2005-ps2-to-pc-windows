@@ -4,6 +4,13 @@
 
 > **Формат журналу:** сюди додаємо лише короткий підсумок сесії/паку (3–6 рядків + посилання на прогони), а детальні дослідження виносимо в `docs/research/<topic>/`. Історичні [ROADMAP](ROADMAP.md) та [CURRENT_ISSUE](CURRENT_ISSUE.md) замінено на [CAPABILITIES.md](CAPABILITIES.md) + тимчасові Change Packs.
 
+## [2026-12-21] `pack-02` (частково): усунення зависань `FEMinList`/`SNDAEMS` та перехід до системного аудиту `pack-03`
+
+- **`builtin_vec_delete` / `sub_00162500` (`nfs_overrides.cpp`):** перехоплено `0x003217A0`/`0x003217A8`/`0x002A98A8`/`0x0038FD08` + редірект `sub_00162500_0x162500`, що повністю прибрало пошкодження пам'яті хіпа та зависання `sub_002A10F0` (`FEMinList::RemHead`) і `Attrib::Collection::GetNode`.
+- **`MemoryCard::EndBootSequence` (`0x002471E8`):** виправлено зникнення меню після відкриття `MC_Main.fng` із головного меню.
+- **`SNDAEMS_removemodulebank` (`0x004597E0`) і `0x002690A0` (`funcmap.csv`):** прибрано нескінченний цикл `0xFFFFFFB0` на відсутньому звуковому банку та `[guest-branch:missing-target]` на `0x002690A0`; у `20261221T161707Z-af341ca8` гра дійшла до екрана завантаження гонки `CONTROLS` (`50.0 FPS`), але спіткнулась об чергову злиту функцію `0x003A5C20` (`0x003A5C18..0x003A5C30`).
+- **Додано [jugar.ps1](../scripts/jugar.ps1):** чистий запуск без автокнопок і діагностики. Відкрито системний [pack-03](packs/pack-03-funcmap-audit-and-loading-render.md) для глобального аудиту `funcmap.csv` та рендеру завантаження.
+
 ## [2026-12-21] `pack-01` прийнято та архівовано (`FLAG_VSYNC_HINT`, 50 FPS Splash, чистий MainMenu 41–49 FPS)
 
 - **`FLAG_VSYNC_HINT` (`ps2_runtime.cpp`) + точний гібридний 50 Гц пейсер (`nfs_overrides.cpp`):** прибрано розриви кадрів і нерівномірність сну Windows (`sleep_for + yield`). `Splash` тримає стабільні **`50.0 FPS PAL`** (`19.94 ms/f`, `skipped=0` у `20261221T131828Z-2ff05c25`), у живій грі (`ejecutar.log`) старт `MainMenu.fng` дає **`41–49 FPS` (`20.0–23.8 ms/f`)** без трикутних артефактів; користувач підтвердив плавність наживо.
