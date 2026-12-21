@@ -4,6 +4,11 @@
 
 > **Формат журналу:** сюди додаємо лише короткий підсумок сесії/паку (3–6 рядків + посилання на прогони), а детальні дослідження виносимо в `docs/research/<topic>/`. Історичні [ROADMAP](ROADMAP.md) та [CURRENT_ISSUE](CURRENT_ISSUE.md) замінено на [CAPABILITIES.md](CAPABILITIES.md) + тимчасові Change Packs.
 
+## [2026-12-21] Еталон плавного запуску без автокнопок (`20261221T165033Z-23a2413f`)
+
+- **Плавний режим 50 FPS PAL підтверджено наживо (`VERIFIED`):** запуск через `ejecutar.ps1 -RecordRun` із `NFSMW_PERF=1` та `SetTargetFPS(50)` (без `FLAG_VSYNC_HINT`, без `NFSMW_BENCH_MAIN_MENU` і без консольного `stdout`-блокування) дав стабільні **`50.0 FPS`** (`frame=19.97 ms/f`, `render=18.39–18.42 ms/f`, `displays=50`, `new=47..50`, `skipped=0..3` у `20261221T165033Z-23a2413f`).
+- **Оновлено [jugar.ps1](../scripts/jugar.ps1):** перенесено параметри цього еталонного запуску (`NFSMW_PERF=1`, локальний `TEMP`/`TMP`, перенаправлення `stdout`/`stderr` у файли `logs/jugar_stdout.log` та `logs/jugar_stderr.log`, без автокнопок і `NFSMW_DIAG*`).
+
 ## [2026-12-21] `pack-02` (частково): усунення зависань `FEMinList`/`SNDAEMS` та перехід до системного аудиту `pack-03`
 
 - **`builtin_vec_delete` / `sub_00162500` (`nfs_overrides.cpp`):** перехоплено `0x003217A0`/`0x003217A8`/`0x002A98A8`/`0x0038FD08` + редірект `sub_00162500_0x162500`, що повністю прибрало пошкодження пам'яті хіпа та зависання `sub_002A10F0` (`FEMinList::RemHead`) і `Attrib::Collection::GetNode`.
