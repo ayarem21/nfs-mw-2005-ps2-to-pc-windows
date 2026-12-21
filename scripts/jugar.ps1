@@ -22,6 +22,7 @@ if ($ExePath) {
 
 $elf = Get-NfsElf
 $gamedir = Get-NfsGameDir
+$PortRoot = Split-Path -Parent $PSScriptRoot
 $LogsDir = Join-Path $PortRoot 'logs'
 $TmpDir = Join-Path $LogsDir 'tmp'
 New-Item -ItemType Directory -Path $LogsDir, $TmpDir -Force | Out-Null
