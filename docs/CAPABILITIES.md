@@ -16,7 +16,7 @@
 | **3. GS / GSParallelBackend / VSync** | `L1` | `LIVE` | Vulkan `paraLLEl-GS` + `FLAG_VSYNC_HINT` у вікні Raylib (без розривів кадрів), `gifWorker` (16 КБ / 1 мс, 8 Granite-індексів) стабільно проходить `Loading.fng`. | — |
 | **4. Input / ActionQueue / Pad** | `L2` | `LIVE` | Фікс `head = 0` у `ActionQueue::Flush` (`0x003002F0`/`0x00300300`), 80 мс latch, `Enter` → `Cross` після Splash (`6df4be1`). `Splash` → `MainMenu` з першого натискання. | — |
 | **5. Frontend (Splash / MainMenu.fng)** | `L1` | `LIVE` | `Splash` рівні `50.0 FPS PAL` (`skipped=0`, точний 20 мс пейсер у `0x002088A8`); `MainMenu.fng` чистий без артефактів (~27.1 ID/с у бенчмарку, до 48–49 FPS на старті). | — |
-| **6. InGame / Quick Race (`BootFE → InGame`)** | `L0` | `LIVE` | Пройдено зависання `FEMinList`/`SNDAEMS`/`0x002690A0`, гра доходить до `LoadingControllerScreen` (`CONTROLS`). Наступне: глобальний аудит `funcmap.csv` (`0x003A5C20`) та фікс рендеру завантаження. | [pack-02](packs/pack-02-quick-race-boot.md), [pack-03](packs/pack-03-funcmap-audit-and-loading-render.md) |
+| **6. InGame / Quick Race (`BootFE → InGame`)** | `L0` | `LIVE` | Пройдено зависання `FEMinList`/`SNDAEMS`/`0x002690A0`, гра доходить до `LoadingControllerScreen` (`CONTROLS`). Наступне: глобальний аудит `funcmap.csv` (`0x003A5C20`) та фікс рендеру завантаження. | [pack-03](packs/pack-03-funcmap-audit-and-loading-render.md) |
 | **7. Audio / SPU2 / IOP** | `L0` | `PART` | Базові IOP RPC та SPU2 не блокують `MainMenu`, але повноцінне тестування геймплейного звуку й стрімінгу ще попереду. | Черга (`pack-03`) |
 | **8. Build / Tooling / Diagnostics** | `L2` | `LIVE` | `ejecutar.ps1 -RecordRun`, `run_report.py`, `recomp_helper` callgraph/memory-refs, `check_docs.py`. | — |
 

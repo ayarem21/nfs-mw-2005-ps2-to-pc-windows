@@ -1,6 +1,6 @@
 # Pack 02: Quick Race (`BootFE → InGame`) — усунення зависання при старті гонки
 
-- **Статус:** `Explore`
+- **Статус:** `Archived (Closed — handed off to pack-03)`
 - **Цільовий домен у `CAPABILITIES.md`:** `InGame / Quick Race (BootFE → InGame)`
 - **Мета (`Goal`):** Знайти та усунути причину зависання гри при переході з `MainMenu.fng` у Quick Race (виклик/цикл у `sub_00317D10` після повернення `FEManager::StopFE`), щоб гра завантажила трасу й автомобіль.
 - **Поза межами (`Out of Scope`):**
