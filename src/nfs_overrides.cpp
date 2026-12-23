@@ -8,6 +8,7 @@
 #include "game_overrides.h"
 #include "nfs_config.h"
 #include "ps2_stubs.h"
+#include "runtime/ee_scheduler.h"
 #include "runtime/ps2_memory.h"
 
 #include <atomic>
@@ -23,6 +24,12 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
+
+namespace ps2_stubs {
+bool dispatchSifCommand(uint8_t *rdram, PS2Runtime *runtime, uint32_t commandId,
+                        const void *packet, size_t packetSize) noexcept;
+void sceSifAddCmdHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+}
 
 // Forward declarations in global namespace:
 void sub_00203118_0x203118(uint8_t *rdram, R5900Context *ctx,
@@ -3186,6 +3193,12 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
       }
       s_nextPalFrame = (now - s_nextPalFrame < kPalPeriod) ? (s_nextPalFrame + kPalPeriod) : (now + kPalPeriod);
     }
+    // NFSMW-Port: eDisplayFrame paces frames on the host without yielding via
+    // waitVSync, so credit 1 PAL VBlank (20 ms @ 294.912 MHz) to EeScheduler
+    // to keep VBlankStart, EeTimers, IOP, and SNDDRV_thread running at 50 Hz.
+    if (runtime) {
+      runtime->eeScheduler().accountCycles(5898240u);
+    }
   } else {
     applyDisplay();
   }
@@ -3993,26 +4006,340 @@ void override_sub_001F42D8(uint8_t *rdram, R5900Context *ctx,
   ::sub_001F42D8_0x1f42d8(rdram, ctx, runtime);
 }
 
-// 0x0045A9E0: SndDriver_IsIdle - clear stuck sound/IOP busy flag 0x005BEC60
-// when audio streaming is disabled
+// 0x0045A9E0: SndDriver_IsIdle - native check on 0x005BEC60 (with transition log)
 void override_sub_0045A9E0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
-  (void)runtime;
-  const uint32_t ra = getRegU32(ctx, 31);
+  static uint32_t s_lastBusy = 0xFFFFFFFFu;
+  static uint32_t s_calls = 0;
+  ++s_calls;
   const uint32_t busy = readGuest32(rdram, 0x005BEC60u);
-  if (busy != 0u) {
-    static bool s_logged = false;
-    if (!s_logged) {
-      s_logged = true;
-      std::printf("[nfsmw-sound] sub_0045A9E0: clearing stuck 0x005BEC60=%u -> "
-                  "returning 1 (ra=0x%08X)\n",
-                  busy, ra);
-      std::fflush(stdout);
-    }
-    writeGuest32(rdram, 0x005BEC60u, 0u);
+  if (busy != s_lastBusy && s_calls <= 500000u) {
+    s_lastBusy = busy;
+    std::printf("[nfsmw-snddrv] SndDriver_IsIdle #%u: 0x005BEC60=%u (ra=0x%08X)\n",
+                s_calls, busy, getRegU32(ctx, 31));
+    std::fflush(stdout);
   }
-  setReturnU32(ctx, 1u);
-  ctx->pc = ra;
+  ::sub_0045A9E0_0x45a9e0(rdram, ctx, runtime);
+}
+
+void override_sub_00469088(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_rpcLog = 0;
+  const uint32_t cmd = getRegU32(ctx, 4);
+  const uint32_t data = getRegU32(ctx, 5);
+  const uint32_t size = getRegU32(ctx, 6);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (s_rpcLog < 16) {
+    ++s_rpcLog;
+    const uint32_t w0 = (data && isValidGuestPtr(data)) ? readGuest32(rdram, data) : 0u;
+    std::printf("[nfsmw-snddrv] SNDDRV_rpc #%d: cmd=%u data=0x%08X size=%u w0=0x%08X ra=0x%08X\n",
+                s_rpcLog, cmd, data, size, w0, ra);
+    std::fflush(stdout);
+  }
+  ::sub_00469088_0x469088(rdram, ctx, runtime);
+}
+
+void override_sub_00469AD8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_irqLog = 0;
+  const uint32_t pkt = getRegU32(ctx, 4);
+  const uint32_t preSp = getRegU32(ctx, 29);
+  const uint32_t c = isValidGuestPtr(pkt + 0x14u) ? readGuest32(rdram, pkt + 0x0Cu) : 0u;
+  const uint32_t t = isValidGuestPtr(pkt + 0x14u) ? readGuest32(rdram, pkt + 0x10u) : 0xDEADu;
+  const uint32_t preSema = readGuest32(rdram, 0x005C11A4u);
+  ::sub_00469AD8_0x469ad8(rdram, ctx, runtime);
+  if (s_irqLog < 4 || (t != 0u && s_irqLog < 16)) {
+    ++s_irqLog;
+    const int32_t s0 = (preSp >= 0x40u && isValidGuestPtr(preSp - 0x40u)) ? static_cast<int32_t>(readGuest32(rdram, preSp - 0x40u)) : -99;
+    const int32_t s4 = (preSp >= 0x40u && isValidGuestPtr(preSp - 0x3Cu)) ? static_cast<int32_t>(readGuest32(rdram, preSp - 0x3Cu)) : -99;
+    const uint32_t cb5A5164 = readGuest32(rdram, 0x005A5164u);
+    std::printf("[nfsmw-snddrv] SNDDRV_iopinterrupt #%d: preSp=0x%08X type=%u c=0x%08X sema=0x%X st=(%d,%d) cb5A5164=0x%08X\n",
+                s_irqLog, preSp, t, c, preSema, s0, s4, cb5A5164);
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0045A0C8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_aemsPoll = 0;
+  if (s_aemsPoll < 5) {
+    ++s_aemsPoll;
+    std::printf("[nfsmw-snddrv] sub_0045A0C8 ENTER #%d: ra=0x%08X\n",
+                s_aemsPoll, getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_0045A0C8_0x45a0c8(rdram, ctx, runtime);
+}
+
+void override_sub_0045A4E8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  const uint32_t a0 = getRegU32(ctx, 4);
+  if (s_log < 5) {
+    ++s_log;
+    const char *path = isValidGuestPtr(a0) ? reinterpret_cast<const char *>(rdram + a0) : "?";
+    std::printf("[nfsmw-snddrv] sub_0045A4E8 ENTER #%d: path='%.64s' ra=0x%08X\n",
+                s_log, path, getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_0045A4E8_0x45a4e8(rdram, ctx, runtime);
+  if (s_log <= 5) {
+    std::printf("[nfsmw-snddrv] sub_0045A4E8 EXIT #%d: v0=%d 5BEC60=%u\n",
+                s_log, static_cast<int32_t>(getRegU32(ctx, 2)),
+                readGuest32(rdram, 0x005BEC60u));
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0045A8A8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  if (s_log < 5) {
+    ++s_log;
+    std::printf("[nfsmw-snddrv] sub_0045A8A8 ENTER #%d: a0=0x%08X ra=0x%08X\n",
+                s_log, getRegU32(ctx, 4), getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_0045A8A8_0x45a8a8(rdram, ctx, runtime);
+  if (s_log <= 5) {
+    std::printf("[nfsmw-snddrv] sub_0045A8A8 EXIT #%d: v0=%d 5BEC60=%u\n",
+                s_log, static_cast<int32_t>(getRegU32(ctx, 2)),
+                readGuest32(rdram, 0x005BEC60u));
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0045A6A8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  const bool doLog = (s_log < 5);
+  if (doLog) {
+    ++s_log;
+    std::printf("[nfsmw-snddrv] sub_0045A6A8 ENTER #%d: ra=0x%08X 5BECE0=(%d,%d) 5BECD8=%d 5BECDC=%d 5BECF8=%d\n",
+                s_log, getRegU32(ctx, 31),
+                static_cast<int8_t>(rdram[0x005BECE0u]),
+                static_cast<int8_t>(rdram[0x005BECE1u]),
+                static_cast<int32_t>(readGuest32(rdram, 0x005BECD8u)),
+                static_cast<int32_t>(readGuest32(rdram, 0x005BECDCu)),
+                static_cast<int8_t>(rdram[0x005BECF8u]));
+    std::fflush(stdout);
+  }
+  ::sub_0045A6A8_0x45a6a8(rdram, ctx, runtime);
+  if (doLog) {
+    std::printf("[nfsmw-snddrv] sub_0045A6A8 EXIT #%d: 5BECE0=(%d,%d) 5BECF8=%d 5BEC60=%u\n",
+                s_log,
+                static_cast<int8_t>(rdram[0x005BECE0u]),
+                static_cast<int8_t>(rdram[0x005BECE1u]),
+                static_cast<int8_t>(rdram[0x005BECF8u]),
+                readGuest32(rdram, 0x005BEC60u));
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0045C6B0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  if (s_log < 5) {
+    ++s_log;
+    std::printf("[nfsmw-snddrv] sub_0045C6B0 ENTER #%d: ra=0x%08X 5BECE0=%u 5BECF8=%u 5BFD00=%d\n",
+                s_log, getRegU32(ctx, 31),
+                rdram[0x005BECE0u], rdram[0x005BECF8u],
+                static_cast<int32_t>(readGuest32(rdram, 0x005BFD00u)));
+    std::fflush(stdout);
+  }
+  ::sub_0045C6B0_0x45c6b0(rdram, ctx, runtime);
+}
+
+void override_sub_0046BA40(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  if (s_log < 5) {
+    ++s_log;
+    std::printf("[nfsmw-snddrv] Snd::Dma::QueueRequest #%d: a0=0x%08X a1=0x%08X a2=0x%08X a3=0x%08X ra=0x%08X\n",
+                s_log, getRegU32(ctx, 4), getRegU32(ctx, 5),
+                getRegU32(ctx, 6), getRegU32(ctx, 7), getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_0046BA40_0x46ba40(rdram, ctx, runtime);
+  if (s_log <= 5) {
+    std::printf("[nfsmw-snddrv] Snd::Dma::QueueRequest EXIT #%d: v0=0x%08X\n",
+                s_log, getRegU32(ctx, 2));
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0046A840(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_cnt = 0;
+  if (s_cnt < 5) {
+    ++s_cnt;
+    std::printf("[nfsmw-snddrv] SNDPLATFORM_restore ENTER #%d: 5BEE78=%u 5BEE79=%u 5BEE80=%u 5BEF40=%u 5C11AD=%u 5BEF38=0x%08X ra=0x%08X\n",
+                s_cnt, rdram[0x005BEE78u], rdram[0x005BEE79u],
+                readGuest32(rdram, 0x005BEE80u), readGuest32(rdram, 0x005BEF40u),
+                rdram[0x005C11ADu], readGuest32(rdram, 0x005BEF38u),
+                getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_0046A840_0x46a840(rdram, ctx, runtime);
+  if (s_cnt <= 5) {
+    std::printf("[nfsmw-snddrv] SNDPLATFORM_restore EXIT #%d: 5BEE80=%u pc=0x%08X\n",
+                s_cnt, readGuest32(rdram, 0x005BEE80u), ctx->pc);
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0045F1E8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_calls = 0;
+  static uint32_t s_restoreCalls = 0;
+  ++s_calls;
+  if (s_restoreCalls < 0u) {
+    ++s_restoreCalls;
+    std::printf("[nfsmw-snddrv] sub_0045F1E8 (inRestore #%u, call #%u): a0=%d 5BEE78=%u 5C11AD=%u 5BEE80=%u 5BEF40=%u\n",
+                s_restoreCalls, s_calls, static_cast<int32_t>(getRegU32(ctx, 4)),
+                rdram[0x005BEE78u], rdram[0x005C11ADu],
+                readGuest32(rdram, 0x005BEE80u),
+                readGuest32(rdram, 0x005BEF40u));
+    std::fflush(stdout);
+  } else if (s_calls <= 3u) {
+    std::printf("[nfsmw-snddrv] sub_0045F1E8 #%u: a0=%d 5BEE78=%u 5C11AD=%u 5BEE80=%u 5BEF40=%u 5BEF34=%d\n",
+                s_calls, static_cast<int32_t>(getRegU32(ctx, 4)),
+                rdram[0x005BEE78u], rdram[0x005C11ADu],
+                readGuest32(rdram, 0x005BEE80u),
+                readGuest32(rdram, 0x005BEF40u),
+                static_cast<int16_t>(readGuest16(rdram, 0x005BEF44u)));
+    std::fflush(stdout);
+  }
+  ::sub_0045F1E8_0x45f1e8(rdram, ctx, runtime);
+}
+
+void override_sub_0045F298(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_calls = 0;
+  ++s_calls;
+  if (s_calls <= 3u || (rdram[0x005BECF8u] != 0u && s_calls <= 10u)) {
+    std::printf("[nfsmw-snddrv] sub_0045F298 #%u: 5BEE7A=%u p0=0x%08X p1=0x%08X\n",
+                s_calls, rdram[0x005BEE7Au],
+                readGuest32(rdram, 0x005BEE84u),
+                readGuest32(rdram, 0x005BEE88u));
+    std::fflush(stdout);
+  }
+  ::sub_0045F298_0x45f298(rdram, ctx, runtime);
+}
+
+void override_sub_0046BD18(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  const uint64_t arg0 = GPR_U64(ctx, 4);
+  const uint32_t id = static_cast<uint32_t>(arg0 & 0xFFFFFFFFull);
+  const uint32_t ptr = static_cast<uint32_t>(arg0 >> 32);
+  const uint32_t stBefore = (ptr && isValidGuestPtr(ptr + 0x18u)) ? readGuest32(rdram, ptr + 0x14u) : 0xDEADu;
+  ::sub_0046BD18_0x46bd18(rdram, ctx, runtime);
+  if (s_log < 6) {
+    ++s_log;
+    std::printf("[nfsmw-snddrv] Snd::Dma::IsComplete #%d: id=0x%X ptr=0x%08X st=0x%X -> v0=%u\n",
+                s_log, id, ptr, stBefore, getRegU32(ctx, 2));
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0046BDD0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  const uint32_t arg = getRegU32(ctx, 4);
+  const uint32_t slot = arg >> 24;
+  const uint32_t slotHead = readGuest32(rdram, 0x005CA290u + slot * 12u);
+  const uint32_t stBefore = (slotHead && isValidGuestPtr(slotHead + 0x18u)) ? readGuest32(rdram, slotHead + 0x14u) : 0xDEADu;
+  ::sub_0046BDD0_0x46bdd0(rdram, ctx, runtime);
+  if (s_log < 6) {
+    ++s_log;
+    const uint32_t stAfter = (slotHead && isValidGuestPtr(slotHead + 0x18u)) ? readGuest32(rdram, slotHead + 0x14u) : 0xDEADu;
+    std::printf("[nfsmw-snddrv] Snd::Dma::CompletionHandler #%d: arg=0x%08X slot=%u head=0x%08X st=0x%X->0x%X\n",
+                s_log, arg, slot, slotHead, stBefore, stAfter);
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_00460280(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint64_t s_enter = 0;
+  static uint64_t s_exit = 0;
+  ++s_enter;
+  if (s_enter <= 5 || (s_enter % 50000u) == 0u) {
+    const uint32_t sp = getRegU32(ctx, 29);
+    const uint32_t caller2E20 = isValidGuestPtr(sp + 4u) ? readGuest32(rdram, sp) : 0u;
+    std::printf("[nfsmw-snddrv] SNDSTRMI_service #%llu (exits=%llu): ra=0x%08X caller2E20=0x%08X 5BED4E=%u\n",
+                static_cast<unsigned long long>(s_enter),
+                static_cast<unsigned long long>(s_exit),
+                getRegU32(ctx, 31), caller2E20, rdram[0x005BED4Eu]);
+    std::fflush(stdout);
+  }
+  ::sub_00460280_0x460280(rdram, ctx, runtime);
+  ++s_exit;
+}
+
+void override_sub_0045EDA0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_log = 0;
+  const uint32_t n = readGuest32(rdram, 0x005BEF58u);
+  const uint8_t pollCnt = rdram[0x005BEE7Bu];
+  if (s_log < 5 || (n > 0 && s_log < 10)) {
+    ++s_log;
+    std::printf("[nfsmw-snddrv] sub_0045EDA0 #%d: 5BEF58=%u pollCnt=%u p0=0x%08X p1=0x%08X\n",
+                s_log, n, pollCnt,
+                readGuest32(rdram, 0x005BEE9Cu),
+                readGuest32(rdram, 0x005BEEA0u));
+    std::fflush(stdout);
+  }
+  ::sub_0045EDA0_0x45eda0(rdram, ctx, runtime);
+}
+
+void override_sub_00496F40(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t cid = getRegU32(ctx, 4);
+  const uint32_t fn = getRegU32(ctx, 5);
+  const uint32_t arg = getRegU32(ctx, 6);
+  const uint32_t ra = getRegU32(ctx, 31);
+  ::sub_00496F40_0x496f40(rdram, ctx, runtime);
+  R5900Context stubCtx = *ctx;
+  setRegU32(&stubCtx, 4, cid);
+  setRegU32(&stubCtx, 5, fn);
+  setRegU32(&stubCtx, 6, arg);
+  ps2_stubs::sceSifAddCmdHandler(rdram, &stubCtx, runtime);
+  std::printf("[nfsmw-snddrv] sceSifAddCmdHandler: cid=%u fn=0x%08X arg=0x%08X ra=0x%08X\n",
+              cid, fn, arg, ra);
+  std::fflush(stdout);
+}
+
+void override_sub_00497140(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_cmdLog = 0;
+  const uint32_t cid = getRegU32(ctx, 4);
+  const uint32_t pkt = getRegU32(ctx, 5);
+  const uint32_t pktSize = getRegU32(ctx, 6);
+  const uint32_t ra = getRegU32(ctx, 31);
+  if (s_cmdLog < 16) {
+    ++s_cmdLog;
+    const uint32_t w3 = isValidGuestPtr(pkt + 0x10u) ? readGuest32(rdram, pkt + 0x0Cu) : 0u;
+    const uint32_t w4 = isValidGuestPtr(pkt + 0x14u) ? readGuest32(rdram, pkt + 0x10u) : 0u;
+    const uint32_t w5 = isValidGuestPtr(pkt + 0x18u) ? readGuest32(rdram, pkt + 0x14u) : 0u;
+    const uint32_t w6 = isValidGuestPtr(pkt + 0x1Cu) ? readGuest32(rdram, pkt + 0x18u) : 0u;
+    const uint32_t w7 = isValidGuestPtr(pkt + 0x20u) ? readGuest32(rdram, pkt + 0x1Cu) : 0u;
+    std::printf("[nfsmw-snddrv] sceSifSendCmd #%d: cid=0x%X pkt=0x%08X sz=%u w3..7=(0x%08X,0x%08X,0x%08X,0x%08X,0x%08X) ra=0x%08X\n",
+                s_cmdLog, cid, pkt, pktSize, w3, w4, w5, w6, w7, ra);
+    std::fflush(stdout);
+  }
+  ::sub_00497140_0x497140(rdram, ctx, runtime);
+  if (cid == 0u && pkt == 0x005CA260u && isValidGuestPtr(pkt + 0x24u)) {
+    const uint32_t f18 = readGuest32(rdram, pkt + 0x18u);
+    uint32_t reply[8] = {};
+    reply[0] = 32u;
+    reply[3] = f18; // dmaId / (slot << 24)
+    reply[4] = 2u;  // type = 2 -> Snd::Dma::CompletionHandler
+    const bool ok = ps2_stubs::dispatchSifCommand(rdram, runtime, 1u, reply, sizeof(reply));
+    std::printf("[nfsmw-snddrv] SndDma reply: f18=0x%08X dispatchOk=%d\n", f18, ok ? 1 : 0);
+    std::fflush(stdout);
+  }
 }
 
 void override_sub_002675D0(uint8_t *rdram, R5900Context *ctx,
@@ -4152,47 +4479,6 @@ void override_sub_003174F0(uint8_t *rdram, R5900Context *ctx,
   ::sub_003174F0_0x3174f0(rdram, ctx, runtime);
 }
 
-static bool g_inBootFETransition = false;
-
-#define NFSMW_BOOTFE_STEP_WRAPPER(ADDR_HEX, FN_CALL)                             \
-  void override_sub_##ADDR_HEX(uint8_t *rdram, R5900Context *ctx,              \
-                               PS2Runtime *runtime) {                          \
-    const bool trace = g_inBootFETransition;                                   \
-    if (trace) {                                                               \
-      std::printf("[nfsmw-bootfe] -> 0x%s ENTER (ra=0x%08X a0=0x%08X)\n",      \
-                  #ADDR_HEX, getRegU32(ctx, 31), getRegU32(ctx, 4));           \
-      std::fflush(stdout);                                                     \
-    }                                                                          \
-    FN_CALL(rdram, ctx, runtime);                                              \
-    if (trace) {                                                               \
-      std::printf("[nfsmw-bootfe] <- 0x%s DONE (v0=0x%08X pc=0x%08X)\n",       \
-                  #ADDR_HEX, getRegU32(ctx, 2), ctx->pc);                      \
-      std::fflush(stdout);                                                     \
-    }                                                                          \
-  }
-
-NFSMW_BOOTFE_STEP_WRAPPER(001FBE60, ::sub_001FBE60_0x1fbe60)
-NFSMW_BOOTFE_STEP_WRAPPER(00512EE8, ::sub_00512EE8_0x512ee8)
-NFSMW_BOOTFE_STEP_WRAPPER(003FF318, ::sub_003FF318_0x3ff318)
-NFSMW_BOOTFE_STEP_WRAPPER(003F8088, ::sub_003F8088_0x3f8088)
-NFSMW_BOOTFE_STEP_WRAPPER(003E79A8, ::sub_003E79A8_0x3e79a8)
-NFSMW_BOOTFE_STEP_WRAPPER(001A6090, ::sub_001A6090_0x1a6090)
-NFSMW_BOOTFE_STEP_WRAPPER(003147C8, ::sub_003147C8_0x3147c8)
-NFSMW_BOOTFE_STEP_WRAPPER(003149F8, ::sub_003149F8_0x3149f8)
-NFSMW_BOOTFE_STEP_WRAPPER(0026A530, ::sub_0026A530_0x26a530)
-NFSMW_BOOTFE_STEP_WRAPPER(0021A5E0, ::sub_0021A5E0_0x21a5e0)
-NFSMW_BOOTFE_STEP_WRAPPER(00160818, ::sub_00160818_0x160818)
-NFSMW_BOOTFE_STEP_WRAPPER(001A5188, ::sub_001A5188_0x1a5188)
-NFSMW_BOOTFE_STEP_WRAPPER(001A2BF8, ::sub_001A2BF8_0x1a2bf8)
-NFSMW_BOOTFE_STEP_WRAPPER(001A74B0, ::sub_001A74B0_0x1a74b0)
-NFSMW_BOOTFE_STEP_WRAPPER(001A7EC8, ::sub_001A7EC8_0x1a7ec8)
-NFSMW_BOOTFE_STEP_WRAPPER(001A9420, ::sub_001A9420_0x1a9420)
-NFSMW_BOOTFE_STEP_WRAPPER(001A9CF8, ::sub_001A9CF8_0x1a9cf8)
-NFSMW_BOOTFE_STEP_WRAPPER(001EBE78, ::sub_001EBE78_0x1ebe78)
-NFSMW_BOOTFE_STEP_WRAPPER(0031A518, ::sub_0031A518_0x31a518)
-NFSMW_BOOTFE_STEP_WRAPPER(0031A810, ::sub_0031A810_0x31a810)
-NFSMW_BOOTFE_STEP_WRAPPER(003A8000, ::sub_003A8000_0x3a8000)
-NFSMW_BOOTFE_STEP_WRAPPER(003B2780, ::sub_003B2780_0x3b2780)
 
 // 0x002690A0: split tail function inside 0x00269058..0x002690B8 (callback from 0x001F1ED0)
 void override_sub_002690A0(uint8_t *rdram, R5900Context *ctx,
@@ -4237,7 +4523,60 @@ void override_sub_004597E0(uint8_t *rdram, R5900Context *ctx,
     ctx->pc = ra;
     return;
   }
+  static int s_foundLog = 0;
+  const uint32_t preHead = readGuest32(rdram, 0x005BEC54u);
+  const uint32_t preNext = readGuest32(rdram, node);
+  const uint32_t prePrev = readGuest32(rdram, node + 4u);
   ::sub_004597E0_0x4597e0(rdram, ctx, runtime);
+  if (s_foundLog < 8) {
+    ++s_foundLog;
+    const uint32_t postHead = readGuest32(rdram, 0x005BEC54u);
+    std::printf("[nfsmw-sound] SNDAEMS_removemodulebank(0x%08X) FOUND #%d: node=0x%08X preHead=0x%08X postHead=0x%08X next=0x%08X prev=0x%08X v0=0x%X ra=0x%08X\n",
+                bankId, s_foundLog, node, preHead, postHead, preNext, prePrev, getRegU32(ctx, 2), ra);
+    std::fflush(stdout);
+  }
+  if (preNext == node && readGuest32(rdram, 0x005BEC54u) == node) {
+    writeGuest32(rdram, 0x005BEC54u, 0u);
+    writeGuest32(rdram, node, 0u);
+    writeGuest32(rdram, node + 4u, 0u);
+  }
+}
+
+void override_sub_00459B08(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_addLog = 0;
+  const uint32_t bank = getRegU32(ctx, 4);
+  const uint32_t ra = getRegU32(ctx, 31);
+  const uint32_t head = readGuest32(rdram, 0x005BEC54u);
+  const uint32_t node = bank + 0x50u;
+  if (s_addLog < 12) {
+    ++s_addLog;
+    std::printf("[nfsmw-sound] SNDAEMS_addmodulebank #%d: bank=0x%08X node=0x%08X head=0x%08X ra=0x%08X\n",
+                s_addLog, bank, node, head, ra);
+    std::fflush(stdout);
+  }
+  ::sub_00459B08_0x459b08(rdram, ctx, runtime);
+}
+
+void override_sub_00459598(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_cnt = 0;
+  const uint32_t a0 = getRegU32(ctx, 4);
+  const uint32_t a1 = getRegU32(ctx, 5);
+  const uint32_t a2 = getRegU32(ctx, 6);
+  const uint32_t ra = getRegU32(ctx, 31);
+  const uint32_t fn28 = isValidGuestPtr(a2 + 0x2Cu) ? readGuest32(rdram, a2 + 0x28u) : 0u;
+  ::sub_00459598_0x459598(rdram, ctx, runtime);
+  if (s_cnt < 12) {
+    ++s_cnt;
+    const uint32_t w0 = isValidGuestPtr(fn28 + 16u) ? readGuest32(rdram, fn28 + 0u) : 0u;
+    const uint32_t w1 = isValidGuestPtr(fn28 + 16u) ? readGuest32(rdram, fn28 + 4u) : 0u;
+    const uint32_t w2 = isValidGuestPtr(fn28 + 16u) ? readGuest32(rdram, fn28 + 8u) : 0u;
+    const uint32_t w3 = isValidGuestPtr(fn28 + 16u) ? readGuest32(rdram, fn28 + 12u) : 0u;
+    std::printf("[nfsmw-sound] CreateModuleInstance #%d: a0=0x%08X a1=0x%08X s2=0x%08X fn28=0x%08X words=(%08X,%08X,%08X,%08X) head5BEC50=0x%08X v0=0x%08X ra=0x%08X\n",
+                s_cnt, a0, a1, a2, fn28, w0, w1, w2, w3, readGuest32(rdram, 0x005BEC50u), getRegU32(ctx, 2), ra);
+    std::fflush(stdout);
+  }
 }
 
 // 0x001A7BB8: EAXAemsManager::RemoveAEMSBank (tail-jumps to 0x004597E0)
@@ -4261,12 +4600,321 @@ void override_sub_00317D10(uint8_t *rdram, R5900Context *ctx,
               "ra=0x%08X sp=0x%08X\n",
               getRegU32(ctx, 31), getRegU32(ctx, 29));
   std::fflush(stdout);
-  g_inBootFETransition = true;
   ::sub_00317D10_0x317d10(rdram, ctx, runtime);
-  g_inBootFETransition = false;
   std::printf("[nfsmw-flow] sub_00317D10 FINISHED: v0=0x%08X pc=0x%08X\n",
               getRegU32(ctx, 2), ctx->pc);
   std::fflush(stdout);
+}
+
+void override_sub_00316058(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  std::printf("[nfsmw-flow] sub_00316058 (InGame Enter) ENTER: a0=0x%08X ra=0x%08X\n",
+              getRegU32(ctx, 4), getRegU32(ctx, 31));
+  std::fflush(stdout);
+  ::sub_00316058_0x316058(rdram, ctx, runtime);
+}
+
+void override_sub_00316298(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  std::printf("[nfsmw-flow] sub_00316298 (LoadInGame) ENTER: ra=0x%08X\n",
+              getRegU32(ctx, 31));
+  std::fflush(stdout);
+  ::sub_00316298_0x316298(rdram, ctx, runtime);
+  std::printf("[nfsmw-flow] sub_00316298 (LoadInGame) EXIT: pc=0x%08X\n",
+              ctx->pc);
+  std::fflush(stdout);
+}
+
+void override_sub_003164D0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  std::printf("[nfsmw-flow] sub_003164D0 (InGame Ready) ENTER: ra=0x%08X\n",
+              getRegU32(ctx, 31));
+  std::fflush(stdout);
+  ::sub_003164D0_0x3164d0(rdram, ctx, runtime);
+}
+
+static uint32_t g_qgAudioLoading = 99;
+static uint32_t g_qgModelsLoading = 99;
+static uint32_t g_qgTrackLoading = 99;
+
+void override_sub_002B2978(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  ::sub_002B2978_0x2b2978(rdram, ctx, runtime);
+  g_qgAudioLoading = getRegU32(ctx, 2);
+}
+
+void override_sub_002B2A70(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  ::sub_002B2A70_0x2b2a70(rdram, ctx, runtime);
+  g_qgModelsLoading = getRegU32(ctx, 2);
+}
+
+void override_sub_003D7C30(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  ::sub_003D7C30_0x3d7c30(rdram, ctx, runtime);
+  g_qgTrackLoading = getRegU32(ctx, 2);
+}
+
+void override_sub_0046CB80(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_tagCalls = 0;
+  static uint32_t s_lastS0 = 0;
+  static int s_warned = 0;
+  const uint32_t s0 = getRegU32(ctx, 4);
+  const uint32_t ptr = isValidGuestPtr(s0) ? readGuest32(rdram, s0) : 0u;
+  if (s0 == s_lastS0) {
+    ++s_tagCalls;
+    if (s_tagCalls >= 256u) {
+      if (s_warned < 8) {
+        ++s_warned;
+        const uint8_t b0 = isValidGuestPtr(ptr) ? rdram[ptr] : 0xFFu;
+        const uint8_t b1 = isValidGuestPtr(ptr + 1u) ? rdram[ptr + 1u] : 0xFFu;
+        std::printf("[nfsmw-sound] SNDI_gettag RUNAWAY #%d: s0=0x%08X ptr=0x%08X bytes=%02X,%02X ra=0x%08X -> forcing end-of-tags (0)\n",
+                    s_warned, s0, ptr, b0, b1, getRegU32(ctx, 31));
+        std::fflush(stdout);
+      }
+      s_tagCalls = 0;
+      setReturnU32(ctx, 0u);
+      ctx->pc = getRegU32(ctx, 31);
+      return;
+    }
+  } else {
+    s_lastS0 = s0;
+    s_tagCalls = 1;
+  }
+  ::sub_0046CB80_0x46cb80(rdram, ctx, runtime);
+}
+
+void override_sub_00488160(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0;
+  ++s_cnt;
+  const uint32_t ra = getRegU32(ctx, 31);
+  const uint32_t a0 = getRegU32(ctx, 4);
+  const uint32_t a1 = getRegU32(ctx, 5);
+  if (isValidGuestPtr(a0)) {
+    const uint32_t clsData = readGuest32(rdram, a0);
+    if (isValidGuestPtr(clsData)) {
+      uint32_t node = readGuest32(rdram, clsData);
+      uint32_t visited[64];
+      uint32_t n = 0;
+      uint32_t prev = 0;
+      while (node && isValidGuestPtr(node) && n < 64u) {
+        bool dup = false;
+        for (uint32_t k = 0; k < n; ++k) {
+          if (visited[k] == node) {
+            dup = true;
+            break;
+          }
+        }
+        if (dup) {
+          std::printf("[nfsmw-sound] CreateInstance CYCLE DETECTED #%u: ra=0x%08X cls=0x%08X name=0x%08X dupNode=0x%08X prev=0x%08X len=%u fn=0x%08X -> breaking cycle\n",
+                      s_cnt, ra, a0, a1, node, prev, n, readGuest32(rdram, node + 8u));
+          std::fflush(stdout);
+          if (prev && isValidGuestPtr(prev)) {
+            writeGuest32(rdram, prev, 0u);
+          }
+          break;
+        }
+        visited[n++] = node;
+        prev = node;
+        node = readGuest32(rdram, node);
+      }
+    }
+  }
+  ::sub_00488160_0x488160(rdram, ctx, runtime);
+  if (s_cnt <= 5) {
+    std::printf("[nfsmw-sound] CreateInstance #%u: ra=0x%08X cls=0x%08X name=0x%08X v0=0x%X\n",
+                s_cnt, ra, a0, a1, getRegU32(ctx, 2));
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_001E6658(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static int s_cnt = 0;
+  ++s_cnt;
+  const uint32_t obj = getRegU32(ctx, 4);
+  const int32_t sample = static_cast<int32_t>(getRegU32(ctx, 5));
+  const int32_t count = isValidGuestPtr(obj + 0x10u) ? static_cast<int32_t>(readGuest32(rdram, obj + 0x10u)) : -1;
+  const uint32_t arr = isValidGuestPtr(obj + 0x20u) ? readGuest32(rdram, obj + 0x20u) : 0u;
+  const uint32_t stepBits = isValidGuestPtr(obj + 0x28u) ? readGuest32(rdram, obj + 0x28u) : 0u;
+  float stepF = 0.0f;
+  std::memcpy(&stepF, &stepBits, sizeof(float));
+  if (s_cnt <= 8 || stepBits == 0u || count <= 0 || !isValidGuestPtr(arr)) {
+    const int32_t a0 = (arr && isValidGuestPtr(arr)) ? static_cast<int32_t>(readGuest32(rdram, arr)) : -1;
+    const int32_t an = (arr && count > 0 && isValidGuestPtr(arr + static_cast<uint32_t>(count) * 4u))
+                           ? static_cast<int32_t>(readGuest32(rdram, arr + static_cast<uint32_t>(count) * 4u))
+                           : -1;
+    std::printf("[nfsmw-sound] SampleToCycle #%d: obj=0x%08X sample=%d count=%d arr=0x%08X step=%.4f (0x%08X) a[0]=%d a[n]=%d ra=0x%08X\n",
+                s_cnt, obj, sample, count, arr, stepF, stepBits, a0, an, getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_001E6658_0x1e6658(rdram, ctx, runtime);
+}
+
+void override_sub_002EB468(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0;
+  ++s_cnt;
+  const uint32_t g53E1CC = readGuest32(rdram, 0x0053E1CCu);
+  if (s_cnt <= 5) {
+    std::printf("[nfsmw-flow] sub_002EB468 #%u ENTER: a0=0x%08X g53E1CC=0x%08X\n",
+                s_cnt, getRegU32(ctx, 4), g53E1CC);
+    std::fflush(stdout);
+  }
+  ::sub_002EB468_0x2eb468(rdram, ctx, runtime);
+  if (s_cnt <= 5) {
+    std::printf("[nfsmw-flow] sub_002EB468 #%u EXIT\n", s_cnt);
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_001A4DA0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0;
+  ++s_cnt;
+  const uint32_t listBegin = readGuest32(rdram, 0x0053FF70u);
+  const uint32_t listCount = readGuest32(rdram, 0x0053FF78u);
+  if (s_cnt <= 5) {
+    std::printf("[nfsmw-flow] EAXSound::CommitAssets #%u ENTER: L=[0x%08X,%u]\n",
+                s_cnt, listBegin, listCount);
+    std::fflush(stdout);
+  }
+  ::sub_001A4DA0_0x1a4da0(rdram, ctx, runtime);
+  if (s_cnt <= 5) {
+    std::printf("[nfsmw-flow] EAXSound::CommitAssets #%u EXIT\n", s_cnt);
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_0039E388(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0;
+  ++s_cnt;
+  const uint32_t qgThis = getRegU32(ctx, 4);
+  const uint32_t qgState =
+      (qgThis && isValidGuestPtr(qgThis + 0x13Cu))
+          ? readGuest32(rdram, qgThis + 0x13Cu)
+          : 0xFFFFFFFFu;
+  ::sub_0039E388_0x39e388(rdram, ctx, runtime);
+  const uint32_t ret = getRegU32(ctx, 2);
+  if (s_cnt <= 6 || (s_cnt % 120) == 0) {
+    const uint32_t listBegin = readGuest32(rdram, 0x00574E78u);
+    const uint32_t listCount = readGuest32(rdram, 0x00574E80u);
+    const uint32_t list6Begin = readGuest32(rdram, 0x00576008u);
+    const uint32_t list6Count = readGuest32(rdram, 0x00576010u);
+    std::printf("[nfsmw-flow] QuickGame::IsStateDone #%u: qgState=%u v0=%u (audio=%u models=%u track=%u) L2=[0x%08X,%u] L6=[0x%08X,%u]\n",
+                s_cnt, qgState, ret, g_qgAudioLoading, g_qgModelsLoading, g_qgTrackLoading,
+                listBegin, listCount, list6Begin, list6Count);
+    if (ret == 0 && qgState == 2 && listBegin && isValidGuestPtr(listBegin) && listCount > 0 && listCount <= 32) {
+      for (uint32_t i = 0; i < listCount; ++i) {
+        const uint32_t elem = readGuest32(rdram, listBegin + i * 4u);
+        const uint32_t ilist = (elem && isValidGuestPtr(elem)) ? readGuest32(rdram, elem) : 0u;
+        R5900Context tmp = *ctx;
+        setRegU32(&tmp, 4, ilist);
+        setRegU32(&tmp, 5, 0x002CEC20u);
+        tmp.pc = 0x002A5510u;
+        uint32_t iface = 0, fn = 0, hsim = 0, conn8 = 0xDEAD, connFn = 0;
+        if (ilist) {
+          ::sub_002A5510_0x2a5510(rdram, &tmp, runtime);
+          iface = getRegU32(&tmp, 2);
+          if (iface && isValidGuestPtr(iface + 0xB4u)) {
+            const uint32_t vt = readGuest32(rdram, iface + 4u);
+            int32_t adj = 0;
+            if (vt && isValidGuestPtr(vt + 0x18u)) {
+              adj = static_cast<int16_t>(readGuest16(rdram, vt + 0x10u));
+              fn = readGuest32(rdram, vt + 0x14u);
+            }
+            const uint32_t thisAdj = iface + static_cast<uint32_t>(adj);
+            if (isValidGuestPtr(thisAdj + 0xB4u)) {
+              hsim = readGuest32(rdram, thisAdj + 0xB0u);
+              if (hsim && isValidGuestPtr(hsim + 0x10u)) {
+                conn8 = readGuest32(rdram, hsim + 8u);
+                const uint32_t cvt = readGuest32(rdram, hsim + 0x0Cu);
+                if (cvt && isValidGuestPtr(cvt + 0x20u)) {
+                  connFn = readGuest32(rdram, cvt + 0x1Cu);
+                }
+              }
+            }
+          }
+        }
+        const uint32_t g53E1CC = readGuest32(rdram, 0x0053E1CCu);
+        const uint32_t h14 = (hsim && isValidGuestPtr(hsim + 0x24u)) ? readGuest32(rdram, hsim + 0x14u) : 0u;
+        const uint32_t h20 = (hsim && isValidGuestPtr(hsim + 0x24u)) ? readGuest32(rdram, hsim + 0x20u) : 0u;
+        const uint32_t o23c = (h20 && isValidGuestPtr(h20 + 0x240u)) ? readGuest32(rdram, h20 + 0x23Cu) : 0xDEADu;
+        std::printf("  [L2 #%u] elem=0x%08X iface=0x%08X hsim=0x%08X conn8=0x%X h14=0x%X h20=0x%08X o23c=0x%X g53E1CC=%u\n",
+                    i, elem, iface, hsim, conn8, h14, h20, o23c, g53E1CC);
+      }
+    }
+    std::fflush(stdout);
+  }
+}
+
+void override_sub_00316E58(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0;
+  ++s_cnt;
+  if (s_cnt <= 5 || (s_cnt % 120) == 0) {
+    const uint32_t simPtr = readGuest32(rdram, 0x005B3174u);
+    const uint32_t simState =
+        (simPtr && isValidGuestPtr(simPtr + 0x34u))
+            ? readGuest32(rdram, simPtr + 0x34u)
+            : 0xFFFFFFFFu;
+    std::printf("[nfsmw-flow] sub_00316E58 #%u: simPtr=0x%08X simState=%u\n",
+                s_cnt, simPtr, simState);
+    std::fflush(stdout);
+  }
+  ::sub_00316E58_0x316e58(rdram, ctx, runtime);
+}
+
+void override_sub_00316EB8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t cFEng = readGuest32(rdram, 0x0056DF1Cu);
+  const uint32_t targetStrPtr = readGuest32(rdram, 0x00573DC4u);
+  const char *targetStr = (targetStrPtr && isValidGuestPtr(targetStrPtr))
+                              ? reinterpret_cast<const char *>(rdram + targetStrPtr)
+                              : "(null)";
+  std::printf("[nfsmw-flow] sub_00316EB8 (StartRace) ENTER: ra=0x%08X cFEng=0x%08X 573DC4='%s' (0x%08X)\n",
+              getRegU32(ctx, 31), cFEng, targetStr, targetStrPtr);
+  if (cFEng && isValidGuestPtr(cFEng)) {
+    const uint32_t fengEngine = readGuest32(rdram, cFEng);
+    if (fengEngine && isValidGuestPtr(fengEngine + 0xE8u)) {
+      uint32_t pkg = readGuest32(rdram, fengEngine + 0xE8u + 8u);
+      int idx = 0;
+      while (pkg && isValidGuestPtr(pkg + 0x30u) && idx < 16) {
+        const uint32_t namePtr = readGuest32(rdram, pkg + 0x0Cu);
+        const uint32_t ctrl = readGuest32(rdram, pkg + 0x2Cu);
+        const char *name = (namePtr && isValidGuestPtr(namePtr))
+                               ? reinterpret_cast<const char *>(rdram + namePtr)
+                               : "(null)";
+        std::printf("  [feng-pkg #%d] pkg=0x%08X name='%s' ctrl=0x%08X\n",
+                    idx, pkg, name, ctrl);
+        pkg = readGuest32(rdram, pkg + 4u);
+        ++idx;
+      }
+    }
+  }
+  std::fflush(stdout);
+  ::sub_00316EB8_0x316eb8(rdram, ctx, runtime);
+  std::printf("[nfsmw-flow] sub_00316EB8 (StartRace) EXIT: pc=0x%08X\n",
+              ctx->pc);
+  std::fflush(stdout);
+}
+
+void override_sub_00243480(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_popCnt = 0;
+  if (++s_popCnt <= 30) {
+    const uint32_t pkgPtr = getRegU32(ctx, 4);
+    const char *pkgName = (pkgPtr && isValidGuestPtr(pkgPtr))
+                              ? reinterpret_cast<const char *>(rdram + pkgPtr)
+                              : "(null)";
+    std::printf("[nfsmw-screen] QueuePackagePop #%u: pkg='%s' (0x%08X) a1=%u ra=0x%08X\n",
+                s_popCnt, pkgName, pkgPtr, getRegU32(ctx, 5), getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_00243480_0x243480(rdram, ctx, runtime);
 }
 
 // 0x001E7A08, 0x001EB890, 0x001EBA40: MixMap/SoundBank init & updates now run
@@ -5497,15 +6145,15 @@ void override_sub_002A1718(uint8_t *rdram, R5900Context *ctx,
   sub_00293288_0x293288(rdram, ctx, runtime);
 }
 
-// 0x00462E20: Event / Tick callback dispatcher & VBLANK tick progress
+// 0x00462E20: Native execution; pace busy-wait polling inside SNDPLATFORM_restore
+// (ra=0x0046A8C8) so EeScheduler VBlankStart/SNDDRV_thread advances at 50 Hz.
 void override_sub_00462E20(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
-  // Advance the hardware tick / VBLANK counter at 0x005BEE80
-  const uint32_t currentTicks = readGuest32(rdram, 0x005BEE80u);
-  writeGuest32(rdram, 0x005BEE80u, currentTicks + 1u);
-
-  // Execute original callback loop
+  const uint32_t callerRa = getRegU32(ctx, 31);
   ::sub_00462E20_0x462e20(rdram, ctx, runtime);
+  if (callerRa == 0x0046A8C8u && runtime) {
+    runtime->eeWaitVSyncTicks(1u, callerRa);
+  }
 }
 
 // 0x004BA9E0 / 0x004BA9FC: GCC MIPS 64-bit integer division (__divdi3)
@@ -11177,6 +11825,16 @@ static LONG WINAPI CrashExceptionHandler(PEXCEPTION_POINTERS ep) {
           s_lastContext->pc, getRegU32(s_lastContext, 31),
           getRegU32(s_lastContext, 29));
     }
+    void *bt[64] = {};
+    USHORT btCount = RtlCaptureStackBackTrace(0, 64, bt, nullptr);
+    HMODULE selfMod = GetModuleHandleA(nullptr);
+    std::printf("[CRASH-HANDLER] Backtrace (%u frames, tid=%lu):\n",
+                (unsigned)btCount, (unsigned long)GetCurrentThreadId());
+    for (USHORT bi = 0; bi < btCount; ++bi) {
+      uintptr_t addr = (uintptr_t)bt[bi];
+      uintptr_t off = selfMod ? (addr - (uintptr_t)selfMod) : addr;
+      std::printf("  #%u: %p (+0x%zX)\n", (unsigned)bi, bt[bi], off);
+    }
     std::printf("=======================================================\n");
     std::fflush(stdout);
   }
@@ -11547,7 +12205,8 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x001F1AF0u, override_sub_001F1AF0);
   runtime.registerFunction(0x001F1B88u, override_sub_001F1B88);
   runtime.registerFunction(0x003DF668u, override_sub_003DF668);
-  runtime.registerFunction(0x00300CD0u, override_sub_00300CD0);
+  // Disabled override_sub_00300CD0: let native EventManager::RunEvents execute all events (including ECommitAudioAssets)
+  // runtime.registerFunction(0x00300CD0u, override_sub_00300CD0);
   runtime.registerFunction(0x003002F0u, override_sub_003002F0);
   runtime.registerFunction(0x00300300u, override_sub_00300300);
   runtime.registerFunction(0x00300330u, override_sub_00300300);
@@ -11696,7 +12355,12 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x001A84D0u, override_sub_001A84D0);
   runtime.registerFunction(0x001A8CA0u, override_sub_001A8CA0);
   runtime.registerFunction(0x001A8B40u, override_sub_001A8B40);
+  // 0x0046A840 (SNDPLATFORM_restore) and 0x0045F1E8 run natively
   runtime.registerFunction(0x0045A9E0u, override_sub_0045A9E0);
+  runtime.registerFunction(0x00469088u, override_sub_00469088);
+  runtime.registerFunction(0x00469AD8u, override_sub_00469AD8);
+  runtime.registerFunction(0x00496F40u, override_sub_00496F40);
+  runtime.registerFunction(0x00497140u, override_sub_00497140);
   runtime.registerFunction(0x002675D0u, override_sub_002675D0);
   runtime.registerFunction(0x0027A408u, override_sub_0027A408);
   runtime.registerFunction(0x0024A2F8u, override_sub_0024A2F8);
@@ -11713,29 +12377,23 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x0038FD08u, override_sub_00162500);
   runtime.registerFunction(0x003174F0u, override_sub_003174F0);
   runtime.registerFunction(0x00317D10u, override_sub_00317D10);
-  runtime.registerFunction(0x001FBE60u, override_sub_001FBE60);
-  runtime.registerFunction(0x00512EE8u, override_sub_00512EE8);
-  runtime.registerFunction(0x003FF318u, override_sub_003FF318);
-  runtime.registerFunction(0x003F8088u, override_sub_003F8088);
-  runtime.registerFunction(0x003E79A8u, override_sub_003E79A8);
-  runtime.registerFunction(0x001A6090u, override_sub_001A6090);
-  runtime.registerFunction(0x003147C8u, override_sub_003147C8);
-  runtime.registerFunction(0x003149F8u, override_sub_003149F8);
-  runtime.registerFunction(0x0026A530u, override_sub_0026A530);
-  runtime.registerFunction(0x0021A5E0u, override_sub_0021A5E0);
-  runtime.registerFunction(0x00160818u, override_sub_00160818);
-  runtime.registerFunction(0x001A5188u, override_sub_001A5188);
-  runtime.registerFunction(0x001A2BF8u, override_sub_001A2BF8);
-  runtime.registerFunction(0x001A74B0u, override_sub_001A74B0);
-  runtime.registerFunction(0x001A7EC8u, override_sub_001A7EC8);
-  runtime.registerFunction(0x001A9420u, override_sub_001A9420);
-  runtime.registerFunction(0x001A9CF8u, override_sub_001A9CF8);
-  runtime.registerFunction(0x001EBE78u, override_sub_001EBE78);
-  runtime.registerFunction(0x0031A518u, override_sub_0031A518);
-  runtime.registerFunction(0x0031A810u, override_sub_0031A810);
-  runtime.registerFunction(0x003A8000u, override_sub_003A8000);
-  runtime.registerFunction(0x003B2780u, override_sub_003B2780);
+  runtime.registerFunction(0x00316058u, override_sub_00316058);
+  runtime.registerFunction(0x00316298u, override_sub_00316298);
+  runtime.registerFunction(0x003164D0u, override_sub_003164D0);
+  runtime.registerFunction(0x00316E58u, override_sub_00316E58);
+  runtime.registerFunction(0x0046CB80u, override_sub_0046CB80);
+  runtime.registerFunction(0x00488160u, override_sub_00488160);
+  runtime.registerFunction(0x001E6658u, override_sub_001E6658);
+  runtime.registerFunction(0x002EB468u, override_sub_002EB468);
+  runtime.registerFunction(0x001A4DA0u, override_sub_001A4DA0);
+  runtime.registerFunction(0x0039E388u, override_sub_0039E388);
+  runtime.registerFunction(0x002B2978u, override_sub_002B2978);
+  runtime.registerFunction(0x002B2A70u, override_sub_002B2A70);
+  runtime.registerFunction(0x003D7C30u, override_sub_003D7C30);
+  runtime.registerFunction(0x00316EB8u, override_sub_00316EB8);
+  runtime.registerFunction(0x00243480u, override_sub_00243480);
   runtime.registerFunction(0x004597E0u, override_sub_004597E0);
+  runtime.registerFunction(0x00459B08u, override_sub_00459B08);
   runtime.registerFunction(0x001A7BB8u, override_sub_001A7BB8);
   runtime.registerFunction(0x002690A0u, override_sub_002690A0);
   runtime.registerFunction(0x002444D8u, override_sub_002444D8);

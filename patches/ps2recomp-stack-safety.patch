@@ -1,0 +1,40 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 0000000..0000000 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -595,7 +595,8 @@ endif()
+ 
+ # Work around WinAPI vs raylib symbol clash for CloseWindow on x64
+ if(MSVC)
+-    target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE")
++    # NFSMW-Port: Increase thread stack reserve to 8 MiB for deep recompiled C++ call chains
++    target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE" "/STACK:8388608")
+ endif()
+ 
+ # Vita: Work around for GCC 10's LTO plugin
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 0000000..0000000 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -530,8 +530,9 @@
+   m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   m_guestHeapConfigured = false;
+   m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+-  m_asyncCallbackStackTop = PS2_RAM_SIZE;
++  // NFSMW-Port: Reserve top 1 MiB (0x07F00000..0x08000000) for main thread stack
++  m_asyncCallbackStackTop = (PS2_RAM_SIZE > 0x07F00000u) ? 0x07F00000u : PS2_RAM_SIZE;
+ }
+ 
+ void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+@@ -1075,8 +1076,9 @@
+     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+     m_asyncCallbackStackFloor =
+         std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+-    m_asyncCallbackStackTop = PS2_RAM_SIZE;
++    // NFSMW-Port: Reserve top 1 MiB (0x07F00000..0x08000000) for main thread stack
++    m_asyncCallbackStackTop = (PS2_RAM_SIZE > 0x07F00000u) ? 0x07F00000u : PS2_RAM_SIZE;
+   }
+ 
+   LoadedModule module;

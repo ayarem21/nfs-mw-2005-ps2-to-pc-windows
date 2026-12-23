@@ -42,6 +42,7 @@ namespace nfsmw
 
     // Pool Allocator & Vault Init Overrides (for direct C++ tail-call redirection)
     void override_sub_00161058(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
+    void override_sub_00162500(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
     void override_sub_002BAEB8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime);
 }
 

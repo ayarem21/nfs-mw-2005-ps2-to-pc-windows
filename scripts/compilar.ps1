@@ -98,7 +98,12 @@ if (Test-Path $patchesDir) {
         'ps2recomp-gs-readback-ring.patch',
         'ps2recomp-r8-ee-guest-deadlines.patch',
         'ps2recomp-gs-async-flip-refresh.patch',
-        'ps2recomp-gs-async-buffer-pool.patch'
+        'ps2recomp-gs-async-buffer-pool.patch',
+        'ps2recomp-pal-window-pacing.patch',
+        'ps2recomp-stack-safety.patch',
+        'ps2recomp-r5900-fpu-cvt-ws.patch',
+        'ps2recomp-snddrv-vblank-tick.patch',
+        'ps2recomp-r5900-dynamic-interp.patch'
     )
     $patches = $orderedPatchNames | ForEach-Object {
         $p = Join-Path $patchesDir $_
@@ -307,6 +312,7 @@ $mutexRedirects = @(
     @{ File = 'sub_0015A078_0x15a078.cpp'; Func = 'sub_0015A078_0x15a078'; Override = 'override_sub_0015A078' },
     @{ File = 'sub_0015AB48_0x15ab48.cpp'; Func = 'sub_0015AB48_0x15ab48'; Override = 'override_sub_0015AB48' },
     @{ File = 'sub_00161058_0x161058.cpp'; Func = 'sub_00161058_0x161058'; Override = 'override_sub_00161058' },
+    @{ File = 'sub_00162500_0x162500.cpp'; Func = 'sub_00162500_0x162500'; Override = 'override_sub_00162500' },
     @{ File = 'sub_002BAEB8_0x2baeb8.cpp'; Func = 'sub_002BAEB8_0x2baeb8'; Override = 'override_sub_002BAEB8' }
 )
 foreach ($mr in $mutexRedirects) {

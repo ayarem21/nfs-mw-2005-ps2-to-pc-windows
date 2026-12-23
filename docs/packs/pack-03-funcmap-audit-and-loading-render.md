@@ -1,6 +1,6 @@
 # Pack 03: Глобальний аудит `funcmap.csv`, регенерація, зачистка костилів і рендер завантаження
 
-- **Статус:** `Propose`
+- **Статус:** `Apply` (`pack-04` завершено й перенесено в [archive/pack-04-audio-snddriver-iop.md](archive/pack-04-audio-snddriver-iop.md))
 - **Цільовий домен у `CAPABILITIES.md`:** `EE / Kernel / Funcmap`, `GS / Frontend Loading`, `InGame / Quick Race`
 - **Мета (`Goal`):** Замість точкових перехоплень у `nfs_overrides.cpp` провести глобальний аудит меж функцій `SLES_538.57` у `funcmap.csv`, перегенерувати C++ код (`generado/`) і `build_callgraph.py`, прибрати тимчасові діагностичні/обхідні оверрайди та розібратися з чорним фоном екрана завантаження гонки (`LoadingControllerScreen` / `CONTROLS`).
 - **Поза межами (`Out of Scope`):**
@@ -39,9 +39,9 @@
 
 ## 3. Apply (Журнал виконання)
 
-- [ ] Subtask 1 — Глобальний аудит `funcmap.csv` і регенерація
-- [ ] Subtask 2 — Фікс рендеру `LoadingControllerScreen` та запуск гонки
-- [ ] Subtask 3 — Зачистка костилів і оформлення патчів
+- [x] Subtask 1 — Глобальний аудит `funcmap.csv` (`audit_funcmap.py` `0/0`), регенерація `generado/` (`20579` функцій) і `callgraph.json` (`21291` вузлів), перевірено відсутність `[guest-branch:missing-target]` на `0x003A5C20` (`20261222T082816Z-f36d6a99`, `20261222T084126Z-f945d863`).
+- [ ] Subtask 2 — Частково: виправлено колізію стеку колбеків `m_asyncCallbackStackTop` (`0x07F00000u`) та резерв стеку `/STACK:8388608`, `sub_00317D10` завершує `BootFE` і переходить у `flowState=5` (`InGame`, `20261222T082816Z-f36d6a99`, `20261222T084126Z-f945d863`). Залишилось: розібрати чорний центр `Loading_Controller.fng` (`CONTROLS`) і 19-фреймовий цикл `0xC00000FD` в `InGame` (`20261222T083505Z-76f26725`).
+- [x] Subtask 3 — Прибрано тимчасові `[nfsmw-bootfe]` обгортки з `nfs_overrides.cpp`, додано `sub_00162500_0x162500` у `$mutexRedirects` (`compilar.ps1`), експортовано `ps2recomp-pal-window-pacing.patch` та `ps2recomp-stack-safety.patch`.
 
 ---
 

@@ -1,0 +1,31 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -2,6 +2,11 @@
+ 
+ #include "ps2_log.h"
+ #include "ps2_runtime_macros.h"
++
++namespace ps2_stubs {
++bool dispatchSifCommand(uint8_t *rdram, PS2Runtime *runtime, uint32_t commandId,
++                        const void *packet, size_t packetSize) noexcept;
++}
+ 
+ #include <algorithm>
+ #include <cassert>
+@@ -1813,6 +1818,15 @@
+       queueInvocation(std::move(invocation));
+     }
+     dispatchIrq(false, 2u);
++    // NFSMW-Port: Periodic IOP SNDDRV tick (SIF Cmd 1, type=0) on every VBlank
++    // so SNDDRV_thread wakes even when T1 waits in SNDPLATFORM_restore or loaders.
++    if (m_rdram) {
++      uint32_t tickPkt[8] = {};
++      tickPkt[0] = 32u;
++      tickPkt[3] = static_cast<uint32_t>(m_vsyncTick);
++      tickPkt[4] = 0u;
++      ps2_stubs::dispatchSifCommand(m_rdram, &m_runtime, 1u, tickPkt, sizeof(tickPkt));
++    }
+     break;
+   case EeEventType::ExternalWake:
+     completeExternalWait(event.id, event.value, KE_OK);
