@@ -27,12 +27,12 @@
 > Формат: `<!-- doc-anchor: domain=<name> commit=<short_sha> paths=<comma_separated_paths> -->`
 > При зміні файлів у вказаному домені оновлюйте відповідний рядок матриці та `commit=<sha>` на актуальний `HEAD`.
 
-- **EE / Kernel / Funcmap:** `<!-- doc-anchor: domain=ee_kernel commit=3b38b08 paths=config/funcmap.csv,src/nfs_overrides.cpp,patches/ps2recomp-r8-ee-guest-deadlines.patch -->`
+- **EE / Kernel / Funcmap:** `<!-- doc-anchor: domain=ee_kernel commit=493158b paths=config/funcmap.csv,src/nfs_overrides.cpp,patches/ps2recomp-r8-ee-guest-deadlines.patch -->`
 - **VU1 JIT & Core:** `<!-- doc-anchor: domain=vu1 commit=7903353 paths=patches/ps2recomp-vu1-jit.patch,patches/ps2recomp-vu1-aot-menu.patch -->`
 - **GS / Vulkan / Display:** `<!-- doc-anchor: domain=gs_vulkan commit=7903353 paths=patches/ps2recomp-gs-readback-ring.patch,patches/ps2recomp-gs-replay-register-state.patch -->`
-- **Input & FE Overrides:** `<!-- doc-anchor: domain=input_fe commit=3b38b08 paths=src/nfs_overrides.cpp -->`
-- **Audio / SPU2 / IOP:** `<!-- doc-anchor: domain=audio_iop commit=19a0b58 paths=src/nfs_overrides.cpp,patches/ps2recomp-snddrv-vblank-tick.patch,patches/ps2recomp-r5900-dynamic-interp.patch -->`
-- **Build & Scripts:** `<!-- doc-anchor: domain=tooling commit=7903353 paths=scripts/compilar.ps1,scripts/ejecutar.ps1,scripts/run_report.py,scripts/common.ps1 -->`
+- **Input & FE Overrides:** `<!-- doc-anchor: domain=input_fe commit=493158b paths=src/nfs_overrides.cpp -->`
+- **Audio / SPU2 / IOP:** `<!-- doc-anchor: domain=audio_iop commit=493158b paths=src/nfs_overrides.cpp,patches/ps2recomp-snddrv-vblank-tick.patch,patches/ps2recomp-r5900-dynamic-interp.patch -->`
+- **Build & Scripts:** `<!-- doc-anchor: domain=tooling commit=493158b paths=scripts/compilar.ps1,scripts/ejecutar.ps1,scripts/run_report.py,scripts/common.ps1 -->`
 
 ---
 
