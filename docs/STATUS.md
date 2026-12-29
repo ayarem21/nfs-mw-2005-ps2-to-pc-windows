@@ -595,3 +595,14 @@ GhydraMCP `e944495e2b8a9c9252c821fcef8a04cf751328e4` зібрано під Ghidr
   - Відсутній HUD у гонці (`FE::Update` у `flowState=6` має `scr=[0x00000000, 0x00000000, 0x00000000]`).
   - Автомобілі зникають/пізніше провантажуються після вступної заставки при старті гонки (спостереження користувача).
 
+
+## [2026-12-29] Pack 03: Виправлення `0 FPS` зависання під час їзди та діагностика HUD
+
+- **Виправлено `0 FPS` фриз під час їзди в `Quick Race`:**
+  - Поетапне профілювання `[HANG-WATCHDOG]` (`20261229T125608Z-f49293fb`, `20261229T130049Z-1ff3590f`, `20261229T130426Z-a561ed5a`, `20261229T130650Z-0d900e1d`, `20261229T131121Z-b4ab5302`, `20261229T132013Z-09a175ca`) показало, що вкладений потік `gifWorker` у `GSParallelBackend` (`gs_parallel_backend.cpp`) накопичував 1.8–2.9 МБ у `pendingGif` і застрягав у `GSInterface::gif_transfer()`, блокуючи `gs_async_worker` у `drainGifWorker()` та головний потік у `VRAMView` (`0x002088A8`).
+  - Додатково у `parallel-gs` (`gs/gs_interface.cpp`, експортовано у `patches/parallel-gs-gif-transfer-bounds.patch`) виправлено розрахунок `nloops_to_run` в `optimized_draw_handler`: використано `(size - i) / nreg` з перевіркою `(size - i) >= nreg` замість `size / nreg` (захист від OOB-читання та 0-крокового циклу).
+  - Вимкнено вкладений `gifWorker` за замовчуванням (`asyncGifEnabled = false` у `gs_parallel_backend.cpp` та `_putenv_s("NFSMW_ASYNC_GS_GIF", "0")` у `nfs_overrides.cpp`), оскільки `GS` вже працює асинхронно через `NFSMW_GS_ASYNC=1`.
+  - Верифікація (`NFSMW_TEST_DRIVE=1`, 90 с): прогони `20261229T132210Z-4762eb73` (`FE::Update #2220`), `20261229T132618Z-68e9cfb8` та `20261229T135039Z-2ed84351` завершилися з `exit code 0` без жодного `[HANG-WATCHDOG]`.
+- **Діагностика відсутнього HUD (`InGame`):**
+  - Логи `20261229T135039Z-2ed84351` підтвердили, що `LocalPlayer::SetHud` (`type=1`), `FEngHud::FEngHud` (`fng='HUD_SingleRace.fng'`), `cFEng::PushNoControlPackage` (`screenObj=0x00C79E80`), `FEngHud::Update`, `FEngHud::SetHudFeatures` (`0x3DED4C7E`) та `FinishedRenderingFEngLayer` (`0x0020DD08`, `v54EEEC=0x0054B880`, `v54EEF0=0x0054B8A0`, `hudRes=2`) виконуються.
+  - Наступний крок: з'ясувати, чому полігони `HUD_SingleRace.fng` не доходять до фінального кадру в `eDisplayFrame`, а також перевірити тимчасове зникнення авто після стартової заставки.

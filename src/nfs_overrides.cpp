@@ -244,6 +244,24 @@ void sub_0027B838_0x27b838(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_002961D8_0x2961d8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
+void sub_00395E18_0x395e18(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_0025B498_0x25b498(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_00396590_0x396590(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_0025C0D0_0x25c0d0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_0025D428_0x25d428(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_002978C8_0x2978c8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_00279DE8_0x279de8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_00244530_0x244530(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void sub_0020DD08_0x20dd08(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
 void sub_00267EA0_0x267ea0(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_001E7800_0x1e7800(uint8_t *rdram, R5900Context *ctx,
@@ -3166,10 +3184,12 @@ void override_sub_004947E0(uint8_t *rdram, R5900Context *ctx,
 }
 
 // 0x002088A8: GS VSync wait and display frame buffer flip
+extern "C" volatile uint32_t g_nfsmw2088a8Stage;
 void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   // Wait for any in-flight async VIF1/VU1 frame rendering to finish before
   // entering submitDisplayFlip (avoids GS lock inversion and frame flicker).
+  g_nfsmw2088a8Stage = 1u;
   if (runtime) {
     runtime->memory().waitVif1Idle();
   }
@@ -3179,13 +3199,16 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
   updateNfsPadData(rdram);
 
   const auto applyDisplay = [&] {
+    g_nfsmw2088a8Stage = 5u;
     setRegU32(ctx, 31, 0x002088D8u);
     ::sub_002086D8_0x2086d8(rdram, ctx, runtime);
+    g_nfsmw2088a8Stage = 6u;
   };
   // eDisplayFrame calls here after eSwapScreenBuffers. Engine initialization
   // also calls VRAMView and must not publish a game-frame ID.
   // NFSMW-Port (R1): frame publication must not depend on NFSMW_PERF.
   if (callerRa == 0x0020DB04u) {
+    g_nfsmw2088a8Stage = 2u;
     runtime->gs().submitDisplayFlip(true, applyDisplay);
     g_ps2EngineFrameCount.fetch_add(1, std::memory_order_relaxed);
 
@@ -3196,6 +3219,7 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
       return v && v[0] == '1';
     }();
     if (!uncappedVblank) {
+      g_nfsmw2088a8Stage = 3u;
       static auto s_nextPalFrame = std::chrono::steady_clock::now();
       auto now = std::chrono::steady_clock::now();
       constexpr auto kPalPeriod = std::chrono::microseconds(20000);
@@ -3215,11 +3239,13 @@ void override_sub_002088A8(uint8_t *rdram, R5900Context *ctx,
     // waitVSync, so credit 1 PAL VBlank (20 ms @ 294.912 MHz) to EeScheduler
     // to keep VBlankStart, EeTimers, IOP, and SNDDRV_thread running at 50 Hz.
     if (runtime) {
+      g_nfsmw2088a8Stage = 4u;
       runtime->eeScheduler().accountCycles(5898240u);
     }
   } else {
     applyDisplay();
   }
+  g_nfsmw2088a8Stage = 0u;
 
   // Clear flip pending flags
   writeGuest32(rdram, 0x0054ED90u, 0);
@@ -5320,6 +5346,145 @@ void override_sub_0027B838(uint8_t *rdram, R5900Context *ctx,
   }
 
   NFSMW_LOG("[nfsmw-fng] sub_0027B838 DONE: found=0x%08X\n", found);
+}
+
+// Temporary HUD diagnostic observers
+void override_sub_002961D8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
+void override_sub_00243680(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t cfeng = getRegU32(ctx, 4);
+  const uint32_t fngPtr = getRegU32(ctx, 5);
+  const uint32_t prio = getRegU32(ctx, 6) & 0xFFu;
+  const char *fngName = isValidGuestPtr(fngPtr)
+      ? reinterpret_cast<const char *>(getGuestPtr(rdram, fngPtr))
+      : "(null)";
+  std::printf("[nfsmw-hud] cFEng::PushNoControlPackage: cfeng=0x%08X fng='%s' prio=%u ra=0x%08X\n",
+              cfeng, fngName, prio, getRegU32(ctx, 31));
+  std::fflush(stdout);
+  setRegU32(ctx, 4, readGuest32(rdram, cfeng));
+  setRegU32(ctx, 6, prio);
+  setRegU32(ctx, 7, 0u);
+  override_sub_002961D8(rdram, ctx, runtime);
+}
+
+void override_sub_00395E18(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t self = getRegU32(ctx, 4);
+  const uint32_t hudType = getRegU32(ctx, 5);
+  const int32_t joyPort = isValidGuestPtr(self)
+      ? static_cast<int32_t>(readGuest32(rdram, self + 0xF0u))
+      : -999;
+  std::printf("[nfsmw-hud] LocalPlayer::SetHud ENTER: this=0x%08X type=%u joyPort=%d ra=0x%08X\n",
+              self, hudType, joyPort, getRegU32(ctx, 31));
+  std::fflush(stdout);
+  ::sub_00395E18_0x395e18(rdram, ctx, runtime);
+}
+
+void override_sub_0025B498(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t f0 = getRegU32(ctx, 4);
+  const uint32_t hudType = getRegU32(ctx, 5);
+  const uint32_t fngPtr = getRegU32(ctx, 6);
+  const char *fngName = isValidGuestPtr(fngPtr)
+      ? reinterpret_cast<const char *>(getGuestPtr(rdram, fngPtr))
+      : "(null)";
+  std::printf("[nfsmw-hud] FEngHud::FEngHud ENTER: this=0x%08X type=%u fng='%s' player=0x%08X ra=0x%08X\n",
+              f0, hudType, fngName, getRegU32(ctx, 7), getRegU32(ctx, 31));
+  std::fflush(stdout);
+  ::sub_0025B498_0x25b498(rdram, ctx, runtime);
+}
+
+void override_sub_00396590(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cntZero = 0u;
+  static uint32_t s_cntNonZero = 0u;
+  const uint32_t self = getRegU32(ctx, 4);
+  const uint32_t hudPtr = isValidGuestPtr(self) ? readGuest32(rdram, self + 0xFCu) : 0u;
+  if ((hudPtr == 0u && s_cntZero < 2u) || (hudPtr != 0u && s_cntNonZero < 5u)) {
+    if (hudPtr == 0u) ++s_cntZero; else ++s_cntNonZero;
+    std::printf("[nfsmw-hud] LocalPlayer::UpdateHud: this=0x%08X hud=0x%08X\n",
+                self, hudPtr);
+    std::fflush(stdout);
+  }
+  ::sub_00396590_0x396590(rdram, ctx, runtime);
+}
+
+void override_sub_0025C0D0(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0u;
+  if (s_cnt < 5u) {
+    ++s_cnt;
+    std::printf("[nfsmw-hud] FEngHud::Update #%u: this=0x%08X\n",
+                s_cnt, getRegU32(ctx, 4));
+    std::fflush(stdout);
+  }
+  ::sub_0025C0D0_0x25c0d0(rdram, ctx, runtime);
+}
+
+void override_sub_0025D428(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cnt = 0u;
+  if (s_cnt < 10u) {
+    ++s_cnt;
+    std::printf("[nfsmw-hud] FEngHud::SetHudFeatures #%u: this=0x%08X features=0x%08X ra=0x%08X\n",
+                s_cnt, getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 31));
+    std::fflush(stdout);
+  }
+  ::sub_0025D428_0x25d428(rdram, ctx, runtime);
+}
+
+void override_sub_002978C8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cntFs6 = 0u;
+  if (readGuest32(rdram, 0x00573E50u) == 6u && s_cntFs6 < 5u) {
+    ++s_cntFs6;
+    std::printf("[nfsmw-hud] FEngine::Render (flowState=6) #%u: this=0x%08X\n",
+                s_cntFs6, getRegU32(ctx, 4));
+    std::fflush(stdout);
+  }
+  ::sub_002978C8_0x2978c8(rdram, ctx, runtime);
+}
+
+void override_sub_00279DE8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cntFs6 = 0u;
+  if (readGuest32(rdram, 0x00573E50u) == 6u && s_cntFs6 < 10u) {
+    ++s_cntFs6;
+    std::printf("[nfsmw-hud] cFEngRender::AddToRenderList (flowState=6) #%u: a0=0x%08X a1=0x%08X a2=0x%08X\n",
+                s_cntFs6, getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 6));
+    std::fflush(stdout);
+  }
+  ::sub_00279DE8_0x279de8(rdram, ctx, runtime);
+}
+
+void override_sub_00244530(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cntFs6 = 0u;
+  if (readGuest32(rdram, 0x00573E50u) == 6u) {
+    ++s_cntFs6;
+    if (s_cntFs6 <= 3u || s_cntFs6 == 200u || s_cntFs6 == 400u) {
+      std::printf("[nfsmw-hud] sub_00244530 (flowState=6) #%u: g56DF5C=0x%08X g56DF1C=0x%08X\n",
+                  s_cntFs6, readGuest32(rdram, 0x0056DF5Cu), readGuest32(rdram, 0x0056DF1Cu));
+      std::fflush(stdout);
+    }
+  }
+  ::sub_00244530_0x244530(rdram, ctx, runtime);
+}
+
+void override_sub_0020DD08(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  static uint32_t s_cntFs6 = 0u;
+  if (readGuest32(rdram, 0x00573E50u) == 6u) {
+    ++s_cntFs6;
+    if (s_cntFs6 <= 3u || s_cntFs6 == 200u || s_cntFs6 == 500u) {
+      std::printf("[nfsmw-hud] FinishedRenderingFEngLayer (flowState=6) #%u: ra=0x%08X v54EEEC=0x%08X v54EEF0=0x%08X hudRes=0x%08X\n",
+                  s_cntFs6, getRegU32(ctx, 31), readGuest32(rdram, 0x0054EEECu),
+                  readGuest32(rdram, 0x0054EEF0u), readGuest32(rdram, 0x0056E6C4u));
+      std::fflush(stdout);
+    }
+  }
+  ::sub_0020DD08_0x20dd08(rdram, ctx, runtime);
 }
 
 // 0x002961D8: FEng OpenScreen / FindOrCreateScreen
@@ -10264,6 +10429,19 @@ void override_sub_0020B2E8(uint8_t *rdram, R5900Context *ctx,
         std::chrono::duration_cast<std::chrono::microseconds>(_t0 - s_lastExit)
             .count());
   }
+  if (readGuest32(rdram, 0x00573E50u) == 6u) {
+    static uint32_t s_fs6RenderOnce = 0u;
+    if (s_fs6RenderOnce < 3u) {
+      ++s_fs6RenderOnce;
+      const uint8_t v8 = rdram[0x00548738u];
+      const uint32_t v60 = readGuest32(rdram, 0x00548790u);
+      const uint32_t v60_8 = isValidGuestPtr(v60) ? readGuest32(rdram, v60 + 8u) : 0u;
+      std::printf("[nfsmw-hud] eDisplayFrame(fs=6) #%u: view8=%u view60=0x%08X view60_8=0x%08X cfeng=0x%08X\n",
+                  s_fs6RenderOnce, static_cast<unsigned>(v8), v60, v60_8,
+                  readGuest32(rdram, 0x0056DF20u));
+      std::fflush(stdout);
+    }
+  }
   ::sub_0020B2E8_0x20b2e8(rdram, ctx, runtime);
   if (s_perf) {
     const auto _t1 = std::chrono::steady_clock::now();
@@ -11927,6 +12105,9 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   if (std::getenv("NFSMW_GS_ASYNC") == nullptr) {
     _putenv_s("NFSMW_GS_ASYNC", "1");
   }
+  if (std::getenv("NFSMW_ASYNC_GS_GIF") == nullptr) {
+    _putenv_s("NFSMW_ASYNC_GS_GIF", "0");
+  }
 #endif
   runtime.setMissingFunctionPolicy(
       PS2Runtime::MissingFunctionPolicy::SkipCallDebug);
@@ -12480,6 +12661,16 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x0027BAE8u, override_sub_0027BAE8);
   runtime.registerFunction(0x0027B838u, override_sub_0027B838);
   runtime.registerFunction(0x002961D8u, override_sub_002961D8);
+  runtime.registerFunction(0x00243680u, override_sub_00243680);
+  runtime.registerFunction(0x00395E18u, override_sub_00395E18);
+  runtime.registerFunction(0x0025B498u, override_sub_0025B498);
+  runtime.registerFunction(0x00396590u, override_sub_00396590);
+  runtime.registerFunction(0x0025C0D0u, override_sub_0025C0D0);
+  runtime.registerFunction(0x0025D428u, override_sub_0025D428);
+  runtime.registerFunction(0x002978C8u, override_sub_002978C8);
+  runtime.registerFunction(0x00279DE8u, override_sub_00279DE8);
+  runtime.registerFunction(0x00244530u, override_sub_00244530);
+  runtime.registerFunction(0x0020DD08u, override_sub_0020DD08);
 
   // FrontEnd render & Splash state observer
   runtime.registerFunction(0x001A4900u, override_sub_001A4900);
