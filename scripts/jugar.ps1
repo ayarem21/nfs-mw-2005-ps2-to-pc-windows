@@ -1,4 +1,5 @@
 param(
+    [switch]$QuickRace,
     [string]$ExePath
 )
 
@@ -38,6 +39,10 @@ foreach ($v in @(
     'NFSMW_VU1_CAPTURE_DIR'
 )) {
     Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+}
+
+if ($QuickRace) {
+    $env:NFSMW_TEST_QUICK_RACE = '1'
 }
 
 $env:NFSMW_PERF = '1'

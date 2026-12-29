@@ -40,7 +40,7 @@
 ## 3. Apply (Журнал виконання)
 
 - [x] Subtask 1 — Глобальний аудит `funcmap.csv` (`audit_funcmap.py` `0/0`), регенерація `generado/` (`20579` функцій) і `callgraph.json` (`21291` вузлів), перевірено відсутність `[guest-branch:missing-target]` на `0x003A5C20` (`20261222T082816Z-f36d6a99`, `20261222T084126Z-f945d863`).
-- [ ] Subtask 2 — Частково: виправлено колізію стеку колбеків `m_asyncCallbackStackTop` (`0x07F00000u`) та резерв стеку `/STACK:8388608`, `sub_00317D10` завершує `BootFE` і переходить у `flowState=5` (`InGame`, `20261222T082816Z-f36d6a99`, `20261222T084126Z-f945d863`). Залишилось: розібрати чорний центр `Loading_Controller.fng` (`CONTROLS`) і 19-фреймовий цикл `0xC00000FD` в `InGame` (`20261222T083505Z-76f26725`).
+- [ ] Subtask 2 — Частково: виправлено колізію стеку колбеків `m_asyncCallbackStackTop`, `sub_00317D10` завершує `BootFE` (`flowState=6` `Quick Race`). Виправлено `0xC00000FD` Stack Overflow (`$ra` перед `dispatchGuestBranch` у `override_sub_0015C2E0` та ще 3 точках `nfs_overrides.cpp`, прогони `2fd546bb`, `497fdb13`) та райдужні текстури `InGame` (скидання застарілої черги `m_path3MaskedFifo` у `ps2_memory.cpp`, `b2e387f2`: `staleTbp=0`, `badCbpDpsm=0`, `missingCbp=0`). Залишилось: відсутній HUD у гонці (`scr=[0,0,0]` у `flowState=6`) та тимчасове зникнення авто після стартової заставки гонки.
 - [x] Subtask 3 — Прибрано тимчасові `[nfsmw-bootfe]` обгортки з `nfs_overrides.cpp`, додано `sub_00162500_0x162500` у `$mutexRedirects` (`compilar.ps1`), експортовано `ps2recomp-pal-window-pacing.patch` та `ps2recomp-stack-safety.patch`.
 
 ---

@@ -8,6 +8,7 @@ param(
     [switch]$RecordRun,
     [switch]$MainMenuBenchmark,
     [switch]$Vu1Capture,
+    [switch]$QuickRace,
     [string]$ExePath
 )
 $ErrorActionPreference = 'Stop'
@@ -40,6 +41,11 @@ Write-Host "Бінарник: $($exe.FullName)"
 Write-Host "EXE SHA:  $exeSha"
 Write-Host "ELF:      $elf"
 Write-Host "Ресурси:  $gamedir"
+
+if ($QuickRace) {
+    $env:NFSMW_TEST_QUICK_RACE = "1"
+    Write-Host "Увімкнено автоперехід у Quick Race: NFSMW_TEST_QUICK_RACE=1" -ForegroundColor Yellow
+}
 
 if (($MainMenuBenchmark -or $Vu1Capture) -and -not $RecordRun) {
     throw '-MainMenuBenchmark і -Vu1Capture потребують -RecordRun.'

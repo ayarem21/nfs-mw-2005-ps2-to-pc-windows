@@ -68,6 +68,8 @@ void sub_0043E128_0x43e128(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_00243B90_0x243b90(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
+void sub_0046EBE8_0x46ebe8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime);
 void sub_00462E20_0x462e20(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime);
 void sub_00293288_0x293288(uint8_t *rdram, R5900Context *ctx,
@@ -975,6 +977,7 @@ void override_sub_0049B8E0(uint8_t *rdram, R5900Context *ctx,
         SET_GPR_U32(ctx, 4, mode);
         SET_GPR_U32(ctx, 5, funcArg);
         SET_GPR_U32(ctx, 6, func);
+        SET_GPR_U32(ctx, 31, 0x0049B958u);
         ctx->pc = func;
         runtime->dispatchGuestBranch(rdram, ctx, func, 0x0049B950u, 0x0049B958u,
                                      PS2Runtime::GuestBranchKind::IndirectCall,
@@ -983,6 +986,7 @@ void override_sub_0049B8E0(uint8_t *rdram, R5900Context *ctx,
     }
   }
 
+  setRegU32(ctx, 31, ra);
   ctx->pc = ra;
 }
 
@@ -1909,6 +1913,7 @@ void override_sub_0015C2E0(uint8_t *rdram, R5900Context *ctx,
     iterations++;
     setRegU32(ctx, 4, s1);
     setRegU32(ctx, 5, s0);
+    setRegU32(ctx, 31, 0x15C32Cu);
     ctx->pc = cmpFunc;
     runtime->dispatchGuestBranch(rdram, ctx, cmpFunc, 0x15C324u, 0x15C32Cu,
                                  PS2Runtime::GuestBranchKind::IndirectCall,
@@ -1941,12 +1946,14 @@ void override_sub_0015C2E0(uint8_t *rdram, R5900Context *ctx,
   if (s3 != 0u) {
     setRegU32(ctx, 4, head);
     setRegU32(ctx, 5, cmpFunc);
+    setRegU32(ctx, 31, 0x15C378u);
     ctx->pc = 0x15C398u;
     runtime->dispatchGuestBranch(rdram, ctx, 0x15C398u, 0x15C370u, 0x15C378u,
                                  PS2Runtime::GuestBranchKind::DirectCall,
                                  "JAL");
   }
 
+  setRegU32(ctx, 31, ra);
   ctx->pc = ra;
 }
 
@@ -2809,6 +2816,7 @@ void override_sub_0015B650(uint8_t *rdram, R5900Context *ctx,
 static uint32_t g_nfsPadDataAddr[2] = {0u, 0u};
 static uint32_t g_nfsPadFrameCounter = 0u;
 static bool g_holdMenuBenchmarkInput = false;
+static bool g_mainMenuReached = false;
 
 #include <chrono>
 static bool g_splashExited = false;
@@ -2933,6 +2941,10 @@ void updateNfsPadData(uint8_t *rdram) {
     const char *v2 = std::getenv("NFSMW_BENCH_MAIN_MENU");
     return (v1 && v1[0] == '1') || (v2 && v2[0] == '1');
   }();
+  static const bool s_testQuickRace = [] {
+    const char *v = std::getenv("NFSMW_TEST_QUICK_RACE");
+    return v && v[0] == '1';
+  }();
   if (s_autoInput && !g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 180u &&
       (g_nfsPadFrameCounter % 120u) < 40u) {
     btn &= ~(1u << 3); // Pulse Start
@@ -2940,6 +2952,27 @@ void updateNfsPadData(uint8_t *rdram) {
   if (s_autoInput && !g_holdMenuBenchmarkInput && g_nfsPadFrameCounter > 360u &&
       ((g_nfsPadFrameCounter + 60u) % 120u) < 40u) {
     btn &= ~(1u << 14); // Pulse Cross
+  }
+  if (s_testQuickRace && !s_autoInput && !g_mainMenuReached &&
+      g_nfsPadFrameCounter > 400u && (g_nfsPadFrameCounter % 90u) < 5u) {
+    btn &= ~(1u << 3); // Clean Start pulse past Splash -> MainMenu
+  }
+  if (g_mainMenuReached && s_testQuickRace) {
+    static uint64_t s_qrStartFrame = 0u;
+    if (s_qrStartFrame == 0u)
+      s_qrStartFrame = g_ps2EngineFrameCount.load();
+    const uint64_t df = g_ps2EngineFrameCount.load() - s_qrStartFrame;
+    static const bool s_testDrive = [] {
+      const char *v = std::getenv("NFSMW_TEST_DRIVE");
+      return v && v[0] == '1';
+    }();
+    if ((df >= 150u && df < 155u) || (df >= 180u && df < 185u)) {
+      btn &= ~(1u << 5); // 2x Right -> Quick Race (3rd item)
+    } else if (s_testDrive && df >= 1100u) {
+      btn &= ~(1u << 14); // Hold Cross (throttle) in race after skipping NIS
+    } else if (df >= 220u && ((df - 220u) % 60u) < 6u) {
+      btn &= ~(1u << 14); // Periodic Cross into Quick Race -> BootFE & skip NIS
+    }
   }
   if (g_holdMenuBenchmarkInput) {
     static const bool s_autoLeft = [] {
@@ -2953,21 +2986,6 @@ void updateNfsPadData(uint8_t *rdram) {
       const uint32_t dt = g_nfsPadFrameCounter - s_menuLeftStart;
       if (dt >= 5u && dt < 20u) {
         btn &= ~(1u << 7); // Pulse Left
-      }
-    }
-    static const bool s_testQuickRace = [] {
-      const char *v = std::getenv("NFSMW_TEST_QUICK_RACE");
-      return v && v[0] == '1';
-    }();
-    if (s_testQuickRace) {
-      static uint64_t s_qrStartFrame = 0u;
-      if (s_qrStartFrame == 0u)
-        s_qrStartFrame = g_ps2EngineFrameCount.load();
-      const uint64_t df = g_ps2EngineFrameCount.load() - s_qrStartFrame;
-      if ((df >= 150u && df < 155u) || (df >= 180u && df < 185u)) {
-        btn &= ~(1u << 5); // 2x Right -> Quick Race (3rd item)
-      } else if (df >= 220u && ((df - 220u) % 60u) < 6u) {
-        btn &= ~(1u << 14); // Periodic Cross into Quick Race -> BootFE
       }
     }
   }
@@ -4039,6 +4057,8 @@ void override_sub_00469088(uint8_t *rdram, R5900Context *ctx,
   ::sub_00469088_0x469088(rdram, ctx, runtime);
 }
 
+static bool g_inQuickGame = false;
+
 void override_sub_00469AD8(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   static int s_irqLog = 0;
@@ -4558,6 +4578,27 @@ void override_sub_00459B08(uint8_t *rdram, R5900Context *ctx,
   ::sub_00459B08_0x459b08(rdram, ctx, runtime);
 }
 
+void override_sub_00457E20(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t s0 = getRegU32(ctx, 4);
+  if (isValidGuestPtr(s0) && isValidGuestPtr(s0 + 0x10u)) {
+    const uint16_t cur = readGuest16(rdram, s0 + 8u);
+    const uint16_t maxCount = readGuest16(rdram, s0 + 10u);
+    const uint8_t elemSize = readGuest8(rdram, s0 + 2u);
+    // Some AEMS templates (e.g. engine banks) store 4 byte indices at +0x08
+    // with elemSize==4, causing SNDAEMSI_updaterandomshuffle to interpret
+    // 0x0302 (770) as 16-bit array length and corrupt adjacent SndMalloc blocks.
+    if (maxCount == 0u || maxCount > 128u || cur >= maxCount ||
+        (elemSize != 1u && elemSize != 2u)) {
+      const uint32_t val = readGuest32(rdram, s0 + 12u);
+      setRegU32(ctx, 2, val);
+      ctx->pc = getRegU32(ctx, 31);
+      return;
+    }
+  }
+  ::sub_00457E20_0x457e20(rdram, ctx, runtime);
+}
+
 void override_sub_00459598(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   static int s_cnt = 0;
@@ -4798,6 +4839,7 @@ void override_sub_0039E388(uint8_t *rdram, R5900Context *ctx,
           ? readGuest32(rdram, qgThis + 0x13Cu)
           : 0xFFFFFFFFu;
   ::sub_0039E388_0x39e388(rdram, ctx, runtime);
+  g_inQuickGame = true;
   const uint32_t ret = getRegU32(ctx, 2);
   if (s_cnt <= 6 || (s_cnt % 120) == 0) {
     const uint32_t listBegin = readGuest32(rdram, 0x00574E78u);
@@ -4986,7 +5028,7 @@ void override_sub_00267A18(uint8_t *rdram, R5900Context *ctx,
   std::fflush(stdout);
 }
 
-static bool g_mainMenuReached = false;
+
 
 void override_sub_00243368(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
@@ -5811,11 +5853,13 @@ void override_sub_0015BA50(uint8_t *rdram, R5900Context *ctx,
   const uint32_t ra = getRegU32(ctx, 31);
   if (callback != 0u && callback != 0xEEEEEEEEu && callback != 0x43434343u &&
       (callback >= 0x00100000u && callback < 0x005ABEDCu)) {
+    setRegU32(ctx, 31, 0x0015BA6Cu);
     ctx->pc = callback;
     runtime->dispatchGuestBranch(rdram, ctx, callback, 0x0015BA64u, 0x0015BA6Cu,
                                  PS2Runtime::GuestBranchKind::IndirectCall,
                                  "JALR");
   }
+  setRegU32(ctx, 31, ra);
   ctx->pc = ra;
 }
 
@@ -6143,6 +6187,25 @@ void override_sub_002A1718(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   ctx->pc = 0x00293288u;
   sub_00293288_0x293288(rdram, ctx, runtime);
+}
+
+// 0x0046EBE8: VU0 audio mix/gain loop (expects a0 > 0 && (a0 & 15) == 0)
+void override_sub_0046EBE8(uint8_t *rdram, R5900Context *ctx,
+                           PS2Runtime *runtime) {
+  const uint32_t cnt = getRegU32(ctx, 4);
+  if (cnt == 0u || (cnt & 15u) != 0u || cnt > 0x10000u) {
+    static int s_badMix = 0;
+    if (s_badMix < 10) {
+      ++s_badMix;
+      std::printf("[nfsmw-mix] BAD 0x0046EBE8 #%d: cnt=0x%08X a1=0x%08X a2=0x%08X f12=%f ra=0x%08X\n",
+                  s_badMix, cnt, getRegU32(ctx, 5), getRegU32(ctx, 6),
+                  ctx->f[12], getRegU32(ctx, 31));
+      std::fflush(stdout);
+    }
+    ctx->pc = getRegU32(ctx, 31);
+    return;
+  }
+  ::sub_0046EBE8_0x46ebe8(rdram, ctx, runtime);
 }
 
 // 0x00462E20: Native execution; pace busy-wait polling inside SNDPLATFORM_restore
@@ -7075,13 +7138,21 @@ void override_sub_0031ADE0(uint8_t *rdram, R5900Context *ctx,
 void override_sub_0031B220(uint8_t *rdram, R5900Context *ctx,
                            PS2Runtime *runtime) {
   static uint32_t s_findCalls = 0;
+  static uint32_t s_qgFindCalls = 0;
   const uint32_t callIdx = s_findCalls++;
   const bool diag = std::getenv("NFSMW_DIAG") != nullptr;
   const uint32_t selfPtr = getRegU32(ctx, 4);
   const uint32_t pathPtr = getRegU32(ctx, 5);
   std::string pathStr;
-  if (diag && callIdx < 24u) {
+  const bool logQg = g_inQuickGame && (s_qgFindCalls < 40u);
+  if ((diag && callIdx < 24u) || logQg) {
     pathStr = readZdirPath(rdram, pathPtr);
+    if (logQg) {
+      ++s_qgFindCalls;
+      std::printf("[nfsmw-vfs] QG FindEntry #%u: ptr=0x%08X len=%zu '%s'\n",
+                  s_qgFindCalls, pathPtr, pathStr.size(), pathStr.c_str());
+      std::fflush(stdout);
+    }
   }
   ::sub_0031B220_0x31b220(rdram, ctx, runtime);
   if (diag && callIdx < 24u) {
@@ -12159,6 +12230,7 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   // runtime.registerFunction(0x00242F98u, override_sub_00242F98); //
   // NFSMW-Port: Removed obsolete split bridge, runs natively in C++
   runtime.registerFunction(0x002A1718u, override_sub_002A1718);
+  runtime.registerFunction(0x0046EBE8u, override_sub_0046EBE8);
   runtime.registerFunction(0x00462E20u, override_sub_00462E20);
   runtime.registerFunction(0x0015B678u, override_sub_0015B678);
   runtime.registerFunction(0x0015B650u, override_sub_0015B650);
@@ -12392,6 +12464,7 @@ void applyNfsOverrides(PS2Runtime &runtime) {
   runtime.registerFunction(0x003D7C30u, override_sub_003D7C30);
   runtime.registerFunction(0x00316EB8u, override_sub_00316EB8);
   runtime.registerFunction(0x00243480u, override_sub_00243480);
+  runtime.registerFunction(0x00457E20u, override_sub_00457E20);
   runtime.registerFunction(0x004597E0u, override_sub_004597E0);
   runtime.registerFunction(0x00459B08u, override_sub_00459B08);
   runtime.registerFunction(0x001A7BB8u, override_sub_001A7BB8);

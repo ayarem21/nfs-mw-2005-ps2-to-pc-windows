@@ -578,3 +578,20 @@ GhydraMCP `e944495e2b8a9c9252c821fcef8a04cf751328e4` зібрано під Ghidr
 - **Виправлення `SNDPLATFORM_restore` (`0x0046A840`):** `eeCheckpointDueSlow` блокує витіснення при `t_guestBranchDepth > 0`, тому цикл очікування на `T1` (`0x0046A8C0..0x0046A8D0`) не віддавав керування `T4`. Додано `runtime->eeWaitVSyncTicks(1u, callerRa)` в `override_sub_00462E20` при `callerRa == 0x0046A8C8u` — `5BEE80` нативно тікає, `SNDPLATFORM_restore` завершується, `SndDriver_IsIdle` нативно скидає `0x005BEC60=0`, і `QuickGame::IsStateDone` доходить до `qgState=6 (audio=1)` без `SNDI_gettag`/`Csis`-помилок (`20261223T070742Z-a089c4c4`, `20261223T071153Z-6bfc762d`).
 - **Патчі:** оформлено `ps2recomp-snddrv-vblank-tick.patch`, `ps2recomp-r5900-dynamic-interp.patch` і `ps2recomp-r5900-fpu-cvt-ws.patch` та додано в `compilar.ps1`. `pack-04` перенесено в `docs/packs/archive/`.
 - **Наступне (`pack-03`):** проаналізувати зупинку в `QuickGame` `qgState=6` після `CommitAssets #2` (логіка `0x003FED48`, відновлення потоку `T7` у динамічному коді AEMS `0x00BA74E8`, невалідні інструкції `0x00D8BA78`/`0x00DA90C0`).
+
+## [2026-12-28] Pack 03: Виправлення `0xC00000FD` Stack Overflow та райдужних текстур у `Quick Race` (`InGame`)
+
+- **Виправлено `0xC00000FD` (Host Stack Overflow, 8 MiB) у `Quick Race`:**
+  - Трасування `[FULL-STACK]` (`20261228T144852Z-0cb2effb`) та `[DEPTH-JUMP-43693C]` (`20261228T145528Z-a9442a42`) показали рекурсивний ріст хостового стеку (`+8..+13` рівнів на кадр, до `depth=375 / 8059 KB`) через `override_sub_0015C2E0` (`bList::Sort`).
+  - Першопричина: у `override_sub_0015C2E0` (та ще у 2 оверрайдах: `0x0049B950`, `0x0015BA64`) перед `dispatchGuestBranch` не встановлювався регістр `$ra` (`setRegU32(ctx, 31, retPc)`), через що функція порівняння (`0x0038FD40`, `0x00327CB0`, `0x001F20E8`) поверталася на старий `$ra` (`0x00313800` у головному циклі).
+  - Виправлено всі 4 виклики `dispatchGuestBranch` у `nfs-mw-pc/src/nfs_overrides.cpp`. Верифіковано у прогонах `20261228T145827Z-2fd546bb` (60 с, `exit code 0`) та `20261228T150426Z-497fdb13` (70 с, `exit code 0`, `FE::Update #1470`, 0 `[HOST-STACK]` / `[DEPTH-JUMP]`).
+- **Виправлено райдужні текстури в `Quick Race` (`InGame`):**
+  - Синхронний тест (`20261228T141604Z-41d9798e` з `NFSMW_GS_ASYNC=0`, `NFSMW_VU1_GIF_BATCH=0`) підтвердив, що артефакти не залежать від асинхронності GS/VU1.
+  - Аудит `GS-BAD` (`20261228T145147Z-594d4555`) та `DMA-ORDER` (`20261228T150011Z-aed9cd82`) виявив, що в `m_path3MaskedFifo` накопичувалося `51–53` застарілих кадри (по ~3.6 МБ), через що `VIF1` малював поточну геометрію з текстурами/палітрами давніших кадрів (`staleTbp=2156`, `badCbpDpsm=181..522`).
+  - У `ps2_memory.cpp` (`submitGifPacket(GifPathId::Path3)`) та `ps2recomp-vif1-imt-path3-eop.patch` додано скидання застарілих буферів `m_path3MaskedFifo` при надходженні нового великого (`>64 KiB`) кадрового `Path3` DMA.
+  - Верифікація (`20261228T150211Z-b2e387f2`): на `f=1250` `staleTbp=0`, `badCbpDpsm=0`, `missingCbp=0`; кадр `gpu_readback_1260` (Lexus IS300, оточення, дорога, тіні) рендериться без артефактів.
+- **Відкриті задачі `pack-03`:**
+  - Зависання на `0 FPS` під час їзди вперед (`20261229T124644Z-bd8bd1a9` з `NFSMW_TEST_DRIVE=1` + `NFSMW_HANG_WATCHDOG=1`): `[HANG-WATCHDOG]` зафіксував повну зупинку на `liveTgt=0x002088A8` (`liveSrc=0x0020DAFC`, `dispCnt=46379026`, `dma=3161`, `id=1 status=0`).
+  - Відсутній HUD у гонці (`FE::Update` у `flowState=6` має `scr=[0x00000000, 0x00000000, 0x00000000]`).
+  - Автомобілі зникають/пізніше провантажуються після вступної заставки при старті гонки (спостереження користувача).
+

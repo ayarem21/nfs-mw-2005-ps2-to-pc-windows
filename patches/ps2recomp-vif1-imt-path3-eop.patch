@@ -114,6 +114,21 @@ index c56d660..b3e2bcc 100644
      }
      m_path3MaskedFifo.clear();
  
++@@ -2073,6 +2164,13 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
++     if (pathId == GifPathId::Path3)
++     {
++         if (m_path3Masked)
++         {
+++            // NFSMW-Port: Drop stale masked PATH3 buffers when a new large frame transfer begins to prevent multi-frame lag.
+++            if (sizeBytes > 65536u && !m_path3MaskedFifo.empty())
+++            {
+++                m_path3MaskedFifo.clear();
+++                std::lock_guard<std::mutex> lock(path3OffsetMutex());
+++                path3FrontOffsets()[this] = 0u;
+++            }
++             m_path3MaskedFifo.emplace_back(data, data + sizeBytes);
++             return;
++         }
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index 8791160..f0a8e89 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
